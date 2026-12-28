@@ -3,8 +3,11 @@
 pub mod calibration;
 pub mod constants;
 pub mod crypto;
+pub mod envelope;
 pub mod error;
 pub mod key;
+pub mod model;
+pub mod search;
 
 pub use error::VaultError;
 
