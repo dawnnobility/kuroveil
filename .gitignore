@@ -1,14 +1,8 @@
-# Catatan kerja internal
+# Catatan kerja lokal (tidak di-push)
 /docs/superpowers/
-/docs/CONTEXT.md
 /docs/audit/
-/stages/
-/_shared/
-/_templates/
-/_tools/
-/AGENTS.md
-/CONTEXT.md
-/GLOSSARY.md
+/stages/*/output/
+/.superpowers/
 /.opencode/
 /.agents/
 /.impeccable/
