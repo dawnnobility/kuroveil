@@ -1,4 +1,6 @@
 pub mod autofill;
+#[cfg(any(target_os = "android", test))]
+mod autofill_jni;
 mod biometric;
 pub mod clock;
 mod clipboard;
@@ -20,10 +22,12 @@ use crate::clipboard::PluginClipboard;
 use crate::clock::SystemClock;
 use crate::lifecycle::{LifecycleEvent, LifecycleQueue};
 use crate::service::{KdfChoice, VaultService};
+use crate::system::{SystemState, kuroveil_system};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(kuroveil_system())
         .plugin(tauri_plugin_biometric::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_dialog::init())
@@ -32,13 +36,16 @@ pub fn run() {
             let dir = app.path().app_data_dir()?;
             let biometric = Arc::new(PluginBiometric::new(app.handle().clone()));
             let clipboard = Arc::new(PluginClipboard::new(app.handle().clone()));
-            let service = Arc::new(VaultService::new(
-                dir,
-                Arc::new(SystemClock),
-                biometric,
-                clipboard,
-                KdfChoice::Calibrate,
-            ));
+            let service = Arc::new(
+                VaultService::new(
+                    dir,
+                    Arc::new(SystemClock),
+                    biometric,
+                    clipboard,
+                    KdfChoice::Calibrate,
+                )
+                .with_system(app.state::<SystemState>().0.clone()),
+            );
             app.manage(service.clone());
 
             let lifecycle_service = Arc::clone(&service);

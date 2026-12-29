@@ -1,0 +1,12 @@
+<resources>
+    <string name="autofill_title">Fill with Kuroveil</string>
+    <string name="autofill_open">Open</string>
+    <string name="autofill_master_password">Master password</string>
+    <string name="autofill_empty">No saved entries.</string>
+    <string name="autofill_mismatch">No entry matches this site.</string>
+    <string name="autofill_invalid">Invalid credentials.</string>
+    <string name="autofill_throttle">Try again in %1$d seconds.</string>
+    <string name="autofill_storage_failed">Failed to read the vault.</string>
+    <string name="autofill_error">Something went wrong.</string>
+    <string name="autofill_session_expired">Session expired. Enter your master password again.</string>
+</resources>

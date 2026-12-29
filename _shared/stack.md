@@ -26,6 +26,7 @@ Fakta tetap yang berlaku untuk semua tahap: versi, batas platform, konvensi. Dok
 | Kripto | `argon2` 0.6, `aes-gcm` 0.11.1, `zeroize`, `secrecy` 0.10.3, `getrandom` | Tanpa crate kripto lain |
 | Serde/util | `serde`, `serde_json`, `base64` 0.22, `thiserror` 2, `tokio` 1 (`time`, khusus `src-tauri`) | `serde(deny_unknown_fields)` di envelope; `tokio` hanya untuk loop housekeeping 1 detik |
 | Android | SDK/NDK stabil + JDK 17, minSdk 24 | `npx tauri android init` membuat proyek Android |
+| Android native | `jni` 0.21 khusus target Android; Autofill API 26+ | Plugin sistem `kuroveil-system` lewat `SystemPlugin.kt`; layanan isi otomatis aktif lewat `res/values-v26/bools.xml`, tanpa izin baru |
 
 Ambil versi stabil terbaru yang memenuhi batas di atas saat scaffold, lalu kunci di `package-lock.json` dan `Cargo.lock`. Jangan upgrade Tauri atau plugin di tengah rencana.
 
@@ -36,6 +37,7 @@ Ambil versi stabil terbaru yang memenuhi batas di atas saat scaffold, lalu kunci
 - Enrol sidik jari baru atau lockout dapat membatalkan kunci. Dekripsi gagal = kembali ke kata sandi induk; jangan pernah menghapus brankas.
 - `Clipboard::write_secret<'a, T: Into<Cow<'a, str>>>(text: T) -> Result<()>` (menerima `&str`) dan `Clipboard::clear() -> Result<()>` ada di build desktop dan mobile plugin 2.5.0. Di Android `write_secret` menandai klip dengan `EXTRA_IS_SENSITIVE` sehingga tidak tampil di pratinjau; `clear` memakai `clearPrimaryClip()` di API 28+. Plugin yang sama menyediakan `write_text_with_label`. Di Android 10+, akses papan klip dari latar belakang dibatasi OS; pembersihan saat latar adalah upaya terbaik dan diulang saat aplikasi kembali.
 - Tauri 2.13 mengirim `WindowEvent::Suspended` saat Android `onPause` dan `Resumed` saat `onResume`; tangani lewat `Builder::on_window_event`. UI tidak mendengarkan event Tauri; sinkronisasi kunci lewat polling `session_check`, `visibilitychange`, dan evaluasi otoritatif di Rust.
+- Plugin Android didaftarkan lewat `api.register_android_plugin("com.kuroveil.dn", "SystemPlugin")` di dalam plugin Rust `kuroveil-system`; `run_mobile_plugin` memanggil command `openUrl`, `autofillStatus`, `openAutofillSettings`, `setLanguage`. Layanan `AutofillService` dan `AutofillAuthActivity` hanya aktif di API 26+ (`@bool/kv_autofill_enabled`), dilindungi permission sistem `BIND_AUTOFILL_SERVICE`, dan memakai JNI `jni` 0.21 ke `AutofillBridge` (`unlock`, `fill`, `cancel`) tanpa panic melintasi FFI.
 
 ## Batas keamanan Android v1
 

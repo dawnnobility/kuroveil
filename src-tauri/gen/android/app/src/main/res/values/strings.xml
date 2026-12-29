@@ -1,4 +1,14 @@
 <resources>
     <string name="app_name">"Kuroveil"</string>
     <string name="main_activity_title">"Kuroveil"</string>
+    <string name="autofill_title">Isi dengan Kuroveil</string>
+    <string name="autofill_open">Buka</string>
+    <string name="autofill_master_password">Kata sandi induk</string>
+    <string name="autofill_empty">Tidak ada entri tersimpan.</string>
+    <string name="autofill_mismatch">Tidak ada entri yang cocok dengan situs ini.</string>
+    <string name="autofill_invalid">Kredensial tidak valid.</string>
+    <string name="autofill_throttle">Coba lagi dalam %1$d detik.</string>
+    <string name="autofill_storage_failed">Gagal membaca brankas.</string>
+    <string name="autofill_error">Terjadi kesalahan.</string>
+    <string name="autofill_session_expired">Sesi sudah berakhir. Masukkan kata sandi induk lagi.</string>
 </resources>

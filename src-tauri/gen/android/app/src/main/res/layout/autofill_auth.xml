@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/autofill_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/kv_ink"
+    android:importantForAutofill="no"
+    android:orientation="vertical"
+    android:padding="24dp">
+
+    <TextView
+        android:id="@+id/autofill_heading"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:importantForAutofill="no"
+        android:text="@string/autofill_title"
+        android:textColor="#F1E8D5"
+        android:textSize="22sp"
+        android:textStyle="bold" />
+
+    <LinearLayout
+        android:id="@+id/autofill_form"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="16dp"
+        android:importantForAutofill="no"
+        android:orientation="vertical">
+
+        <EditText
+            android:id="@+id/autofill_password"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="@string/autofill_master_password"
+            android:imeOptions="actionDone"
+            android:importantForAutofill="no"
+            android:inputType="textPassword"
+            android:maxLines="1"
+            android:minHeight="48dp"
+            android:singleLine="true"
+            android:textColor="#F1E8D5"
+            android:textColorHint="#B9AE95" />
+
+        <Button
+            android:id="@+id/autofill_open"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:backgroundTint="#E8BF6A"
+            android:importantForAutofill="no"
+            android:minHeight="48dp"
+            android:text="@string/autofill_open"
+            android:textAllCaps="false"
+            android:textColor="#10130F"
+            android:textSize="16sp" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/autofill_message"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="16dp"
+        android:importantForAutofill="no"
+        android:textColor="#F1E8D5"
+        android:textSize="14sp"
+        android:visibility="gone" />
+
+    <ListView
+        android:id="@+id/autofill_candidates"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_marginTop="16dp"
+        android:layout_weight="1"
+        android:divider="#264036"
+        android:dividerHeight="1dp"
+        android:importantForAutofill="no"
+        android:visibility="gone" />
+</LinearLayout>

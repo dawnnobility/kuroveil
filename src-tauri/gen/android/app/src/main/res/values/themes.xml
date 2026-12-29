@@ -14,4 +14,21 @@
         <item name="android:windowSplashScreenBackground" tools:targetApi="31">@color/kv_ink</item>
         <item name="android:windowSplashScreenAnimatedIcon" tools:targetApi="31">@mipmap/ic_launcher</item>
     </style>
+
+    <!-- Tema dialog sandi induk Autofill: platform gelap, aksen emas Kuroveil. -->
+    <style name="Theme.Kuroveil.Autofill" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/kv_ink</item>
+        <item name="android:colorPrimary">#13231D</item>
+        <item name="android:colorPrimaryDark">@color/kv_ink</item>
+        <item name="android:colorAccent">#E8BF6A</item>
+        <item name="android:colorControlNormal">#B9AE95</item>
+        <item name="android:colorControlActivated">#E8BF6A</item>
+        <item name="android:textColorPrimary">#F1E8D5</item>
+        <item name="android:textColorSecondary">#B9AE95</item>
+        <item name="android:textColorHint">#B9AE95</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar" tools:targetApi="27">false</item>
+    </style>
 </resources>
