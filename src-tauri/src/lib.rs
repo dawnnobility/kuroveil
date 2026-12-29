@@ -1,5 +1,6 @@
 pub mod clock;
 pub mod error;
+pub mod service;
 pub mod storage;
 
 pub fn run() {

@@ -1,0 +1,1377 @@
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+use secrecy::ExposeSecret;
+use serde::{Deserialize, Serialize};
+use vault_core::calibration::calibrate_kdf;
+use vault_core::crypto::{KdfCost, KdfParams, derive_kek};
+use vault_core::envelope::Envelope;
+use vault_core::key::{OsRandom, key_from_base64};
+use vault_core::model::{EntryInput, EntryMeta};
+use vault_core::{Session, VaultError};
+use zeroize::Zeroize;
+
+use crate::clock::Clock;
+use crate::error::CommandError;
+use crate::storage::{
+    BiometricRecord, EnvelopeSource, load_candidates, read_biometric, remove_biometric,
+    restore_primary, save_envelope, vault_exists, write_biometric,
+};
+
+pub trait BiometricGate: Send + Sync {
+    fn verify_presence(&self) -> Result<(), ()>;
+    fn encrypt_dek(&self, plaintext: &str) -> Result<String, ()>;
+    fn decrypt_dek(&self, ciphertext: &str) -> Result<String, ()>;
+}
+
+pub trait ClipboardWriter: Send + Sync {
+    fn write_secret(&self, text: &str) -> Result<(), ()>;
+    fn clear(&self);
+}
+
+pub enum KdfChoice {
+    Calibrate,
+    Fixed(KdfCost),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SecretField {
+    Password,
+    Notes,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StatusView {
+    pub has_vault: bool,
+    pub unlocked: bool,
+    pub biometric_unlock: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UnlockResult {
+    pub restored_from_backup: bool,
+}
+
+pub struct VaultService {
+    dir: PathBuf,
+    clock: Arc<dyn Clock>,
+    biometric: Arc<dyn BiometricGate>,
+    clipboard: Arc<dyn ClipboardWriter>,
+    kdf: KdfChoice,
+    session: Mutex<Session>,
+    kdf_cost: Mutex<Option<KdfCost>>,
+}
+
+impl VaultService {
+    pub fn new(
+        dir: PathBuf,
+        clock: Arc<dyn Clock>,
+        biometric: Arc<dyn BiometricGate>,
+        clipboard: Arc<dyn ClipboardWriter>,
+        kdf: KdfChoice,
+    ) -> Self {
+        Self {
+            dir,
+            clock,
+            biometric,
+            clipboard,
+            kdf,
+            session: Mutex::new(Session::new()),
+            kdf_cost: Mutex::new(None),
+        }
+    }
+
+    pub fn status(&self) -> StatusView {
+        let now = self.clock.now_ms();
+        let mut session = self.lock_session();
+        self.enforce(&mut session, now);
+        self.status_view(&session)
+    }
+
+    pub fn create_vault(&self, master_password: &str) -> Result<StatusView, CommandError> {
+        if vault_exists(&self.dir) {
+            return Err(CommandError::from_vault(VaultError::AlreadyExists));
+        }
+        let cost = self.resolve_kdf_cost();
+        let now = self.clock.now_ms();
+        let mut session = self.lock_session();
+        let (envelope, dek) = Envelope::create(master_password, cost, &mut OsRandom)
+            .map_err(CommandError::from_vault)?;
+        session
+            .unlock_with_dek(&envelope, &dek, now)
+            .map_err(CommandError::from_vault)?;
+        if save_envelope(&self.dir, &envelope).is_err() {
+            let _ = session.lock(now);
+            return Err(CommandError::storage());
+        }
+        Ok(self.status_view(&session))
+    }
+
+    pub fn unlock(&self, master_password: &str) -> Result<UnlockResult, CommandError> {
+        let candidates = load_candidates(&self.dir);
+        if candidates.is_empty() {
+            return Err(if vault_exists(&self.dir) {
+                CommandError::from_vault(VaultError::InvalidCredentials)
+            } else {
+                CommandError::from_vault(VaultError::NotFound)
+            });
+        }
+        let now = self.clock.now_ms();
+        let mut session = self.lock_session();
+        let mut last_error = None;
+        for candidate in candidates {
+            match session.unlock(&candidate.envelope, master_password, now) {
+                Ok(()) => {
+                    let restored_from_backup = candidate.source == EnvelopeSource::Backup;
+                    if restored_from_backup {
+                        let _ = restore_primary(&self.dir, &candidate.envelope);
+                    }
+                    return Ok(UnlockResult {
+                        restored_from_backup,
+                    });
+                }
+                Err(error) => {
+                    last_error = Some(CommandError::from_vault(error));
+                }
+            }
+        }
+        Err(last_error.unwrap_or_else(|| CommandError::from_vault(VaultError::InvalidCredentials)))
+    }
+
+    pub fn unlock_biometric(&self) -> Result<UnlockResult, CommandError> {
+        let record = read_biometric(&self.dir).ok_or_else(CommandError::biometric_not_enabled)?;
+        let mut plaintext = self
+            .biometric
+            .decrypt_dek(&record.wrapped_dek)
+            .map_err(|_| CommandError::biometric_failed())?;
+        let parsed = key_from_base64(&plaintext);
+        plaintext.zeroize();
+        let dek = parsed.ok_or_else(CommandError::biometric_failed)?;
+
+        let now = self.clock.now_ms();
+        let mut session = self.lock_session();
+        for candidate in load_candidates(&self.dir) {
+            if candidate.envelope.vault_id != record.vault_id {
+                continue;
+            }
+            if session
+                .unlock_with_dek(&candidate.envelope, &dek, now)
+                .is_ok()
+            {
+                let restored_from_backup = candidate.source == EnvelopeSource::Backup;
+                if restored_from_backup {
+                    let _ = restore_primary(&self.dir, &candidate.envelope);
+                }
+                return Ok(UnlockResult {
+                    restored_from_backup,
+                });
+            }
+        }
+        Err(CommandError::from_vault(VaultError::InvalidCredentials))
+    }
+
+    pub fn lock(&self) -> Result<(), CommandError> {
+        let now = self.clock.now_ms();
+        let leased = {
+            let mut session = self.lock_session();
+            session.lock(now)
+        };
+        if leased {
+            self.clipboard.clear();
+        }
+        Ok(())
+    }
+
+    pub fn check_session(&self) -> StatusView {
+        self.status()
+    }
+
+    pub fn touch(&self) -> StatusView {
+        let now = self.clock.now_ms();
+        let mut session = self.lock_session();
+        self.enforce(&mut session, now);
+        session.touch(now);
+        self.status_view(&session)
+    }
+
+    pub fn enable_biometric_unlock(&self) -> Result<(), CommandError> {
+        let now = self.clock.now_ms();
+        let (vault_id, dek) = {
+            let mut session = self.lock_session();
+            self.enforce(&mut session, now);
+            if !session.is_unlocked() {
+                return Err(CommandError::from_vault(VaultError::Locked));
+            }
+            let vault_id = session
+                .vault_id()
+                .ok_or_else(|| CommandError::from_vault(VaultError::Locked))?
+                .to_string();
+            let dek = session
+                .export_dek_base64()
+                .map_err(CommandError::from_vault)?;
+            (vault_id, dek)
+        };
+        let wrapped_dek = self
+            .biometric
+            .encrypt_dek(dek.expose_secret())
+            .map_err(|_| CommandError::biometric_failed())?;
+        write_biometric(
+            &self.dir,
+            &BiometricRecord {
+                vault_id,
+                wrapped_dek,
+            },
+        )
+        .map_err(CommandError::from_vault)?;
+        Ok(())
+    }
+
+    pub fn disable_biometric_unlock(&self) {
+        remove_biometric(&self.dir);
+    }
+
+    pub fn verify_biometric(&self, entry_id: &str) -> Result<(), CommandError> {
+        let now = self.clock.now_ms();
+        {
+            let mut session = self.lock_session();
+            self.enforce(&mut session, now);
+            session
+                .username(entry_id, now)
+                .map_err(CommandError::from_vault)?;
+        }
+        self.biometric
+            .verify_presence()
+            .map_err(|_| CommandError::biometric_failed())?;
+        let now = self.clock.now_ms();
+        let mut session = self.lock_session();
+        self.enforce(&mut session, now);
+        session
+            .grant_secret(entry_id, now)
+            .map_err(CommandError::from_vault)
+    }
+
+    pub fn verify_master_password(
+        &self,
+        entry_id: &str,
+        password: &str,
+    ) -> Result<(), CommandError> {
+        let now = self.clock.now_ms();
+        let mut session = self.lock_session();
+        self.enforce(&mut session, now);
+        session
+            .verify_master_password_and_grant(entry_id, password, now)
+            .map_err(CommandError::from_vault)
+    }
+
+    pub fn list_entries(&self) -> Result<Vec<EntryMeta>, CommandError> {
+        let now = self.clock.now_ms();
+        let mut session = self.lock_session();
+        self.enforce(&mut session, now);
+        session.list_entries(now).map_err(CommandError::from_vault)
+    }
+
+    pub fn search_entries(&self, query: &str) -> Result<Vec<EntryMeta>, CommandError> {
+        let now = self.clock.now_ms();
+        let mut session = self.lock_session();
+        self.enforce(&mut session, now);
+        session
+            .search_entries(query, now)
+            .map_err(CommandError::from_vault)
+    }
+
+    pub fn save_entry(&self, input: EntryInput) -> Result<EntryMeta, CommandError> {
+        let now = self.clock.now_ms();
+        let mut session = self.lock_session();
+        self.enforce(&mut session, now);
+        let (staged, meta) = session
+            .stage_entry(input, now, &mut OsRandom)
+            .map_err(CommandError::from_vault)?;
+        let sealed = session
+            .seal_staged(&staged, now, &mut OsRandom)
+            .map_err(CommandError::from_vault)?;
+        save_envelope(&self.dir, &sealed).map_err(CommandError::from_vault)?;
+        session
+            .commit_staged(staged, sealed, now)
+            .map_err(CommandError::from_vault)?;
+        Ok(meta)
+    }
+
+    pub fn delete_entry(&self, entry_id: &str) -> Result<(), CommandError> {
+        let now = self.clock.now_ms();
+        let mut session = self.lock_session();
+        self.enforce(&mut session, now);
+        let staged = session
+            .stage_delete(entry_id, now)
+            .map_err(CommandError::from_vault)?;
+        let sealed = session
+            .seal_staged(&staged, now, &mut OsRandom)
+            .map_err(CommandError::from_vault)?;
+        save_envelope(&self.dir, &sealed).map_err(CommandError::from_vault)?;
+        session
+            .commit_staged(staged, sealed, now)
+            .map_err(CommandError::from_vault)?;
+        Ok(())
+    }
+
+    pub fn on_background(&self) {
+        let now = self.clock.now_ms();
+        let mut session = self.lock_session();
+        if let Some(outcome) = session.on_background(now) {
+            if outcome.clipboard_lease_was_active {
+                self.clipboard.clear();
+            }
+        }
+    }
+
+    pub fn on_foreground(&self) {
+        let now = self.clock.now_ms();
+        let mut session = self.lock_session();
+        if let Some(outcome) = session.on_foreground(now) {
+            if outcome.clipboard_lease_was_active {
+                self.clipboard.clear();
+            }
+        }
+    }
+
+    pub fn housekeeping(&self) {
+        let now = self.clock.now_ms();
+        let mut session = self.lock_session();
+        self.enforce(&mut session, now);
+    }
+
+    fn enforce(&self, session: &mut Session, now: u64) {
+        if let Some(outcome) = session.enforce_lock(now) {
+            if outcome.clipboard_lease_was_active {
+                self.clipboard.clear();
+            }
+        }
+    }
+
+    fn status_view(&self, session: &Session) -> StatusView {
+        let has_vault = vault_exists(&self.dir);
+        let biometric_unlock = has_vault
+            && read_biometric(&self.dir).is_some_and(|record| {
+                load_candidates(&self.dir)
+                    .into_iter()
+                    .next()
+                    .is_some_and(|first| first.envelope.vault_id == record.vault_id)
+            });
+        StatusView {
+            has_vault,
+            unlocked: session.is_unlocked(),
+            biometric_unlock,
+        }
+    }
+
+    fn resolve_kdf_cost(&self) -> KdfCost {
+        match &self.kdf {
+            KdfChoice::Fixed(cost) => *cost,
+            KdfChoice::Calibrate => {
+                let mut cached = self
+                    .kdf_cost
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner());
+                if let Some(cost) = *cached {
+                    return cost;
+                }
+                let cost = calibrate_kdf(|candidate| {
+                    let params = KdfParams::new(*candidate, [0u8; 16]);
+                    let started = Instant::now();
+                    match derive_kek("", &params) {
+                        Ok(_) => started.elapsed(),
+                        Err(_) => Duration::from_secs(10),
+                    }
+                });
+                *cached = Some(cost);
+                cost
+            }
+        }
+    }
+
+    fn lock_session(&self) -> MutexGuard<'_, Session> {
+        self.session
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::{HashMap, VecDeque};
+    use std::fs;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::{Arc, Mutex, MutexGuard};
+
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use serde_json::{Value, json};
+    use tempfile::{TempDir, tempdir};
+    use vault_core::constants::{KDF_FLOOR_M_KIB, KDF_FLOOR_T};
+    use vault_core::crypto::KdfCost;
+    use vault_core::envelope::Envelope;
+    use vault_core::model::{EntryInput, EntryMeta};
+
+    use super::{
+        BiometricGate, ClipboardWriter, KdfChoice, SecretField, StatusView, UnlockResult,
+        VaultService,
+    };
+    use crate::clock::Clock;
+    use crate::error::CommandError;
+    use crate::storage::read_biometric;
+
+    const MASTER: &str = "frasa induk yang benar";
+    const WRONG_MASTER: &str = "frasa induk yang salah";
+    const VAULT_FILE: &str = "vault.json";
+    const BACKUP_FILE: &str = "vault.bak.json";
+    const BIOMETRIC_FILE: &str = "biometric.json";
+
+    fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+        mutex.lock().unwrap_or_else(|error| error.into_inner())
+    }
+
+    fn fixed_kdf() -> KdfChoice {
+        KdfChoice::Fixed(KdfCost {
+            m_cost_kib: KDF_FLOOR_M_KIB,
+            t_cost: KDF_FLOOR_T,
+            p_cost: 1,
+        })
+    }
+
+    #[derive(Clone)]
+    struct FakeClock(Arc<AtomicU64>);
+
+    impl FakeClock {
+        fn new(start_ms: u64) -> Self {
+            Self(Arc::new(AtomicU64::new(start_ms)))
+        }
+
+        fn set(&self, now_ms: u64) {
+            self.0.store(now_ms, Ordering::SeqCst);
+        }
+
+        fn advance(&self, delta_ms: u64) {
+            self.0.fetch_add(delta_ms, Ordering::SeqCst);
+        }
+    }
+
+    impl Clock for FakeClock {
+        fn now_ms(&self) -> u64 {
+            self.0.load(Ordering::SeqCst)
+        }
+    }
+
+    #[derive(Default)]
+    struct FakeBiometric {
+        verify_results: Mutex<VecDeque<Result<(), ()>>>,
+        encrypt_results: Mutex<VecDeque<Result<String, ()>>>,
+        decrypt_results: Mutex<VecDeque<Result<String, ()>>>,
+        pairs: Mutex<HashMap<String, String>>,
+        next_cipher: AtomicU64,
+        verify_calls: Mutex<Vec<()>>,
+        encrypt_calls: Mutex<Vec<String>>,
+        decrypt_calls: Mutex<Vec<String>>,
+    }
+
+    impl FakeBiometric {
+        fn push_verify(&self, result: Result<(), ()>) {
+            lock(&self.verify_results).push_back(result);
+        }
+
+        fn push_encrypt(&self, result: Result<String, ()>) {
+            lock(&self.encrypt_results).push_back(result);
+        }
+
+        fn push_decrypt(&self, result: Result<String, ()>) {
+            lock(&self.decrypt_results).push_back(result);
+        }
+
+        fn verify_call_count(&self) -> usize {
+            lock(&self.verify_calls).len()
+        }
+
+        fn encrypt_call_count(&self) -> usize {
+            lock(&self.encrypt_calls).len()
+        }
+
+        fn decrypt_call_count(&self) -> usize {
+            lock(&self.decrypt_calls).len()
+        }
+
+        fn encrypt_inputs(&self) -> Vec<String> {
+            lock(&self.encrypt_calls).clone()
+        }
+    }
+
+    impl BiometricGate for FakeBiometric {
+        fn verify_presence(&self) -> Result<(), ()> {
+            lock(&self.verify_calls).push(());
+            lock(&self.verify_results).pop_front().unwrap_or(Ok(()))
+        }
+
+        fn encrypt_dek(&self, plaintext: &str) -> Result<String, ()> {
+            lock(&self.encrypt_calls).push(plaintext.to_string());
+            let queued = lock(&self.encrypt_results).pop_front();
+            match queued {
+                Some(Ok(ciphertext)) => {
+                    lock(&self.pairs).insert(ciphertext.clone(), plaintext.to_string());
+                    Ok(ciphertext)
+                }
+                Some(Err(())) => Err(()),
+                None => {
+                    let number = self.next_cipher.fetch_add(1, Ordering::SeqCst) + 1;
+                    let ciphertext = format!("bio-cipher-{number}");
+                    lock(&self.pairs).insert(ciphertext.clone(), plaintext.to_string());
+                    Ok(ciphertext)
+                }
+            }
+        }
+
+        fn decrypt_dek(&self, ciphertext: &str) -> Result<String, ()> {
+            lock(&self.decrypt_calls).push(ciphertext.to_string());
+            let queued = lock(&self.decrypt_results).pop_front();
+            if let Some(result) = queued {
+                return result;
+            }
+            lock(&self.pairs).get(ciphertext).cloned().ok_or(())
+        }
+    }
+
+    #[derive(Default)]
+    struct FakeClipboard {
+        writes: Mutex<Vec<String>>,
+        clears: Mutex<Vec<()>>,
+    }
+
+    impl FakeClipboard {
+        fn clears(&self) -> usize {
+            lock(&self.clears).len()
+        }
+    }
+
+    impl ClipboardWriter for FakeClipboard {
+        fn write_secret(&self, text: &str) -> Result<(), ()> {
+            lock(&self.writes).push(text.to_string());
+            Ok(())
+        }
+
+        fn clear(&self) {
+            lock(&self.clears).push(());
+        }
+    }
+
+    struct Harness {
+        _tmp: TempDir,
+        dir: PathBuf,
+        service: VaultService,
+        bio: Arc<FakeBiometric>,
+        clip: Arc<FakeClipboard>,
+        clock: FakeClock,
+    }
+
+    impl Harness {
+        fn new() -> Self {
+            let tmp = tempdir().unwrap();
+            let dir = tmp.path().to_path_buf();
+            let clock = FakeClock::new(0);
+            let bio = Arc::new(FakeBiometric::default());
+            let clip = Arc::new(FakeClipboard::default());
+            let service = VaultService::new(
+                dir.clone(),
+                Arc::new(clock.clone()),
+                bio.clone(),
+                clip.clone(),
+                fixed_kdf(),
+            );
+            Self {
+                _tmp: tmp,
+                dir,
+                service,
+                bio,
+                clip,
+                clock,
+            }
+        }
+
+        fn create(&self) {
+            self.service.create_vault(MASTER).unwrap();
+        }
+
+        fn save_sample(&self, title: &str) -> EntryMeta {
+            self.service
+                .save_entry(entry_input(None, title, "budi", "sandi-rahasia", "catatan"))
+                .unwrap()
+        }
+    }
+
+    fn entry_input(
+        id: Option<&str>,
+        title: &str,
+        username: &str,
+        password: &str,
+        notes: &str,
+    ) -> EntryInput {
+        EntryInput {
+            id: id.map(str::to_string),
+            title: title.to_string(),
+            username: username.to_string(),
+            password: password.to_string(),
+            notes: notes.to_string(),
+        }
+    }
+
+    fn expect_err<T: std::fmt::Debug>(
+        result: Result<T, CommandError>,
+        code: &str,
+    ) -> CommandError {
+        let error = result.expect_err("hasil seharusnya galat");
+        assert_eq!(error.code, code);
+        error
+    }
+
+    #[test]
+    fn status_awal_terkunci_tanpa_brankas() {
+        let h = Harness::new();
+        let status = h.service.status();
+        assert_eq!(
+            status,
+            StatusView {
+                has_vault: false,
+                unlocked: false,
+                biometric_unlock: false,
+            }
+        );
+        assert_eq!(
+            serde_json::to_value(&status).unwrap(),
+            json!({"hasVault": false, "unlocked": false, "biometricUnlock": false})
+        );
+    }
+
+    #[test]
+    fn create_vault_membuat_vault_json_tanpa_cadangan_dan_langsung_terbuka() {
+        let h = Harness::new();
+        let status = h.service.create_vault(MASTER).unwrap();
+        assert_eq!(
+            status,
+            StatusView {
+                has_vault: true,
+                unlocked: true,
+                biometric_unlock: false,
+            }
+        );
+        assert!(h.dir.join(VAULT_FILE).is_file());
+        assert!(!h.dir.join(BACKUP_FILE).exists());
+        assert!(!h.dir.join("vault.tmp").exists());
+
+        let envelope =
+            Envelope::from_json(&fs::read_to_string(h.dir.join(VAULT_FILE)).unwrap()).unwrap();
+        assert_eq!(envelope.kdf.m_cost_kib, KDF_FLOOR_M_KIB);
+        assert_eq!(envelope.kdf.t_cost, KDF_FLOOR_T);
+        assert_eq!(envelope.kdf.p_cost, 1);
+        assert_eq!(h.service.list_entries().unwrap(), Vec::<EntryMeta>::new());
+    }
+
+    #[test]
+    fn create_vault_kedua_mengembalikan_already_exists() {
+        let h = Harness::new();
+        h.create();
+        let error = expect_err(h.service.create_vault(MASTER), "ALREADY_EXISTS");
+        assert_eq!(error.message, "Brankas sudah ada.");
+        assert!(h.dir.join(VAULT_FILE).is_file());
+    }
+
+    #[test]
+    fn create_vault_kata_sandi_11_karakter_ditolak_tanpa_berkas_dan_tetap_terkunci() {
+        let h = Harness::new();
+        let short = "a".repeat(11);
+        let error = expect_err(h.service.create_vault(&short), "INVALID_MASTER_PASSWORD");
+        assert_eq!(
+            error.message,
+            "Kata sandi induk harus 12–1024 karakter dan tidak boleh hanya spasi."
+        );
+        assert!(!h.dir.join(VAULT_FILE).exists());
+        assert!(!h.dir.join(BACKUP_FILE).exists());
+        assert_eq!(fs::read_dir(&h.dir).unwrap().count(), 0);
+        let status = h.service.status();
+        assert!(!status.has_vault);
+        assert!(!status.unlocked);
+        expect_err(h.service.list_entries(), "LOCKED");
+    }
+
+    #[test]
+    fn create_vault_gagal_tulis_mengunci_sesi_dan_storage_failed() {
+        let h = Harness::new();
+        fs::create_dir(h.dir.join("vault.tmp")).unwrap();
+        let error = expect_err(h.service.create_vault(MASTER), "STORAGE_FAILED");
+        assert_eq!(error.message, "Gagal menyimpan brankas.");
+        let status = h.service.status();
+        assert!(!status.has_vault);
+        assert!(!status.unlocked);
+        assert!(!h.dir.join(VAULT_FILE).exists());
+        assert!(!h.dir.join(BACKUP_FILE).exists());
+
+        fs::remove_dir(h.dir.join("vault.tmp")).unwrap();
+        let status = h.service.create_vault(MASTER).unwrap();
+        assert!(status.has_vault);
+        assert!(status.unlocked);
+    }
+
+    #[test]
+    fn lock_lalu_unlock_benar_dan_salah() {
+        let h = Harness::new();
+        h.create();
+        h.service.lock().unwrap();
+        assert_eq!(
+            h.service.status(),
+            StatusView {
+                has_vault: true,
+                unlocked: false,
+                biometric_unlock: false,
+            }
+        );
+        expect_err(h.service.list_entries(), "LOCKED");
+        expect_err(h.service.search_entries("bank"), "LOCKED");
+
+        let error = expect_err(h.service.unlock(WRONG_MASTER), "INVALID_CREDENTIALS");
+        assert_eq!(error.message, "Kata sandi induk salah atau berkas rusak.");
+        assert!(!h.service.status().unlocked);
+
+        let result = h.service.unlock(MASTER).unwrap();
+        assert_eq!(
+            serde_json::to_value(&result).unwrap(),
+            json!({"restoredFromBackup": false})
+        );
+        assert_eq!(
+            result,
+            UnlockResult {
+                restored_from_backup: false,
+            }
+        );
+        assert!(h.service.status().unlocked);
+        assert!(h.service.list_entries().unwrap().is_empty());
+    }
+
+    #[test]
+    fn unlock_di_direktori_kosong_mengembalikan_not_found() {
+        let h = Harness::new();
+        let error = expect_err(h.service.unlock(MASTER), "NOT_FOUND");
+        assert_eq!(error.message, "Brankas belum dibuat.");
+    }
+
+    #[test]
+    fn unlock_memulihkan_primary_dari_cadangan_tanpa_mengubah_cadangan() {
+        let h = Harness::new();
+        h.create();
+        h.save_sample("Bank");
+        assert!(h.dir.join(BACKUP_FILE).is_file());
+        assert_eq!(h.service.list_entries().unwrap().len(), 1);
+
+        let backup_before = fs::read(h.dir.join(BACKUP_FILE)).unwrap();
+        fs::write(h.dir.join(VAULT_FILE), "rusak").unwrap();
+        h.service.lock().unwrap();
+
+        let result = h.service.unlock(MASTER).unwrap();
+        assert_eq!(
+            result,
+            UnlockResult {
+                restored_from_backup: true,
+            }
+        );
+        assert!(h.service.status().unlocked);
+        assert_eq!(h.service.list_entries().unwrap(), Vec::<EntryMeta>::new());
+
+        let restored =
+            Envelope::from_json(&fs::read_to_string(h.dir.join(VAULT_FILE)).unwrap()).unwrap();
+        let backup = Envelope::from_json(std::str::from_utf8(&backup_before).unwrap()).unwrap();
+        assert_eq!(restored, backup);
+        assert_eq!(fs::read(h.dir.join(BACKUP_FILE)).unwrap(), backup_before);
+        assert!(!h.dir.join("vault.tmp").exists());
+    }
+
+    #[test]
+    fn unlock_cadangan_tetap_sukses_bila_restore_primary_gagal() {
+        let h = Harness::new();
+        h.create();
+        h.save_sample("Bank");
+        let backup_before = fs::read(h.dir.join(BACKUP_FILE)).unwrap();
+        fs::write(h.dir.join(VAULT_FILE), "rusak").unwrap();
+        fs::create_dir(h.dir.join("vault.tmp")).unwrap();
+        h.service.lock().unwrap();
+
+        let result = h.service.unlock(MASTER).unwrap();
+        assert_eq!(
+            result,
+            UnlockResult {
+                restored_from_backup: true,
+            }
+        );
+        assert!(h.service.status().unlocked);
+        assert!(h.service.list_entries().unwrap().is_empty());
+        assert_eq!(fs::read_to_string(h.dir.join(VAULT_FILE)).unwrap(), "rusak");
+        assert_eq!(fs::read(h.dir.join(BACKUP_FILE)).unwrap(), backup_before);
+        assert!(h.dir.join("vault.tmp").is_dir());
+    }
+
+    #[test]
+    fn unlock_kedua_berkas_rusak_mengembalikan_invalid_credentials_generik() {
+        let h = Harness::new();
+        h.create();
+        h.save_sample("Bank");
+        fs::write(h.dir.join(VAULT_FILE), "rusak").unwrap();
+        fs::write(h.dir.join(BACKUP_FILE), "{rusak").unwrap();
+        h.service.lock().unwrap();
+
+        let error = expect_err(h.service.unlock(MASTER), "INVALID_CREDENTIALS");
+        assert_eq!(error.message, "Kata sandi induk salah atau berkas rusak.");
+        let status = h.service.status();
+        assert!(status.has_vault);
+        assert!(!status.unlocked);
+        let error = expect_err(h.service.create_vault(MASTER), "ALREADY_EXISTS");
+        assert_eq!(error.message, "Brankas sudah ada.");
+    }
+
+    #[test]
+    fn enable_biometric_unlock_saat_terkunci_locked_tanpa_memanggil_adapter() {
+        let h = Harness::new();
+        h.create();
+        h.service.lock().unwrap();
+        let error = expect_err(h.service.enable_biometric_unlock(), "LOCKED");
+        assert_eq!(error.message, "Brankas terkunci.");
+        assert_eq!(h.bio.encrypt_call_count(), 0);
+        assert_eq!(h.bio.verify_call_count(), 0);
+        assert_eq!(h.bio.decrypt_call_count(), 0);
+        assert!(!h.dir.join(BIOMETRIC_FILE).exists());
+    }
+
+    #[test]
+    fn enable_biometric_unlock_saat_terbuka_menulis_berkas_dan_status_true() {
+        let h = Harness::new();
+        h.create();
+        h.service.enable_biometric_unlock().unwrap();
+
+        assert!(h.dir.join(BIOMETRIC_FILE).is_file());
+        assert!(!h.dir.join("biometric.tmp").exists());
+        let record = read_biometric(&h.dir).unwrap();
+        assert_eq!(record.vault_id.len(), 32);
+        assert_eq!(record.wrapped_dek, "bio-cipher-1");
+        assert_eq!(h.bio.encrypt_call_count(), 1);
+        let inputs = h.bio.encrypt_inputs();
+        assert_eq!(STANDARD.decode(&inputs[0]).unwrap().len(), 32);
+
+        let raw: Value =
+            serde_json::from_str(&fs::read_to_string(h.dir.join(BIOMETRIC_FILE)).unwrap()).unwrap();
+        assert_eq!(raw["vaultId"], json!(record.vault_id));
+        assert_eq!(raw["wrappedDek"], json!("bio-cipher-1"));
+        assert_eq!(
+            h.service.status(),
+            StatusView {
+                has_vault: true,
+                unlocked: true,
+                biometric_unlock: true,
+            }
+        );
+    }
+
+    #[test]
+    fn enable_biometric_unlock_encrypt_gagal_tanpa_berkas() {
+        let h = Harness::new();
+        h.create();
+        h.bio.push_encrypt(Err(()));
+        let error = expect_err(h.service.enable_biometric_unlock(), "BIOMETRIC_FAILED");
+        assert_eq!(error.message, "Verifikasi sidik jari gagal atau dibatalkan.");
+        assert_eq!(h.bio.encrypt_call_count(), 1);
+        assert!(!h.dir.join(BIOMETRIC_FILE).exists());
+        assert!(!h.service.status().biometric_unlock);
+    }
+
+    #[test]
+    fn enable_biometric_unlock_gagal_tulis_storage_failed() {
+        let h = Harness::new();
+        h.create();
+        fs::create_dir(h.dir.join("biometric.tmp")).unwrap();
+        let error = expect_err(h.service.enable_biometric_unlock(), "STORAGE_FAILED");
+        assert_eq!(error.message, "Gagal menyimpan brankas.");
+        assert!(!h.dir.join(BIOMETRIC_FILE).exists());
+        assert!(!h.service.status().biometric_unlock);
+
+        fs::remove_dir(h.dir.join("biometric.tmp")).unwrap();
+        h.service.enable_biometric_unlock().unwrap();
+        assert!(h.dir.join(BIOMETRIC_FILE).is_file());
+        assert!(h.service.status().biometric_unlock);
+    }
+
+    #[test]
+    fn lock_lalu_unlock_biometric_sukses() {
+        let h = Harness::new();
+        h.create();
+        h.save_sample("Bank");
+        h.service.enable_biometric_unlock().unwrap();
+        h.service.lock().unwrap();
+        assert!(!h.service.status().unlocked);
+
+        let result = h.service.unlock_biometric().unwrap();
+        assert_eq!(
+            result,
+            UnlockResult {
+                restored_from_backup: false,
+            }
+        );
+        assert_eq!(h.bio.decrypt_call_count(), 1);
+        assert!(h.service.status().unlocked);
+        assert_eq!(h.service.list_entries().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn unlock_biometric_decrypt_gagal_biometric_failed_dan_kata_sandi_tetap_sukses() {
+        let h = Harness::new();
+        h.create();
+        h.service.enable_biometric_unlock().unwrap();
+        h.service.lock().unwrap();
+        h.bio.push_decrypt(Err(()));
+
+        let error = expect_err(h.service.unlock_biometric(), "BIOMETRIC_FAILED");
+        assert_eq!(error.message, "Verifikasi sidik jari gagal atau dibatalkan.");
+        assert!(!h.service.status().unlocked);
+
+        h.service.unlock(MASTER).unwrap();
+        assert!(h.service.status().unlocked);
+    }
+
+    #[test]
+    fn unlock_biometric_tanpa_berkas_biometric_not_enabled() {
+        let h = Harness::new();
+        let error = expect_err(h.service.unlock_biometric(), "BIOMETRIC_NOT_ENABLED");
+        assert_eq!(error.message, "Buka dengan sidik jari belum diaktifkan.");
+        assert_eq!(h.bio.decrypt_call_count(), 0);
+    }
+
+    #[test]
+    fn unlock_biometric_hasil_dek_bukan_32_byte_base64_biometric_failed() {
+        let h = Harness::new();
+        h.create();
+        h.service.enable_biometric_unlock().unwrap();
+        h.service.lock().unwrap();
+
+        h.bio.push_decrypt(Ok(STANDARD.encode([0u8; 31])));
+        expect_err(h.service.unlock_biometric(), "BIOMETRIC_FAILED");
+        assert!(!h.service.status().unlocked);
+
+        h.bio.push_decrypt(Ok("bukan base64!!".to_string()));
+        expect_err(h.service.unlock_biometric(), "BIOMETRIC_FAILED");
+        assert!(!h.service.status().unlocked);
+    }
+
+    #[test]
+    fn unlock_biometric_vault_id_berbeda_invalid_credentials() {
+        let h = Harness::new();
+        h.create();
+        h.service.enable_biometric_unlock().unwrap();
+        h.service.lock().unwrap();
+        let mut raw: Value =
+            serde_json::from_str(&fs::read_to_string(h.dir.join(BIOMETRIC_FILE)).unwrap()).unwrap();
+        raw["vaultId"] = json!("0".repeat(32));
+        fs::write(
+            h.dir.join(BIOMETRIC_FILE),
+            serde_json::to_string(&raw).unwrap(),
+        )
+        .unwrap();
+
+        assert!(!h.service.status().biometric_unlock);
+        let error = expect_err(h.service.unlock_biometric(), "INVALID_CREDENTIALS");
+        assert_eq!(error.message, "Kata sandi induk salah atau berkas rusak.");
+        assert!(!h.service.status().unlocked);
+        assert!(h.service.unlock(MASTER).is_ok());
+    }
+
+    #[test]
+    fn unlock_biometric_memulihkan_primary_dari_cadangan() {
+        let h = Harness::new();
+        h.create();
+        h.save_sample("Bank");
+        h.service.enable_biometric_unlock().unwrap();
+        h.service.lock().unwrap();
+        let backup_before = fs::read(h.dir.join(BACKUP_FILE)).unwrap();
+        fs::write(h.dir.join(VAULT_FILE), "rusak").unwrap();
+
+        let result = h.service.unlock_biometric().unwrap();
+        assert_eq!(
+            result,
+            UnlockResult {
+                restored_from_backup: true,
+            }
+        );
+        assert!(h.service.list_entries().unwrap().is_empty());
+        assert!(
+            Envelope::from_json(&fs::read_to_string(h.dir.join(VAULT_FILE)).unwrap()).is_some()
+        );
+        assert_eq!(fs::read(h.dir.join(BACKUP_FILE)).unwrap(), backup_before);
+    }
+
+    #[test]
+    fn disable_biometric_unlock_menghapus_berkas_dan_status_false() {
+        let h = Harness::new();
+        h.create();
+        h.service.enable_biometric_unlock().unwrap();
+        assert!(h.dir.join(BIOMETRIC_FILE).is_file());
+        assert!(h.service.status().biometric_unlock);
+
+        h.service.disable_biometric_unlock();
+        assert!(!h.dir.join(BIOMETRIC_FILE).exists());
+        assert!(read_biometric(&h.dir).is_none());
+        assert!(!h.service.status().biometric_unlock);
+
+        h.service.disable_biometric_unlock();
+        assert!(!h.service.status().biometric_unlock);
+    }
+
+    #[test]
+    fn verify_biometric_saat_terkunci_locked_tanpa_prompt() {
+        let h = Harness::new();
+        h.create();
+        let meta = h.save_sample("Bank");
+        h.service.lock().unwrap();
+
+        let error = expect_err(h.service.verify_biometric(&meta.id), "LOCKED");
+        assert_eq!(error.message, "Brankas terkunci.");
+        assert_eq!(h.bio.verify_call_count(), 0);
+        expect_err(
+            h.service.verify_master_password(&meta.id, MASTER),
+            "LOCKED",
+        );
+    }
+
+    #[test]
+    fn verify_biometric_entry_tak_ada_entry_not_found_tanpa_prompt() {
+        let h = Harness::new();
+        h.create();
+        let error = expect_err(h.service.verify_biometric("tidak-ada"), "ENTRY_NOT_FOUND");
+        assert_eq!(error.message, "Entri tidak ditemukan.");
+        assert_eq!(h.bio.verify_call_count(), 0);
+    }
+
+    #[test]
+    fn verify_biometric_presence_gagal_biometric_failed_tanpa_izin() {
+        let h = Harness::new();
+        h.create();
+        let meta = h.save_sample("Bank");
+        h.bio.push_verify(Err(()));
+
+        let error = expect_err(h.service.verify_biometric(&meta.id), "BIOMETRIC_FAILED");
+        assert_eq!(error.message, "Verifikasi sidik jari gagal atau dibatalkan.");
+        assert_eq!(h.bio.verify_call_count(), 1);
+
+        let update = entry_input(Some(&meta.id), "Bank", "budi", "sandi-baru", "");
+        let error = expect_err(h.service.save_entry(update), "VERIFICATION_REQUIRED");
+        assert_eq!(error.message, "Verifikasi sidik jari diperlukan.");
+    }
+
+    #[test]
+    fn verify_biometric_sukses_memberi_izin_ubah_entri() {
+        let h = Harness::new();
+        h.create();
+        let meta = h.save_sample("Bank");
+        h.service.verify_biometric(&meta.id).unwrap();
+        assert_eq!(h.bio.verify_call_count(), 1);
+
+        let updated = h
+            .service
+            .save_entry(entry_input(
+                Some(&meta.id),
+                "Bank Baru",
+                "budi2",
+                "sandi-baru",
+                "catatan",
+            ))
+            .unwrap();
+        assert_eq!(updated.id, meta.id);
+        assert_eq!(updated.title, "Bank Baru");
+        assert_eq!(updated.username, "budi2");
+        assert_eq!(h.service.list_entries().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn verify_master_password_salah_invalid_credentials_benar_ok() {
+        let h = Harness::new();
+        h.create();
+        let meta = h.save_sample("Bank");
+
+        let error = expect_err(
+            h.service.verify_master_password(&meta.id, WRONG_MASTER),
+            "INVALID_CREDENTIALS",
+        );
+        assert_eq!(error.message, "Kata sandi induk salah atau berkas rusak.");
+        let update = entry_input(Some(&meta.id), "Bank", "budi", "sandi-baru", "");
+        expect_err(h.service.save_entry(update), "VERIFICATION_REQUIRED");
+
+        h.service.verify_master_password(&meta.id, MASTER).unwrap();
+        let updated = h
+            .service
+            .save_entry(entry_input(
+                Some(&meta.id),
+                "Bank",
+                "budi",
+                "sandi-baru",
+                "",
+            ))
+            .unwrap();
+        assert_eq!(updated.id, meta.id);
+    }
+
+    #[test]
+    fn save_entry_baru_muncul_di_list_dan_search() {
+        let h = Harness::new();
+        h.create();
+        let meta = h
+            .service
+            .save_entry(entry_input(
+                None,
+                "  Bank  ",
+                " budi ",
+                "rahasia-bank",
+                "catatan",
+            ))
+            .unwrap();
+        assert_eq!(meta.title, "Bank");
+        assert_eq!(meta.username, "budi");
+        assert!(meta.has_notes);
+        assert_eq!(meta.id.len(), 32);
+
+        assert_eq!(h.service.list_entries().unwrap(), vec![meta.clone()]);
+        assert_eq!(h.service.search_entries("bank").unwrap(), vec![meta.clone()]);
+        assert_eq!(h.service.search_entries("BUDI").unwrap(), vec![meta.clone()]);
+        assert!(h.service.search_entries("tidak-ada").unwrap().is_empty());
+        assert!(h.service.search_entries("rahasia-bank").unwrap().is_empty());
+        assert!(h.service.search_entries("catatan").unwrap().is_empty());
+    }
+
+    #[test]
+    fn save_entry_id_lama_tanpa_izin_dan_id_tak_ada() {
+        let h = Harness::new();
+        h.create();
+        let meta = h.save_sample("Bank");
+
+        let error = expect_err(
+            h.service
+                .save_entry(entry_input(Some(&meta.id), "Bank", "budi", "baru", "")),
+            "VERIFICATION_REQUIRED",
+        );
+        assert_eq!(error.message, "Verifikasi sidik jari diperlukan.");
+        let error = expect_err(
+            h.service.save_entry(entry_input(
+                Some("tidak-ada"),
+                "Bank",
+                "budi",
+                "baru",
+                "",
+            )),
+            "ENTRY_NOT_FOUND",
+        );
+        assert_eq!(error.message, "Entri tidak ditemukan.");
+        assert_eq!(h.service.list_entries().unwrap(), vec![meta]);
+    }
+
+    #[test]
+    fn save_entry_gagal_tulis_storage_failed_tanpa_ubah_memori_atau_disk() {
+        let h = Harness::new();
+        h.create();
+        let first = h.save_sample("Bank");
+        let primary_before = fs::read(h.dir.join(VAULT_FILE)).unwrap();
+        let backup_before = fs::read(h.dir.join(BACKUP_FILE)).unwrap();
+        fs::create_dir(h.dir.join("vault.tmp")).unwrap();
+
+        let error = expect_err(
+            h.service
+                .save_entry(entry_input(None, "Surel", "sari", "rahasia-surel", "")),
+            "STORAGE_FAILED",
+        );
+        assert_eq!(error.message, "Gagal menyimpan brankas.");
+        assert_eq!(h.service.list_entries().unwrap(), vec![first.clone()]);
+        assert_eq!(fs::read(h.dir.join(VAULT_FILE)).unwrap(), primary_before);
+        assert_eq!(fs::read(h.dir.join(BACKUP_FILE)).unwrap(), backup_before);
+        assert!(h.dir.join("vault.tmp").is_dir());
+
+        fs::remove_dir(h.dir.join("vault.tmp")).unwrap();
+        let second = h.save_sample("Surel");
+        assert_ne!(second.id, first.id);
+        assert_eq!(h.service.list_entries().unwrap().len(), 2);
+
+        h.service.lock().unwrap();
+        h.service.unlock(MASTER).unwrap();
+        let reopened = h.service.list_entries().unwrap();
+        assert_eq!(reopened.len(), 2);
+        assert!(reopened.iter().any(|meta| meta.id == first.id));
+        assert!(reopened.iter().any(|meta| meta.id == second.id));
+    }
+
+    #[test]
+    fn delete_entry_tanpa_izin_tak_ada_dan_dengan_izin() {
+        let h = Harness::new();
+        h.create();
+        let meta = h.save_sample("Bank");
+
+        let error = expect_err(h.service.delete_entry("tidak-ada"), "ENTRY_NOT_FOUND");
+        assert_eq!(error.message, "Entri tidak ditemukan.");
+        let error = expect_err(h.service.delete_entry(&meta.id), "VERIFICATION_REQUIRED");
+        assert_eq!(error.message, "Verifikasi sidik jari diperlukan.");
+        assert_eq!(h.service.list_entries().unwrap().len(), 1);
+
+        h.service.verify_biometric(&meta.id).unwrap();
+        h.service.delete_entry(&meta.id).unwrap();
+        assert!(h.service.list_entries().unwrap().is_empty());
+
+        h.service.lock().unwrap();
+        h.service.unlock(MASTER).unwrap();
+        assert!(h.service.list_entries().unwrap().is_empty());
+    }
+
+    #[test]
+    fn delete_entry_gagal_tulis_storage_failed_tanpa_ubah_memori_atau_disk() {
+        let h = Harness::new();
+        h.create();
+        let meta = h.save_sample("Bank");
+        h.service.verify_biometric(&meta.id).unwrap();
+        let primary_before = fs::read(h.dir.join(VAULT_FILE)).unwrap();
+        let backup_before = fs::read(h.dir.join(BACKUP_FILE)).unwrap();
+        fs::create_dir(h.dir.join("vault.tmp")).unwrap();
+
+        let error = expect_err(h.service.delete_entry(&meta.id), "STORAGE_FAILED");
+        assert_eq!(error.message, "Gagal menyimpan brankas.");
+        assert_eq!(h.service.list_entries().unwrap().len(), 1);
+        assert_eq!(fs::read(h.dir.join(VAULT_FILE)).unwrap(), primary_before);
+        assert_eq!(fs::read(h.dir.join(BACKUP_FILE)).unwrap(), backup_before);
+
+        fs::remove_dir(h.dir.join("vault.tmp")).unwrap();
+        h.service.delete_entry(&meta.id).unwrap();
+        assert!(h.service.list_entries().unwrap().is_empty());
+    }
+
+    #[test]
+    fn unlock_header_kdf_di_bawah_lantai_unsupported_kdf() {
+        let h = Harness::new();
+        h.create();
+        let path = h.dir.join(VAULT_FILE);
+        let mut raw: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        raw["kdf"]["mCostKib"] = json!(19_455);
+        fs::write(&path, serde_json::to_string(&raw).unwrap()).unwrap();
+        h.service.lock().unwrap();
+
+        let error = expect_err(h.service.unlock(MASTER), "UNSUPPORTED_KDF");
+        assert_eq!(error.message, "Parameter kunci tidak didukung.");
+        assert!(!h.service.status().unlocked);
+    }
+
+    #[test]
+    fn check_session_terkunci_setelah_diam_120_detik() {
+        let h = Harness::new();
+        h.create();
+        h.clock.set(119_999);
+        assert!(h.service.check_session().unlocked);
+        h.clock.set(120_000);
+        let status = h.service.check_session();
+        assert!(!status.unlocked);
+        assert!(status.has_vault);
+        expect_err(h.service.list_entries(), "LOCKED");
+    }
+
+    #[test]
+    fn touch_di_100000_menggeser_batas_diam() {
+        let h = Harness::new();
+        h.create();
+        h.clock.set(100_000);
+        assert!(h.service.touch().unlocked);
+        h.clock.set(219_999);
+        assert!(h.service.check_session().unlocked);
+        h.clock.set(220_000);
+        assert!(!h.service.check_session().unlocked);
+        expect_err(h.service.list_entries(), "LOCKED");
+    }
+
+    #[test]
+    fn on_background_29999_on_foreground_masih_terbuka() {
+        let h = Harness::new();
+        h.create();
+        h.service.on_background();
+        h.clock.advance(29_999);
+        h.service.on_foreground();
+        assert!(h.service.status().unlocked);
+        assert!(h.service.list_entries().is_ok());
+    }
+
+    #[test]
+    fn on_background_30000_lalu_check_session_terkunci() {
+        let h = Harness::new();
+        h.create();
+        h.service.on_background();
+        h.clock.advance(30_000);
+        let status = h.service.check_session();
+        assert!(!status.unlocked);
+        expect_err(h.service.list_entries(), "LOCKED");
+    }
+
+    #[test]
+    fn lock_membersihkan_papan_klip_hanya_bila_sewa_aktif() {
+        let h = Harness::new();
+        h.create();
+        lock(&h.service.session).note_clipboard_write(0);
+        h.service.lock().unwrap();
+        assert_eq!(h.clip.clears(), 1);
+        h.service.lock().unwrap();
+        assert_eq!(h.clip.clears(), 1);
+    }
+
+    #[test]
+    fn on_foreground_setelah_latar_30_detik_mengunci_dan_membersihkan_papan_klip() {
+        let h = Harness::new();
+        h.create();
+        lock(&h.service.session).note_clipboard_write(0);
+        h.service.on_background();
+        assert_eq!(h.clip.clears(), 0);
+        h.clock.set(30_000);
+        h.service.on_foreground();
+        assert_eq!(h.clip.clears(), 1);
+        assert!(!h.service.status().unlocked);
+    }
+
+    #[test]
+    fn housekeeping_saat_diam_mengunci_dan_membersihkan_papan_klip() {
+        let h = Harness::new();
+        h.create();
+        lock(&h.service.session).note_clipboard_write(0);
+        h.clock.set(120_000);
+        h.service.housekeeping();
+        assert_eq!(h.clip.clears(), 1);
+        assert!(!h.service.status().unlocked);
+    }
+
+    #[test]
+    fn kdf_calibrate_tidak_menjalankan_kdf_saat_new() {
+        let tmp = tempdir().unwrap();
+        let service = VaultService::new(
+            tmp.path().to_path_buf(),
+            Arc::new(FakeClock::new(0)),
+            Arc::new(FakeBiometric::default()),
+            Arc::new(FakeClipboard::default()),
+            KdfChoice::Calibrate,
+        );
+        assert!(lock(&service.kdf_cost).is_none());
+    }
+
+    #[test]
+    fn secret_field_berserialisasi_camel_case() {
+        assert_eq!(
+            serde_json::to_value(SecretField::Password).unwrap(),
+            json!("password")
+        );
+        assert_eq!(
+            serde_json::to_value(SecretField::Notes).unwrap(),
+            json!("notes")
+        );
+        let parsed: SecretField = serde_json::from_value(json!("notes")).unwrap();
+        assert_eq!(parsed, SecretField::Notes);
+        let parsed: SecretField = serde_json::from_value(json!("password")).unwrap();
+        assert_eq!(parsed, SecretField::Password);
+    }
+}
