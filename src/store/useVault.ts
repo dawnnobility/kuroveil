@@ -1,13 +1,22 @@
 import { create } from "zustand";
 import { api, normalizeError } from "../lib/api";
-import type { StatusView } from "../lib/types";
+import type { EntryMeta, StatusView } from "../lib/types";
 
 export type VaultPhase = "loading" | "firstRun" | "locked" | "unlocked";
+
+export interface VaultToast {
+  id: number;
+  message: string;
+}
 
 export interface VaultState {
   phase: VaultPhase;
   biometricUnlock: boolean;
   error: string | null;
+  entries: EntryMeta[];
+  query: string;
+  entriesLoading: boolean;
+  toast: VaultToast | null;
   bootstrap: () => Promise<void>;
   createVault: (password: string) => Promise<boolean>;
   unlock: (password: string) => Promise<boolean>;
@@ -17,9 +26,16 @@ export interface VaultState {
   touch: () => Promise<void>;
   handleLocked: (biometricUnlock?: boolean) => void;
   clearError: () => void;
+  reloadEntries: () => Promise<void>;
+  setQuery: (q: string) => Promise<void>;
+  showToast: (message: string) => void;
+  clearToast: (id: number) => void;
+  setBiometricUnlock: (enabled: boolean) => Promise<void>;
 }
 
 export const useVault = create<VaultState>((set, get) => {
+  let nextToastId = 1;
+
   function applySessionStatus(status: StatusView) {
     if (!status.unlocked && get().phase === "unlocked") {
       get().handleLocked(status.biometricUnlock);
@@ -32,6 +48,10 @@ export const useVault = create<VaultState>((set, get) => {
     phase: "loading",
     biometricUnlock: false,
     error: null,
+    entries: [],
+    query: "",
+    entriesLoading: false,
+    toast: null,
 
     bootstrap: async () => {
       try {
@@ -67,8 +87,11 @@ export const useVault = create<VaultState>((set, get) => {
 
     unlock: async (password) => {
       try {
-        await api.unlock(password);
+        const result = await api.unlock(password);
         set({ phase: "unlocked", error: null });
+        if (result.restoredFromBackup) {
+          get().showToast("Brankas dipulihkan dari cadangan.");
+        }
         return true;
       } catch (err) {
         set({ error: normalizeError(err).message });
@@ -78,8 +101,11 @@ export const useVault = create<VaultState>((set, get) => {
 
     unlockBiometric: async () => {
       try {
-        await api.unlockBiometric();
+        const result = await api.unlockBiometric();
         set({ phase: "unlocked", biometricUnlock: true, error: null });
+        if (result.restoredFromBackup) {
+          get().showToast("Brankas dipulihkan dari cadangan.");
+        }
         return true;
       } catch (err) {
         set({ error: normalizeError(err).message });
@@ -119,6 +145,8 @@ export const useVault = create<VaultState>((set, get) => {
       set((state) => ({
         phase: "locked",
         error: null,
+        toast: null,
+        entriesLoading: false,
         biometricUnlock:
           biometricUnlock === undefined ? state.biometricUnlock : biometricUnlock,
       }));
@@ -126,6 +154,67 @@ export const useVault = create<VaultState>((set, get) => {
 
     clearError: () => {
       set({ error: null });
+    },
+
+    reloadEntries: async () => {
+      set({ entriesLoading: true });
+      try {
+        const q = get().query;
+        const entries =
+          q.trim() === ""
+            ? await api.listEntries()
+            : await api.searchEntries(q);
+        set({ entries });
+      } catch (err) {
+        const normalized = normalizeError(err);
+        if (normalized.code === "LOCKED") {
+          get().handleLocked();
+          return;
+        }
+        get().showToast(normalized.message);
+      } finally {
+        set({ entriesLoading: false });
+      }
+    },
+
+    setQuery: async (q) => {
+      set({ query: q });
+      await get().reloadEntries();
+    },
+
+    showToast: (message) => {
+      const id = nextToastId;
+      nextToastId += 1;
+      set({ toast: { id, message } });
+    },
+
+    clearToast: (id) => {
+      if (get().toast?.id === id) {
+        set({ toast: null });
+      }
+    },
+
+    setBiometricUnlock: async (enabled) => {
+      try {
+        if (enabled) {
+          await api.enableBiometricUnlock();
+        } else {
+          await api.disableBiometricUnlock();
+        }
+        set({ biometricUnlock: enabled });
+        get().showToast(
+          enabled
+            ? "Buka dengan sidik jari diaktifkan."
+            : "Buka dengan sidik jari dimatikan.",
+        );
+      } catch (err) {
+        const normalized = normalizeError(err);
+        if (normalized.code === "LOCKED") {
+          get().handleLocked();
+          return;
+        }
+        get().showToast(normalized.message);
+      }
     },
   };
 });

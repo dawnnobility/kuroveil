@@ -3,6 +3,8 @@ import { SESSION_POLL_MS, TOUCH_THROTTLE_MS } from "./lib/constants";
 import { useVault } from "./store/useVault";
 import { FirstRunScreen } from "./ui/FirstRunScreen";
 import { LockScreen } from "./ui/LockScreen";
+import { Toast } from "./ui/Toast";
+import { VaultScreen } from "./ui/VaultScreen";
 import { VeilBackdrop } from "./ui/VeilBackdrop";
 
 export default function App() {
@@ -61,14 +63,9 @@ export default function App() {
         )}
         {phase === "firstRun" && <FirstRunScreen />}
         {phase === "locked" && <LockScreen />}
-        {phase === "unlocked" && (
-          <section data-testid="layar-brankas" className="flex flex-col gap-4 py-10">
-            <h1 className="font-display text-3xl leading-tight text-kv-aluminium">
-              Brankas
-            </h1>
-          </section>
-        )}
+        {phase === "unlocked" && <VaultScreen />}
       </div>
+      <Toast />
     </>
   );
 }
