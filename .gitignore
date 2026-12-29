@@ -6,6 +6,7 @@
 /.opencode/
 /.agents/
 /.impeccable/
+/.design/
 ui-audit/output/
 ui-audit/.artifacts/
 audit/
