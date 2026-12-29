@@ -1798,7 +1798,7 @@ dependencies = [
  "tauri-plugin-biometric",
  "tauri-plugin-clipboard-manager",
  "tempfile",
- "thiserror 2.0.27",
+ "tokio",
  "vault-core",
  "zeroize",
 ]

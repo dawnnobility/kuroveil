@@ -1,10 +1,96 @@
+mod biometric;
 pub mod clock;
+mod clipboard;
+mod commands;
 pub mod error;
 pub mod service;
 pub mod storage;
 
+use std::sync::Arc;
+use std::time::Duration;
+
+use tauri::Manager;
+
+use crate::biometric::PluginBiometric;
+use crate::clipboard::PluginClipboard;
+use crate::clock::SystemClock;
+use crate::service::{KdfChoice, VaultService};
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_biometric::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
+        .setup(|app| {
+            let dir = app.path().app_data_dir()?;
+            let biometric = Arc::new(PluginBiometric::new(app.handle().clone()));
+            let clipboard = Arc::new(PluginClipboard::new(app.handle().clone()));
+            let service = Arc::new(VaultService::new(
+                dir,
+                Arc::new(SystemClock),
+                biometric,
+                clipboard,
+                KdfChoice::Calibrate,
+            ));
+            app.manage(service.clone());
+
+            tauri::async_runtime::spawn(async move {
+                let mut interval = tokio::time::interval(Duration::from_millis(1000));
+                loop {
+                    interval.tick().await;
+                    let worker = Arc::clone(&service);
+                    let _ = tauri::async_runtime::spawn_blocking(move || worker.housekeeping())
+                        .await;
+                }
+            });
+            Ok(())
+        })
+        .on_window_event(|_window, event| match event {
+            #[cfg(mobile)]
+            tauri::WindowEvent::Suspended => {
+                if let Some(service) = _window
+                    .app_handle()
+                    .try_state::<Arc<VaultService>>()
+                    .map(|state| Arc::clone(state.inner()))
+                {
+                    let _ = tauri::async_runtime::spawn_blocking(move || service.on_background());
+                }
+            }
+            #[cfg(mobile)]
+            tauri::WindowEvent::Resumed => {
+                if let Some(service) = _window
+                    .app_handle()
+                    .try_state::<Arc<VaultService>>()
+                    .map(|state| Arc::clone(state.inner()))
+                {
+                    let _ = tauri::async_runtime::spawn_blocking(move || service.on_foreground());
+                }
+            }
+            _ => {}
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::vault_status,
+            commands::vault_create,
+            commands::vault_unlock,
+            commands::vault_unlock_biometric,
+            commands::vault_lock,
+            commands::vault_enable_biometric_unlock,
+            commands::vault_disable_biometric_unlock,
+            commands::session_check,
+            commands::session_touch,
+            commands::verify_biometric,
+            commands::verify_master_password,
+            commands::entries_list,
+            commands::entries_search,
+            commands::entry_reveal,
+            commands::entry_copy_username,
+            commands::entry_copy_password,
+            commands::entry_save,
+            commands::entry_delete,
+            commands::generator_password,
+            commands::generator_passphrase,
+            commands::generator_copy,
+        ])
         .run(tauri::generate_context!())
         .expect("Kuroveil gagal berjalan");
 }
