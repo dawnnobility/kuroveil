@@ -692,7 +692,7 @@ describe("useVault", () => {
 
       await useVault.getState().reloadEntries();
 
-      expect(mocks.searchEntries).toHaveBeenCalledWith(" bank ");
+      expect(mocks.searchEntries).toHaveBeenCalledWith(" bank ", "all", "titleAsc");
       expect(mocks.listEntries).not.toHaveBeenCalled();
       expect(useVault.getState().entries).toEqual([CONTOH_ENTRI[0]]);
     });
@@ -901,7 +901,7 @@ describe("useVault", () => {
       await useVault.getState().setQuery("bank");
 
       expect(useVault.getState().query).toBe("bank");
-      expect(mocks.searchEntries).toHaveBeenCalledWith("bank");
+      expect(mocks.searchEntries).toHaveBeenCalledWith("bank", "all", "titleAsc");
       expect(useVault.getState().entries).toEqual([CONTOH_ENTRI[0]]);
     });
 

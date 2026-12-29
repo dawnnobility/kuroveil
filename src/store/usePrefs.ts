@@ -8,7 +8,12 @@ import {
   PASSWORD_LEN_MIN,
 } from "../lib/constants";
 import { LANGUAGES, type Language } from "../lib/i18n";
-import { PASSWORD_DEFAULTS, type PasswordOptions } from "../lib/types";
+import {
+  PASSWORD_DEFAULTS,
+  type EntryFilter,
+  type EntrySort,
+  type PasswordOptions,
+} from "../lib/types";
 
 export const THEMES = ["malam", "fajar"] as const;
 export type ThemePref = (typeof THEMES)[number];
@@ -22,6 +27,9 @@ export type MotionPref = (typeof MOTIONS)[number];
 export const GENERATOR_MODES = ["password", "passphrase"] as const;
 export type GeneratorMode = (typeof GENERATOR_MODES)[number];
 
+export const ENTRY_FILTERS = ["all", "favorite"] as const;
+export const ENTRY_SORTS = ["titleAsc", "titleDesc", "updatedDesc"] as const;
+
 export interface GeneratorPrefs {
   mode: GeneratorMode;
   options: PasswordOptions;
@@ -33,6 +41,8 @@ export interface PrefsData {
   accent: AccentPref;
   motion: MotionPref;
   language: Language;
+  entryFilter: EntryFilter;
+  entrySort: EntrySort;
   generator: GeneratorPrefs;
 }
 
@@ -41,6 +51,8 @@ export interface PrefsState extends PrefsData {
   setAccent: (accent: AccentPref) => void;
   setMotion: (motion: MotionPref) => void;
   setLanguage: (language: Language) => void;
+  setEntryFilter: (filter: EntryFilter) => void;
+  setEntrySort: (sort: EntrySort) => void;
   setGeneratorMode: (mode: GeneratorMode) => void;
   setGeneratorOptions: (options: PasswordOptions) => void;
   setGeneratorWords: (words: number) => void;
@@ -114,6 +126,8 @@ export function sanitizePrefs(raw: unknown): PrefsData {
     accent: pick(record.accent, ACCENTS, "emas"),
     motion: pick(record.motion, MOTIONS, "system"),
     language: pick(record.language, LANGUAGES, "id"),
+    entryFilter: pick(record.entryFilter, ENTRY_FILTERS, "all"),
+    entrySort: pick(record.entrySort, ENTRY_SORTS, "titleAsc"),
     generator: {
       mode: pick(generator.mode, GENERATOR_MODES, "password"),
       options: sanitizePasswordOptions(generator.options),
@@ -187,6 +201,12 @@ export const usePrefs = create<PrefsState>()(
       setLanguage: (language) => {
         if (LANGUAGES.includes(language)) set({ language });
       },
+      setEntryFilter: (filter) => {
+        if (ENTRY_FILTERS.includes(filter)) set({ entryFilter: filter });
+      },
+      setEntrySort: (sort) => {
+        if (ENTRY_SORTS.includes(sort)) set({ entrySort: sort });
+      },
       setGeneratorMode: (mode) => {
         if (GENERATOR_MODES.includes(mode)) {
           set((state) => ({
@@ -224,6 +244,8 @@ export const usePrefs = create<PrefsState>()(
         accent: state.accent,
         motion: state.motion,
         language: state.language,
+        entryFilter: state.entryFilter,
+        entrySort: state.entrySort,
         generator: state.generator,
       }),
       merge: (persisted, current) => ({

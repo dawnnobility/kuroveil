@@ -265,9 +265,12 @@ const id = {
     exportTitle: "Ekspor cadangan",
     exportDescription:
       "Masukkan kata sandi induk untuk mengunci berkas cadangan. Simpan berkas di tempat aman.",
+    exportButton: "Ekspor cadangan",
+    restoreButton: "Pulihkan dari cadangan",
     exportPassword: "Kata sandi induk",
     exportSubmit: "Pilih lokasi simpan",
     exporting: "Menyiapkan cadangan…",
+    restorePick: "Pilih berkas cadangan",
     restoreEyebrow: "Pulihkan brankas",
     restoreTitle: "Pulihkan dari cadangan",
     restoreDescription:
@@ -585,9 +588,12 @@ const en: Messages = {
     exportTitle: "Export backup",
     exportDescription:
       "Enter your master password to lock the backup file. Keep the file somewhere safe.",
+    exportButton: "Export backup",
+    restoreButton: "Restore from backup",
     exportPassword: "Master password",
     exportSubmit: "Choose save location",
     exporting: "Preparing backup…",
+    restorePick: "Choose backup file",
     restoreEyebrow: "Restore vault",
     restoreTitle: "Restore from backup",
     restoreDescription:
@@ -685,6 +691,18 @@ const TRANSLATIONS_EN: Record<string, string> = {
   "Brankas dipulihkan dari cadangan.": "Vault restored from backup.",
   "Buka dengan sidik jari diaktifkan.": "Fingerprint unlock enabled.",
   "Buka dengan sidik jari dimatikan.": "Fingerprint unlock disabled.",
+  "Berkas cadangan tidak valid.": "Backup file is not valid.",
+  "Gagal menulis berkas cadangan.": "Failed to write the backup file.",
+  "Gagal membaca berkas cadangan.": "Failed to read the backup file.",
+  "Pilihan kunci otomatis tidak didukung.":
+    "Auto-lock choice is not supported.",
+  "Entri ini tidak memiliki kode 2FA.": "This entry has no 2FA code.",
+  "Rahasia 2FA harus Base32 yang valid sepanjang 10–80 byte setelah didekode.":
+    "2FA secret must be valid Base32, 10–80 bytes after decoding.",
+  "Algoritma 2FA harus SHA1, SHA256, atau SHA512.":
+    "2FA algorithm must be SHA1, SHA256, or SHA512.",
+  "Jumlah digit 2FA harus 6 atau 8.": "2FA digits must be 6 or 8.",
+  "Periode 2FA harus 30 detik.": "2FA period must be 30 seconds.",
 };
 
 export function getMessages(language: Language): Messages {

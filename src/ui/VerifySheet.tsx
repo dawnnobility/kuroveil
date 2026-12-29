@@ -1,6 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import {
-  CircleAlert,
   Fingerprint,
   KeyRound,
   LoaderCircle,
@@ -9,10 +8,11 @@ import {
 import { motion } from "motion/react";
 import { api, normalizeError } from "../lib/api";
 import { useBackButton } from "../lib/backButton";
-import { translate } from "../lib/i18n";
+import { useCountdown } from "../lib/useCountdown";
 import { useI18n } from "../lib/useI18n";
 import { useMotionReduced } from "../store/usePrefs";
 import { useVault } from "../store/useVault";
+import { AttemptError } from "./AttemptError";
 
 const SHEET_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
 
@@ -23,7 +23,7 @@ export interface VerifySheetProps {
 }
 
 export function VerifySheet({ entryId, onClose, onVerified }: VerifySheetProps) {
-  const { language, t } = useI18n();
+  const { t } = useI18n();
   const reducedMotion = useMotionReduced();
   const handleLocked = useVault((state) => state.handleLocked);
   const titleId = useId();
@@ -32,10 +32,13 @@ export function VerifySheet({ entryId, onClose, onVerified }: VerifySheetProps) 
   const [password, setPassword] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [retryUntil, setRetryUntil] = useState<number | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const biometricRef = useRef<HTMLButtonElement>(null);
   const passwordInputRef = useRef<HTMLInputElement>(null);
   const mountedRef = useRef(true);
+
+  const cooling = useCountdown(retryUntil) > 0;
 
   useBackButton(() => {
     if (!pending) onClose();
@@ -77,8 +80,30 @@ export function VerifySheet({ entryId, onClose, onVerified }: VerifySheetProps) 
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [pending, onClose]);
 
+  function handleFailure(err: unknown) {
+    if (!mountedRef.current) {
+      return;
+    }
+    setPending(false);
+    const normalized = normalizeError(err);
+    if (normalized.code === "LOCKED") {
+      handleLocked();
+      onClose();
+      return;
+    }
+    if (
+      normalized.code === "TOO_MANY_ATTEMPTS" &&
+      normalized.retryAfterSeconds !== null
+    ) {
+      setError(null);
+      setRetryUntil(Date.now() + normalized.retryAfterSeconds * 1000);
+      return;
+    }
+    setError(normalized.message);
+  }
+
   async function handleBiometric() {
-    if (pending) return;
+    if (pending || cooling) return;
     setError(null);
     setPending(true);
     try {
@@ -89,23 +114,13 @@ export function VerifySheet({ entryId, onClose, onVerified }: VerifySheetProps) 
       setPending(false);
       onVerified();
     } catch (err) {
-      if (!mountedRef.current) {
-        return;
-      }
-      setPending(false);
-      const normalized = normalizeError(err);
-      if (normalized.code === "LOCKED") {
-        handleLocked();
-        onClose();
-        return;
-      }
-      setError(normalized.message);
+      handleFailure(err);
     }
   }
 
   async function handlePasswordSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pending) return;
+    if (pending || cooling) return;
     setError(null);
     setPending(true);
     try {
@@ -116,22 +131,12 @@ export function VerifySheet({ entryId, onClose, onVerified }: VerifySheetProps) 
       setPending(false);
       onVerified();
     } catch (err) {
-      if (!mountedRef.current) {
-        return;
-      }
-      setPending(false);
-      const normalized = normalizeError(err);
-      if (normalized.code === "LOCKED") {
-        handleLocked();
-        onClose();
-        return;
-      }
-      setError(normalized.message);
+      handleFailure(err);
     }
   }
 
   function handleOpenPassword() {
-    if (pending) return;
+    if (pending || cooling) return;
     setError(null);
     setPasswordMode(true);
   }
@@ -176,18 +181,7 @@ export function VerifySheet({ entryId, onClose, onVerified }: VerifySheetProps) 
             </div>
           </div>
 
-          {error && (
-            <p
-              role="alert"
-              className="flex items-start gap-2 rounded-[4px] border border-kv-alert/50 bg-kv-obsidian px-3 py-2 text-sm text-kv-alert"
-            >
-              <CircleAlert
-                aria-hidden="true"
-                className="mt-0.5 size-4 shrink-0"
-              />
-              <span>{translate(error, language)}</span>
-            </p>
-          )}
+          <AttemptError error={error} retryUntil={retryUntil} />
 
           <div className="flex flex-col gap-2">
             <button
@@ -195,7 +189,7 @@ export function VerifySheet({ entryId, onClose, onVerified }: VerifySheetProps) 
               type="button"
               data-testid="tombol-gunakan-sidik-jari"
               onClick={() => void handleBiometric()}
-              disabled={pending}
+              disabled={pending || cooling}
               className="kv-btn kv-btn-primary w-full px-4"
             >
               {pending ? (
@@ -210,7 +204,7 @@ export function VerifySheet({ entryId, onClose, onVerified }: VerifySheetProps) 
               type="button"
               data-testid="tombol-pakai-kata-sandi-induk"
               onClick={handleOpenPassword}
-              disabled={pending}
+              disabled={pending || cooling}
               aria-expanded={passwordMode}
               className="kv-btn kv-btn-secondary w-full px-4"
             >
@@ -251,7 +245,7 @@ export function VerifySheet({ entryId, onClose, onVerified }: VerifySheetProps) 
               <button
                 type="submit"
                 data-testid="tombol-verifikasi"
-                disabled={pending}
+                disabled={pending || cooling}
                 className="kv-btn kv-btn-primary w-full px-4"
               >
                 {pending ? (

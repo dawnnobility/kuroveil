@@ -372,7 +372,7 @@ describe("VaultScreen", () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(1);
       });
-      expect(mocks.searchEntries).toHaveBeenCalledWith("bank");
+      expect(mocks.searchEntries).toHaveBeenCalledWith("bank", "all", "titleAsc");
       expect(useVault.getState().query).toBe("bank");
       expect(screen.getByText("Bank")).toBeInTheDocument();
       expect(screen.queryByText("Surel")).not.toBeInTheDocument();
@@ -436,7 +436,7 @@ describe("VaultScreen", () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
       });
-      expect(mocks.searchEntries).toHaveBeenCalledWith("tidakada");
+      expect(mocks.searchEntries).toHaveBeenCalledWith("tidakada", "all", "titleAsc");
       expect(screen.getByTestId("daftar-kosong")).toHaveTextContent(
         "Tidak ada entri yang cocok.",
       );

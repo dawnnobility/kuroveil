@@ -1,34 +1,41 @@
 import { useId, useRef, useState, type FormEvent } from "react";
 import {
-  CircleAlert,
   Fingerprint,
   KeyRound,
   LoaderCircle,
   Unlock,
+  Upload,
 } from "lucide-react";
-import { translate } from "../lib/i18n";
+import { useCountdown } from "../lib/useCountdown";
 import { useI18n } from "../lib/useI18n";
 import { useVault } from "../store/useVault";
+import { AttemptError } from "./AttemptError";
 import { BrandBar } from "./BrandBar";
+import { RestoreBackupDialog } from "./RestoreBackupDialog";
 import { SecurityStrip } from "./SecurityStrip";
 
 export function LockScreen() {
-  const { language, t } = useI18n();
+  const { t } = useI18n();
   const unlock = useVault((state) => state.unlock);
   const unlockBiometric = useVault((state) => state.unlockBiometric);
   const biometricUnlock = useVault((state) => state.biometricUnlock);
   const error = useVault((state) => state.error);
+  const retryUntil = useVault((state) => state.retryUntil);
   const clearError = useVault((state) => state.clearError);
 
   const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [restoreOpen, setRestoreOpen] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const inputId = useId();
   const errorId = useId();
 
+  const cooling = useCountdown(retryUntil) > 0;
+  const hasError = error !== null || cooling;
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (submitting) return;
+    if (submitting || cooling) return;
     clearError();
     setSubmitting(true);
     const ok = await unlock(password);
@@ -39,7 +46,7 @@ export function LockScreen() {
   }
 
   async function handleBiometric() {
-    if (submitting) return;
+    if (submitting || cooling) return;
     clearError();
     setSubmitting(true);
     await unlockBiometric();
@@ -75,7 +82,7 @@ export function LockScreen() {
                   type="button"
                   data-testid="tombol-buka-sidik-jari"
                   onClick={() => void handleBiometric()}
-                  disabled={submitting}
+                  disabled={submitting || cooling}
                   className="kv-btn kv-btn-secondary w-full px-4"
                 >
                   {submitting ? (
@@ -128,32 +135,24 @@ export function LockScreen() {
                       if (error) clearError();
                     }}
                     autoComplete="current-password"
-                    aria-describedby={error ? errorId : undefined}
-                    aria-invalid={error ? true : undefined}
+                    aria-describedby={hasError ? errorId : undefined}
+                    aria-invalid={hasError ? true : undefined}
                     className="kv-input kv-input-icon"
                   />
                 </div>
               </div>
 
-              {error && (
-                <p
-                  id={errorId}
-                  role="alert"
-                  data-testid="galat"
-                  className="flex items-start gap-2 rounded-[4px] border border-kv-alert/50 bg-kv-obsidian px-3 py-2 text-sm text-kv-alert"
-                >
-                  <CircleAlert
-                    aria-hidden="true"
-                    className="mt-0.5 size-4 shrink-0"
-                  />
-                  <span>{translate(error, language)}</span>
-                </p>
-              )}
+              <AttemptError
+                error={error}
+                retryUntil={retryUntil}
+                id={errorId}
+                testId="galat"
+              />
 
               <button
                 type="submit"
                 data-testid="tombol-buka"
-                disabled={submitting}
+                disabled={submitting || cooling}
                 className="kv-btn kv-btn-primary w-full px-4"
               >
                 {submitting ? (
@@ -164,9 +163,25 @@ export function LockScreen() {
                 {t.lock.submit}
               </button>
             </form>
+
+            <div className="border-t border-kv-line pt-4">
+              <button
+                type="button"
+                data-testid="tombol-pulihkan-cadangan"
+                onClick={() => setRestoreOpen(true)}
+                className="kv-btn kv-btn-quiet w-full px-4"
+              >
+                <Upload aria-hidden="true" className="size-4" />
+                {t.lock.restoreLink}
+              </button>
+            </div>
           </div>
         </div>
       </div>
+
+      {restoreOpen && (
+        <RestoreBackupDialog onClose={() => setRestoreOpen(false)} />
+      )}
     </section>
   );
 }

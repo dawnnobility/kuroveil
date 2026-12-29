@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import {
   Check,
+  Download,
   FileText,
   KeyRound,
   Languages,
@@ -8,6 +9,7 @@ import {
   Palette,
   RotateCcw,
   Sun,
+  Upload,
   X,
 } from "lucide-react";
 import { motion } from "motion/react";
@@ -27,6 +29,10 @@ import {
   type MotionPref,
   type ThemePref,
 } from "../store/usePrefs";
+import { useVault } from "../store/useVault";
+import { ChangePasswordDialog } from "./ChangePasswordDialog";
+import { ExportBackupDialog } from "./ExportBackupDialog";
+import { RestoreBackupDialog } from "./RestoreBackupDialog";
 
 const SHEET_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
 
@@ -75,6 +81,12 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
   const setGeneratorOptions = usePrefs((state) => state.setGeneratorOptions);
   const setGeneratorWords = usePrefs((state) => state.setGeneratorWords);
   const resetPrefs = usePrefs((state) => state.resetPrefs);
+  const phase = useVault((state) => state.phase);
+  const unlocked = phase === "unlocked";
+
+  const [dialog, setDialog] = useState<
+    "password" | "export" | "restore" | null
+  >(null);
 
   const titleId = useId();
   const lengthId = useId();
@@ -102,13 +114,13 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
 
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") {
+      if (event.key === "Escape" && dialog === null) {
         onClose();
       }
     }
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [onClose]);
+  }, [dialog, onClose]);
 
   useEffect(() => {
     setWordsText(String(generator.words));
@@ -168,7 +180,12 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
     : { duration: 0.24, ease: SHEET_EASE };
 
   return (
-    <div className="kv-scrim fixed inset-0 z-50 flex items-end justify-center overflow-y-auto px-4 pt-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:items-center sm:p-6">
+    <>
+    <div
+      inert={dialog !== null}
+      aria-hidden={dialog !== null ? true : undefined}
+      className="kv-scrim fixed inset-0 z-50 flex items-end justify-center overflow-y-auto px-4 pt-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:items-center sm:p-6"
+    >
       <motion.div
         initial={initial}
         animate={animate}
@@ -500,6 +517,58 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
             </div>
           </fieldset>
 
+          {unlocked && (
+            <>
+              <fieldset className="min-w-0 border-t border-kv-line pt-3">
+                <legend className="kv-label px-1.5">
+                  {t.settings.passwordLegend}
+                </legend>
+                <div className="mt-1">
+                  <button
+                    type="button"
+                    data-testid="tombol-ganti-sandi-induk"
+                    onClick={() => setDialog("password")}
+                    className="kv-btn kv-btn-secondary min-h-11 w-full px-4 sm:w-auto"
+                  >
+                    <KeyRound aria-hidden="true" className="size-4" />
+                    {t.settings.changePassword}
+                  </button>
+                </div>
+              </fieldset>
+
+              <fieldset className="min-w-0 border-t border-kv-line pt-3">
+                <legend className="kv-label px-1.5">
+                  {t.settings.backupLegend}
+                </legend>
+                <div className="mt-1 flex flex-col gap-3">
+                  <p className="text-sm leading-relaxed text-kv-fog">
+                    {t.settings.backupIntro}
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      data-testid="tombol-ekspor-cadangan-pengaturan"
+                      onClick={() => setDialog("export")}
+                      className="kv-btn kv-btn-secondary min-h-11 px-4"
+                    >
+                      <Download aria-hidden="true" className="size-4" />
+                      {t.backup.exportButton}
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="tombol-pulihkan-cadangan-pengaturan"
+                      onClick={() => setDialog("restore")}
+                      className="kv-btn kv-btn-quiet min-h-11 px-4"
+                    >
+                      <Upload aria-hidden="true" className="size-4" />
+                      {t.backup.restoreButton}
+                    </button>
+                  </div>
+                </div>
+              </fieldset>
+            </>
+          )}
+
           <div className="flex flex-col gap-2 border-t border-kv-line pt-4">
             <div className="flex flex-wrap items-center gap-2">
               <button
@@ -528,5 +597,18 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
         </section>
       </motion.div>
     </div>
+    {dialog === "password" && (
+      <ChangePasswordDialog onClose={() => setDialog(null)} />
+    )}
+    {dialog === "export" && (
+      <ExportBackupDialog onClose={() => setDialog(null)} />
+    )}
+    {dialog === "restore" && (
+      <RestoreBackupDialog
+        onClose={() => setDialog(null)}
+        onRestored={onClose}
+      />
+    )}
+    </>
   );
 }

@@ -16,6 +16,7 @@ export interface VaultState {
   phase: VaultPhase;
   biometricUnlock: boolean;
   error: string | null;
+  retryUntil: number | null;
   entries: EntryMeta[];
   query: string;
   entriesLoading: boolean;
@@ -28,6 +29,7 @@ export interface VaultState {
   checkSession: () => Promise<void>;
   touch: () => Promise<void>;
   handleLocked: (biometricUnlock?: boolean) => void;
+  handleRestored: (status: StatusView) => void;
   clearError: () => void;
   reloadEntries: () => Promise<void>;
   setQuery: (q: string) => Promise<void>;
@@ -50,6 +52,15 @@ export const useVault = create<VaultState>((set, get) => {
     set({ biometricUnlock: status.biometricUnlock, error: null });
   }
 
+  function failureState(err: unknown): { error: string | null; retryUntil: number | null } {
+    const normalized = normalizeError(err);
+    const retryAfter = normalized.retryAfterSeconds;
+    if (normalized.code === "TOO_MANY_ATTEMPTS" && retryAfter !== null) {
+      return { error: null, retryUntil: Date.now() + retryAfter * 1000 };
+    }
+    return { error: normalized.message, retryUntil: null };
+  }
+
   function handleSessionError(err: unknown) {
     if (get().phase !== "unlocked") return;
     const normalized = normalizeError(err);
@@ -66,6 +77,7 @@ export const useVault = create<VaultState>((set, get) => {
     phase: "loading",
     biometricUnlock: false,
     error: null,
+    retryUntil: null,
     entries: [],
     query: "",
     entriesLoading: false,
@@ -82,9 +94,10 @@ export const useVault = create<VaultState>((set, get) => {
               : "locked",
           biometricUnlock: status.biometricUnlock,
           error: null,
+          retryUntil: null,
         });
       } catch (err) {
-        set({ phase: "locked", error: normalizeError(err).message });
+        set({ phase: "locked", error: normalizeError(err).message, retryUntil: null });
       }
     },
 
@@ -95,10 +108,11 @@ export const useVault = create<VaultState>((set, get) => {
           phase: "unlocked",
           biometricUnlock: status.biometricUnlock,
           error: null,
+          retryUntil: null,
         });
         return true;
       } catch (err) {
-        set({ error: normalizeError(err).message });
+        set({ error: normalizeError(err).message, retryUntil: null });
         return false;
       }
     },
@@ -106,7 +120,7 @@ export const useVault = create<VaultState>((set, get) => {
     unlock: async (password) => {
       try {
         const result = await api.unlock(password);
-        set({ phase: "unlocked", error: null });
+        set({ phase: "unlocked", error: null, retryUntil: null });
         if (result.restoredFromBackup) {
           get().showToast(
             getMessages(usePrefs.getState().language).toasts.restored,
@@ -114,7 +128,7 @@ export const useVault = create<VaultState>((set, get) => {
         }
         return true;
       } catch (err) {
-        set({ error: normalizeError(err).message });
+        set(failureState(err));
         return false;
       }
     },
@@ -122,7 +136,12 @@ export const useVault = create<VaultState>((set, get) => {
     unlockBiometric: async () => {
       try {
         const result = await api.unlockBiometric();
-        set({ phase: "unlocked", biometricUnlock: true, error: null });
+        set({
+          phase: "unlocked",
+          biometricUnlock: true,
+          error: null,
+          retryUntil: null,
+        });
         if (result.restoredFromBackup) {
           get().showToast(
             getMessages(usePrefs.getState().language).toasts.restored,
@@ -130,7 +149,7 @@ export const useVault = create<VaultState>((set, get) => {
         }
         return true;
       } catch (err) {
-        set({ error: normalizeError(err).message });
+        set(failureState(err));
         return false;
       }
     },
@@ -168,6 +187,7 @@ export const useVault = create<VaultState>((set, get) => {
       set((state) => ({
         phase: "locked",
         error: null,
+        retryUntil: null,
         toast: null,
         entries: [],
         query: "",
@@ -175,6 +195,25 @@ export const useVault = create<VaultState>((set, get) => {
         biometricUnlock:
           biometricUnlock === undefined ? state.biometricUnlock : biometricUnlock,
       }));
+    },
+
+    handleRestored: (status) => {
+      entriesGeneration += 1;
+      set({
+        phase: status.unlocked ? "unlocked" : "locked",
+        biometricUnlock: status.biometricUnlock,
+        error: null,
+        retryUntil: null,
+        query: "",
+        entries: [],
+        entriesLoading: false,
+      });
+      if (status.unlocked) {
+        void get().reloadEntries();
+      }
+      get().showToast(
+        getMessages(usePrefs.getState().language).toasts.restored,
+      );
     },
 
     clearError: () => {
@@ -188,10 +227,11 @@ export const useVault = create<VaultState>((set, get) => {
       set({ entriesLoading: true });
       try {
         const q = get().query;
+        const { entryFilter, entrySort } = usePrefs.getState();
         const entries =
           trimWhitespace(q) === ""
-            ? await api.listEntries()
-            : await api.searchEntries(q);
+            ? await api.listEntries(entryFilter, entrySort)
+            : await api.searchEntries(q, entryFilter, entrySort);
         if (entriesGeneration !== generation || get().phase !== "unlocked") {
           return;
         }

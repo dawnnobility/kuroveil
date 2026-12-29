@@ -38,6 +38,8 @@ describe("usePrefs", () => {
       accent: "emas",
       motion: "system",
       language: "id",
+      entryFilter: "all",
+      entrySort: "titleAsc",
       generator: {
         mode: "password",
         options: PASSWORD_DEFAULTS,
@@ -165,6 +167,8 @@ describe("sanitizePrefs", () => {
       accent: "delima",
       motion: "full",
       language: "en",
+      entryFilter: "all",
+      entrySort: "titleAsc",
       generator: {
         mode: "passphrase",
         options: {
