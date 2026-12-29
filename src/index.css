@@ -613,87 +613,11 @@ html[data-theme="fajar"] {
   }
 
   .kv-preview-malam {
-    background: linear-gradient(
-      112deg,
-      #13231d 0 46%,
-      #0c1714 46% 58%,
-      #f7f0e0 58% 84%,
-      #e6ba61 84% 100%
-    );
+    background-color: #0c1714;
   }
 
   .kv-preview-fajar {
-    background: linear-gradient(
-      112deg,
-      #e6dbc5 0 46%,
-      #d9ccb1 46% 58%,
-      #fdf8ec 58% 84%,
-      #754f10 84% 100%
-    );
-  }
-
-  .kv-velvet {
-    background-image:
-      repeating-linear-gradient(
-        90deg,
-        rgb(255 255 255 / 0.022) 0,
-        rgb(255 255 255 / 0.022) 1px,
-        transparent 1px,
-        transparent 52px
-      ),
-      repeating-linear-gradient(
-        90deg,
-        rgb(0 0 0 / 0.18) 0,
-        rgb(0 0 0 / 0.18) 18px,
-        transparent 18px,
-        transparent 52px
-      ),
-      radial-gradient(120% 92% at 50% 38%, transparent 38%, rgb(0 0 0 / 0.5) 100%);
-  }
-
-  html[data-theme="fajar"] .kv-velvet {
-    background-image:
-      repeating-linear-gradient(
-        90deg,
-        rgb(30 43 36 / 0.03) 0,
-        rgb(30 43 36 / 0.03) 1px,
-        transparent 1px,
-        transparent 52px
-      ),
-      radial-gradient(120% 92% at 50% 38%, transparent 46%, rgb(90 75 45 / 0.16) 100%);
-  }
-
-  .kv-ambient {
-    background:
-      radial-gradient(
-        58% 46% at 84% 0%,
-        color-mix(in srgb, var(--color-kv-accent-fill) 15%, transparent),
-        transparent 72%
-      ),
-      radial-gradient(
-        46% 42% at 4% 100%,
-        color-mix(in srgb, var(--color-kv-amber) 10%, transparent),
-        transparent 72%
-      );
-  }
-
-  .kv-veil {
-    position: relative;
-  }
-
-  .kv-veil::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    background-image: repeating-linear-gradient(
-      to right,
-      rgb(255 255 255 / 0.04) 0,
-      rgb(255 255 255 / 0.04) 1px,
-      transparent 1px,
-      transparent 22px
-    );
-    box-shadow: inset 0 -90px 100px -60px rgb(0 0 0 / 0.75);
-    pointer-events: none;
+    background-color: #e6dbc5;
   }
 
   .kv-scrim {
@@ -710,6 +634,43 @@ html[data-theme="fajar"] {
     box-shadow:
       inset 0 1px 0 rgb(255 255 255 / 0.06),
       0 18px 38px -18px color-mix(in srgb, var(--color-kv-veil) 82%, transparent);
+  }
+
+  .kv-splash {
+    background-color: var(--color-kv-obsidian);
+    opacity: 1;
+    transition: opacity 320ms ease-out;
+  }
+
+  .kv-splash[data-leaving="true"] {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .kv-splash-word {
+    animation: kv-fade-up 420ms var(--ease-kv) 520ms both;
+  }
+
+  .kv-mark-frame {
+    opacity: 0;
+    animation: kv-mark-fade 360ms ease-out 80ms both;
+  }
+
+  .kv-mark-arc {
+    stroke-dasharray: 1 3;
+    stroke-dashoffset: 1;
+    animation: kv-mark-draw 720ms var(--ease-kv) 60ms both;
+  }
+
+  .kv-mark-arc-b {
+    animation-delay: 140ms;
+  }
+
+  .kv-mark-key {
+    opacity: 0;
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: kv-mark-key-in 440ms var(--ease-kv) 520ms both;
   }
 }
 
@@ -768,13 +729,38 @@ html[data-theme="fajar"] {
   }
 }
 
+@keyframes kv-mark-draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes kv-mark-fade {
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes kv-mark-key-in {
+  from {
+    opacity: 0;
+    transform: scale(0.55);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
 /* Dikurangi: matikan animasi dekoratif dan transisi tanpa bergantung pada media query. */
 html[data-motion="reduced"] *,
 html[data-motion="reduced"] *::before,
 html[data-motion="reduced"] *::after {
   animation-duration: 0.01ms !important;
+  animation-delay: 0ms !important;
   animation-iteration-count: 1 !important;
   transition-duration: 0.01ms !important;
+  transition-delay: 0ms !important;
   scroll-behavior: auto !important;
 }
 

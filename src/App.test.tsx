@@ -6,6 +6,7 @@ import { ApiError } from "./lib/api";
 import { SESSION_POLL_MS, TOUCH_THROTTLE_MS } from "./lib/constants";
 import { useVault } from "./store/useVault";
 import { installApiMock } from "./test/api.mock";
+import { SPLASH_FADE_MS, SPLASH_HOLD_MS } from "./ui/LaunchSplash";
 
 const visibilityDescriptor = Object.getOwnPropertyDescriptor(
   document,
@@ -72,7 +73,6 @@ describe("App", () => {
       }),
     ).toBeInTheDocument();
     expect(screen.getByTestId("layar-buat")).toBeInTheDocument();
-    expect(screen.getByTestId("veil-backdrop")).toHaveAttribute("data-open", "false");
   });
 
   it("menampilkan layar kunci saat status locked", async () => {
@@ -117,7 +117,6 @@ describe("App", () => {
       screen.getByRole("heading", { level: 1, name: "Brankas" }),
     ).toBeInTheDocument();
     expect(screen.getByTestId("layar-brankas")).toBeInTheDocument();
-    expect(screen.getByTestId("veil-backdrop")).toHaveAttribute("data-open", "true");
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(SESSION_POLL_MS);
@@ -127,7 +126,6 @@ describe("App", () => {
     expect(
       screen.getByRole("heading", { level: 1, name: "Buka brankas" }),
     ).toBeInTheDocument();
-    expect(screen.getByTestId("veil-backdrop")).toHaveAttribute("data-open", "false");
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(SESSION_POLL_MS);
@@ -183,6 +181,42 @@ describe("App", () => {
       expect(tombol).toHaveAttribute("aria-expanded", "false");
     },
   );
+
+  it("melepas splash setelah brankas siap", async () => {
+    vi.useFakeTimers();
+    installApiMock({
+      status: async () => ({
+        hasVault: true,
+        unlocked: false,
+        biometricUnlock: false,
+      }),
+    });
+
+    render(<App />);
+    expect(screen.getByTestId("splash-layar")).toBeInTheDocument();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(screen.getByTestId("layar-kunci")).toBeInTheDocument();
+    expect(screen.getByTestId("splash-layar")).toHaveAttribute(
+      "data-leaving",
+      "false",
+    );
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SPLASH_HOLD_MS);
+    });
+    expect(screen.getByTestId("splash-layar")).toHaveAttribute(
+      "data-leaving",
+      "true",
+    );
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SPLASH_FADE_MS);
+    });
+    expect(screen.queryByTestId("splash-layar")).not.toBeInTheDocument();
+  });
 
   it("menampilkan daftar brankas setelah unlock", async () => {
     installApiMock({

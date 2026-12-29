@@ -1,15 +1,13 @@
 import { useEffect, useRef } from "react";
-import { LoaderCircle } from "lucide-react";
 import { MotionConfig } from "motion/react";
 import { SESSION_POLL_MS, TOUCH_THROTTLE_MS } from "./lib/constants";
 import { useMotionReduced } from "./store/usePrefs";
 import { useVault } from "./store/useVault";
-import { BrandMark } from "./ui/BrandMark";
 import { FirstRunScreen } from "./ui/FirstRunScreen";
+import { LaunchSplash } from "./ui/LaunchSplash";
 import { LockScreen } from "./ui/LockScreen";
 import { Toast } from "./ui/Toast";
 import { VaultScreen } from "./ui/VaultScreen";
-import { VeilBackdrop } from "./ui/VeilBackdrop";
 
 export default function App() {
   const phase = useVault((state) => state.phase);
@@ -59,35 +57,12 @@ export default function App() {
 
   return (
     <MotionConfig reducedMotion={reducedMotion ? "always" : "never"}>
-      <div
-        aria-hidden="true"
-        className="kv-velvet pointer-events-none fixed inset-0 z-0"
-      />
-      <VeilBackdrop open={phase === "unlocked"} />
-      <div
-        aria-hidden="true"
-        className="kv-ambient pointer-events-none fixed inset-0 z-0"
-      />
       <main className="relative z-10 mx-auto flex min-h-dvh w-full max-w-[1280px] flex-col px-4 sm:px-6 lg:px-10">
-        {phase === "loading" && (
-          <div
-            role="status"
-            className="m-auto flex flex-col items-center gap-4 py-16"
-          >
-            <BrandMark className="size-16 drop-shadow-[0_12px_24px_rgba(4,10,8,0.55)]" />
-            <p className="flex items-center gap-2 text-sm text-kv-fog">
-              <LoaderCircle
-                aria-hidden="true"
-                className="kv-spin size-4 text-kv-amber"
-              />
-              Membuka…
-            </p>
-          </div>
-        )}
         {phase === "firstRun" && <FirstRunScreen />}
         {phase === "locked" && <LockScreen />}
         {phase === "unlocked" && <VaultScreen />}
       </main>
+      <LaunchSplash ready={phase !== "loading"} reducedMotion={reducedMotion} />
       <Toast />
     </MotionConfig>
   );
