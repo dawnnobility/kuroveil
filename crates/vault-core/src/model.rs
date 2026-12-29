@@ -259,6 +259,30 @@ impl Entry {
             updated_at: self.updated_at,
         }
     }
+
+    fn card_fields(&self) -> Option<&CardFields> {
+        if self.kind == EntryKind::Card {
+            self.card.as_ref()
+        } else {
+            None
+        }
+    }
+
+    /// Nilai rahasia untuk field yang tersedia pada jenis entri ini.
+    pub fn secret(&self, field: SecretField) -> Option<&str> {
+        match field {
+            SecretField::Password => {
+                (self.kind == EntryKind::Login).then_some(self.password.as_str())
+            }
+            SecretField::Notes => Some(self.notes.as_str()),
+            SecretField::CardNumber => self.card_fields().map(|card| card.number.as_str()),
+            SecretField::CardExpiry => self.card_fields().map(|card| card.expiry.as_str()),
+            SecretField::CardSecurityCode => self
+                .card_fields()
+                .map(|card| card.security_code.as_str()),
+            SecretField::CardHolder => self.card_fields().map(|card| card.holder.as_str()),
+        }
+    }
 }
 
 fn invalid(message: &str) -> VaultError {

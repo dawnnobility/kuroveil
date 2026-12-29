@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use secrecy::SecretString;
 
@@ -9,12 +9,19 @@ use crate::crypto::{KdfCost, derive_kek, unwrap_key};
 use crate::envelope::Envelope;
 use crate::error::VaultError;
 use crate::health::{HealthReport, analyze};
+use crate::import::duplicate_key;
 use crate::key::{Key, RandomSource};
+use crate::merge::{MergeOutcome, merge_vaults};
 use crate::model::{
-    EntryFilter, EntryInput, EntryMeta, EntrySort, Vault, VaultSettings,
+    Entry, EntryFilter, EntryInput, EntryKind, EntryMeta, EntrySort, PasswordHistoryItem,
+    SecretField, Vault, VaultSettings,
 };
 use crate::search::search_meta;
 use crate::totp::generate_code;
+use crate::url::normalize_open_url;
+
+const SECRET_UNAVAILABLE: &str = "Rahasia ini tidak tersedia untuk entri tersebut.";
+const FIELD_UNUSED: &str = "Field ini tidak dipakai oleh jenis entri tersebut.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LockReason {
@@ -244,9 +251,10 @@ impl Session {
         })
     }
 
-    pub fn reveal_password(
+    pub fn reveal_secret(
         &mut self,
         id: &str,
+        field: SecretField,
         now_ms: u64,
     ) -> Result<SecretString, VaultError> {
         self.require_entry_and_secret(id, now_ms)?;
@@ -256,24 +264,72 @@ impl Session {
                 .as_ref()
                 .and_then(|vault| vault.entry(id))
                 .ok_or(VaultError::EntryNotFound)?;
-            SecretString::from(entry.password.clone())
+            entry
+                .secret(field)
+                .ok_or_else(|| VaultError::InvalidEntry(SECRET_UNAVAILABLE.to_string()))?
+                .to_string()
         };
         self.touch_activity(now_ms);
-        Ok(secret)
+        Ok(SecretString::from(secret))
+    }
+
+    pub fn secret_for_copy(
+        &mut self,
+        id: &str,
+        field: SecretField,
+        now_ms: u64,
+    ) -> Result<SecretString, VaultError> {
+        self.reveal_secret(id, field, now_ms)
+    }
+
+    pub fn reveal_password(
+        &mut self,
+        id: &str,
+        now_ms: u64,
+    ) -> Result<SecretString, VaultError> {
+        self.reveal_secret(id, SecretField::Password, now_ms)
     }
 
     pub fn reveal_notes(&mut self, id: &str, now_ms: u64) -> Result<SecretString, VaultError> {
+        self.reveal_secret(id, SecretField::Notes, now_ms)
+    }
+
+    pub fn password_history(
+        &mut self,
+        id: &str,
+        now_ms: u64,
+    ) -> Result<Vec<PasswordHistoryItem>, VaultError> {
         self.require_entry_and_secret(id, now_ms)?;
-        let secret = {
+        let history = {
             let entry = self
                 .vault
                 .as_ref()
                 .and_then(|vault| vault.entry(id))
                 .ok_or(VaultError::EntryNotFound)?;
-            SecretString::from(entry.notes.clone())
+            if entry.kind != EntryKind::Login {
+                return Err(VaultError::InvalidEntry(SECRET_UNAVAILABLE.to_string()));
+            }
+            entry.password_history.clone()
         };
         self.touch_activity(now_ms);
-        Ok(secret)
+        Ok(history)
+    }
+
+    pub fn site_url(&mut self, id: &str, now_ms: u64) -> Result<String, VaultError> {
+        self.require_unlocked(now_ms)?;
+        let url = {
+            let entry = self
+                .vault
+                .as_ref()
+                .and_then(|vault| vault.entry(id))
+                .ok_or(VaultError::EntryNotFound)?;
+            if entry.kind != EntryKind::Login {
+                return Err(VaultError::InvalidEntry(FIELD_UNUSED.to_string()));
+            }
+            normalize_open_url(&entry.url)?
+        };
+        self.touch_activity(now_ms);
+        Ok(url)
     }
 
     pub fn username(&mut self, id: &str, now_ms: u64) -> Result<String, VaultError> {
@@ -305,7 +361,7 @@ impl Session {
         id: &str,
         now_ms: u64,
     ) -> Result<SecretString, VaultError> {
-        self.reveal_password(id, now_ms)
+        self.secret_for_copy(id, SecretField::Password, now_ms)
     }
 
     pub fn reveal_totp(&mut self, id: &str, now_ms: u64) -> Result<(String, u32), VaultError> {
@@ -501,6 +557,65 @@ impl Session {
         Ok(())
     }
 
+    pub fn stage_import(
+        &mut self,
+        entries: Vec<Entry>,
+        now_ms: u64,
+    ) -> Result<(Vault, usize), VaultError> {
+        self.require_unlocked(now_ms)?;
+        let mut staged = self.vault.as_ref().ok_or(VaultError::Locked)?.clone();
+        let mut seen: HashSet<(String, String)> = staged
+            .entries
+            .iter()
+            .filter(|entry| entry.kind == EntryKind::Login)
+            .map(|entry| duplicate_key(&entry.title, &entry.username))
+            .collect();
+        let mut skipped_duplicates = 0usize;
+        for entry in entries {
+            if entry.kind == EntryKind::Login {
+                let key = duplicate_key(&entry.title, &entry.username);
+                if !seen.insert(key) {
+                    skipped_duplicates += 1;
+                    continue;
+                }
+            }
+            staged.entries.push(entry);
+        }
+        self.touch_activity(now_ms);
+        Ok((staged, skipped_duplicates))
+    }
+
+    pub fn merged_vault(
+        &mut self,
+        backup: &Vault,
+        now_ms: u64,
+    ) -> Result<(Vault, MergeOutcome), VaultError> {
+        self.require_unlocked(now_ms)?;
+        let current = self.vault.as_ref().ok_or(VaultError::Locked)?;
+        Ok(merge_vaults(current, backup))
+    }
+
+    pub fn commit_merged(
+        &mut self,
+        vault: Vault,
+        envelope: Envelope,
+        now_ms: u64,
+    ) -> Result<bool, VaultError> {
+        self.require_unlocked(now_ms)?;
+        self.vault = Some(vault);
+        self.envelope = Some(envelope);
+        let clipboard_lease_was_active = self.clear_grants_and_clipboard_lease();
+        self.touch_activity(now_ms);
+        Ok(clipboard_lease_was_active)
+    }
+
+    pub fn clear_grants_and_clipboard_lease(&mut self) -> bool {
+        let clipboard_lease_was_active = self.clipboard_expires_at.is_some();
+        self.secret_grants.clear();
+        self.clipboard_expires_at = None;
+        clipboard_lease_was_active
+    }
+
     pub fn note_clipboard_write(&mut self, now_ms: u64) {
         self.enforce_lock(now_ms);
         if self.is_unlocked() {
@@ -618,8 +733,10 @@ mod tests {
     use crate::envelope::Envelope;
     use crate::error::VaultError;
     use crate::key::{FakeRng, Key, key_from_base64};
+    use crate::merge::MergeOutcome;
     use crate::model::{
-        Entry, EntryFilter, EntryInput, EntryMeta, EntrySort, TotpChange, Vault, VaultSettings,
+        CardFields, Entry, EntryFilter, EntryInput, EntryKind, EntryMeta, EntrySort,
+        PasswordHistoryItem, SecretField, TotpChange, Vault, VaultSettings,
     };
 
     const MASTER: &str = "frasa induk yang benar";
@@ -1540,5 +1657,626 @@ mod tests {
             session.commit_staged(Vault::empty(), envelope, 2_000),
             Err(VaultError::Locked)
         );
+    }
+
+    const RAHASIA_TIDAK_TERSEDIA: &str =
+        "Rahasia ini tidak tersedia untuk entri tersebut.";
+    const FIELD_TIDAK_DIPAKAI: &str = "Field ini tidak dipakai oleh jenis entri tersebut.";
+
+    fn entry_dari(
+        id: &str,
+        kind: EntryKind,
+        title: &str,
+        username: &str,
+        password: &str,
+        notes: &str,
+        url: &str,
+    ) -> Entry {
+        let mut input = EntryInput {
+            id: None,
+            kind,
+            title: title.to_string(),
+            username: username.to_string(),
+            password: password.to_string(),
+            notes: notes.to_string(),
+            url: url.to_string(),
+            favorite: false,
+            totp: TotpChange::Keep,
+            tags: Vec::new(),
+            card: None,
+        };
+        if kind == EntryKind::Card {
+            input.username.clear();
+            input.password.clear();
+            input.url.clear();
+            input.card = Some(CardFields {
+                holder: "Budi Santoso".to_string(),
+                number: "4111 1111 1111 1111".to_string(),
+                expiry: "01/30".to_string(),
+                security_code: "123".to_string(),
+            });
+        }
+        if kind == EntryKind::Note {
+            input.username.clear();
+            input.password.clear();
+            input.url.clear();
+        }
+        let mut fresh = Vault::empty();
+        fresh
+            .upsert(input, 0, &mut FakeRng::new(vec![0x42u8; 16]))
+            .unwrap();
+        let mut entry = fresh.entries.remove(0);
+        entry.id = id.to_string();
+        entry.created_at = None;
+        entry.updated_at = None;
+        entry.password_changed_at = None;
+        entry
+    }
+
+    fn session_dengan(entries: Vec<Entry>, now_ms: u64) -> Session {
+        let (base, dek) = Envelope::create(MASTER, fast_cost(), &mut FakeRng::zeros()).unwrap();
+        let vault = Vault {
+            schema: SCHEMA_VERSION,
+            entries,
+            settings: VaultSettings::default(),
+        };
+        let sealed = base
+            .seal_payload(&dek, &vault, &mut FakeRng::new([0x5au8; NONCE_LEN]))
+            .unwrap();
+        let mut session = Session::new();
+        session.unlock(&sealed, MASTER, now_ms).unwrap();
+        session
+    }
+
+    fn semua_jenis() -> Vec<Entry> {
+        let mut login = entry_dari(
+            "login",
+            EntryKind::Login,
+            "Bank",
+            "budi",
+            "sandi-login",
+            "catatan login",
+            "contoh.id/masuk",
+        );
+        login.password_history = vec![
+            PasswordHistoryItem {
+                password: "sandi-baru".to_string(),
+                replaced_at: 3_000,
+            },
+            PasswordHistoryItem {
+                password: "sandi-lama".to_string(),
+                replaced_at: 1_000,
+            },
+        ];
+        vec![
+            login,
+            entry_dari("card", EntryKind::Card, "Kartu", "", "", "catatan kartu", ""),
+            entry_dari("note", EntryKind::Note, "Catatan", "", "", "isi catatan rahasia", ""),
+        ]
+    }
+
+    #[test]
+    fn reveal_secret_mengembalikan_nilai_per_jenis_dan_menolak_field_salah() {
+        let mut session = session_dengan(semua_jenis(), 0);
+        for id in ["login", "card", "note"] {
+            session.grant_secret(id, 0).unwrap();
+        }
+        let tidak_tersedia =
+            || VaultError::InvalidEntry(RAHASIA_TIDAK_TERSEDIA.to_string());
+        let kartu = [
+            SecretField::CardNumber,
+            SecretField::CardExpiry,
+            SecretField::CardSecurityCode,
+            SecretField::CardHolder,
+        ];
+
+        assert_eq!(
+            session
+                .reveal_secret("login", SecretField::Password, 1)
+                .unwrap()
+                .expose_secret(),
+            "sandi-login"
+        );
+        assert_eq!(
+            session
+                .reveal_secret("login", SecretField::Notes, 1)
+                .unwrap()
+                .expose_secret(),
+            "catatan login"
+        );
+        for field in kartu {
+            assert_eq!(
+                session.reveal_secret("login", field, 1).unwrap_err(),
+                tidak_tersedia()
+            );
+        }
+
+        assert_eq!(
+            session
+                .reveal_secret("card", SecretField::CardNumber, 1)
+                .unwrap()
+                .expose_secret(),
+            "4111111111111111"
+        );
+        assert_eq!(
+            session
+                .reveal_secret("card", SecretField::CardExpiry, 1)
+                .unwrap()
+                .expose_secret(),
+            "01/30"
+        );
+        assert_eq!(
+            session
+                .reveal_secret("card", SecretField::CardSecurityCode, 1)
+                .unwrap()
+                .expose_secret(),
+            "123"
+        );
+        assert_eq!(
+            session
+                .reveal_secret("card", SecretField::CardHolder, 1)
+                .unwrap()
+                .expose_secret(),
+            "Budi Santoso"
+        );
+        assert_eq!(
+            session
+                .reveal_secret("card", SecretField::Notes, 1)
+                .unwrap()
+                .expose_secret(),
+            "catatan kartu"
+        );
+        assert_eq!(
+            session
+                .reveal_secret("card", SecretField::Password, 1)
+                .unwrap_err(),
+            tidak_tersedia()
+        );
+
+        assert_eq!(
+            session
+                .reveal_secret("note", SecretField::Notes, 1)
+                .unwrap()
+                .expose_secret(),
+            "isi catatan rahasia"
+        );
+        for field in [SecretField::Password]
+            .into_iter()
+            .chain(kartu)
+        {
+            assert_eq!(
+                session.reveal_secret("note", field, 1).unwrap_err(),
+                tidak_tersedia(),
+                "{field:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn secret_for_copy_mengikuti_aturan_field_dan_izin() {
+        let mut session = session_dengan(semua_jenis(), 0);
+        assert!(matches!(
+            session.secret_for_copy("login", SecretField::Password, 1),
+            Err(VaultError::VerificationRequired)
+        ));
+        assert!(matches!(
+            session.secret_for_copy("tidak-ada", SecretField::Password, 1),
+            Err(VaultError::EntryNotFound)
+        ));
+        session.grant_secret("card", 1).unwrap();
+        assert_eq!(
+            session
+                .secret_for_copy("card", SecretField::CardNumber, 2)
+                .unwrap()
+                .expose_secret(),
+            "4111111111111111"
+        );
+        assert_eq!(
+            session
+                .secret_for_copy("card", SecretField::CardSecurityCode, 2)
+                .unwrap()
+                .expose_secret(),
+            "123"
+        );
+        assert_eq!(
+            session
+                .secret_for_copy("card", SecretField::Password, 2)
+                .unwrap_err(),
+            VaultError::InvalidEntry(RAHASIA_TIDAK_TERSEDIA.to_string())
+        );
+        session.grant_secret("login", 2).unwrap();
+        assert_eq!(
+            session
+                .secret_for_copy("login", SecretField::Password, 3)
+                .unwrap()
+                .expose_secret(),
+            "sandi-login"
+        );
+        session.grant_secret("note", 3).unwrap();
+        assert_eq!(
+            session
+                .secret_for_copy("note", SecretField::Notes, 4)
+                .unwrap()
+                .expose_secret(),
+            "isi catatan rahasia"
+        );
+    }
+
+    #[test]
+    fn kartu_tanpa_data_kartu_menolak_field_kartu_tetapi_catatan_tetap_ada() {
+        let mut card = entry_dari("card", EntryKind::Card, "Kartu", "", "", "catatan", "");
+        card.card = None;
+        let mut session = session_dengan(vec![card], 0);
+        session.grant_secret("card", 0).unwrap();
+        for field in [
+            SecretField::CardNumber,
+            SecretField::CardExpiry,
+            SecretField::CardSecurityCode,
+            SecretField::CardHolder,
+        ] {
+            assert_eq!(
+                session.reveal_secret("card", field, 1).unwrap_err(),
+                VaultError::InvalidEntry(RAHASIA_TIDAK_TERSEDIA.to_string())
+            );
+        }
+        assert_eq!(
+            session
+                .reveal_secret("card", SecretField::Notes, 1)
+                .unwrap()
+                .expose_secret(),
+            "catatan"
+        );
+    }
+
+    #[test]
+    fn reveal_dan_salin_secret_butuh_izin_lalu_menggeser_batas_diam() {
+        let mut session = session_dengan(semua_jenis(), 0);
+        assert!(matches!(
+            session.reveal_secret("login", SecretField::Password, 1_000),
+            Err(VaultError::VerificationRequired)
+        ));
+        assert!(matches!(
+            session.secret_for_copy("card", SecretField::CardNumber, 1_000),
+            Err(VaultError::VerificationRequired)
+        ));
+        assert_eq!(session.enforce_lock(119_999), None);
+
+        session.grant_secret("login", 2_000).unwrap();
+        assert_eq!(
+            session
+                .reveal_secret("login", SecretField::Password, 50_000)
+                .unwrap()
+                .expose_secret(),
+            "sandi-login"
+        );
+        assert_eq!(session.enforce_lock(169_999), None);
+        assert_eq!(
+            session.enforce_lock(170_000),
+            Some(outcome(LockReason::Idle, false))
+        );
+
+        let mut session = session_dengan(semua_jenis(), 0);
+        session.grant_secret("card", 2_000).unwrap();
+        assert_eq!(
+            session
+                .secret_for_copy("card", SecretField::CardHolder, 50_000)
+                .unwrap()
+                .expose_secret(),
+            "Budi Santoso"
+        );
+        assert_eq!(session.enforce_lock(169_999), None);
+        assert_eq!(
+            session.enforce_lock(170_000),
+            Some(outcome(LockReason::Idle, false))
+        );
+    }
+
+    #[test]
+    fn metode_rahasia_baru_entri_hilang_mengembalikan_entry_not_found() {
+        let mut session = session_dengan(semua_jenis(), 0);
+        for field in [
+            SecretField::Password,
+            SecretField::Notes,
+            SecretField::CardNumber,
+        ] {
+            assert_eq!(
+                session.reveal_secret("tidak-ada", field, 1).unwrap_err(),
+                VaultError::EntryNotFound
+            );
+            assert_eq!(
+                session.secret_for_copy("tidak-ada", field, 1).unwrap_err(),
+                VaultError::EntryNotFound
+            );
+        }
+        assert_eq!(
+            session.password_history("tidak-ada", 1).unwrap_err(),
+            VaultError::EntryNotFound
+        );
+        assert_eq!(
+            session.site_url("tidak-ada", 1).unwrap_err(),
+            VaultError::EntryNotFound
+        );
+    }
+
+    #[test]
+    fn password_history_login_terbaru_dulu_dan_khusus_login() {
+        let mut entries = semua_jenis();
+        entries.push(entry_dari("kosong", EntryKind::Login, "Kosong", "u", "p", "", ""));
+        let mut session = session_dengan(entries, 0);
+        assert!(matches!(
+            session.password_history("login", 1_000),
+            Err(VaultError::VerificationRequired)
+        ));
+        for id in ["login", "card", "note", "kosong"] {
+            session.grant_secret(id, 1_000).unwrap();
+        }
+        assert!(session.password_history("kosong", 1_000).unwrap().is_empty());
+        assert_eq!(
+            session.password_history("login", 50_000).unwrap(),
+            vec![
+                PasswordHistoryItem {
+                    password: "sandi-baru".to_string(),
+                    replaced_at: 3_000,
+                },
+                PasswordHistoryItem {
+                    password: "sandi-lama".to_string(),
+                    replaced_at: 1_000,
+                },
+            ]
+        );
+        assert_eq!(session.enforce_lock(169_999), None);
+        assert_eq!(
+            session.enforce_lock(170_000),
+            Some(outcome(LockReason::Idle, false))
+        );
+
+        let mut session = session_dengan(semua_jenis(), 0);
+        session.grant_secret("card", 0).unwrap();
+        session.grant_secret("note", 0).unwrap();
+        for id in ["card", "note"] {
+            assert_eq!(
+                session.password_history(id, 1).unwrap_err(),
+                VaultError::InvalidEntry(RAHASIA_TIDAK_TERSEDIA.to_string())
+            );
+        }
+    }
+
+    #[test]
+    fn site_url_menormalkan_url_login_dan_menolak_jenis_lain() {
+        let mut session = session_dengan(
+            vec![entry_dari(
+                "login",
+                EntryKind::Login,
+                "Bank",
+                "budi",
+                "sandi",
+                "",
+                "contoh.id/masuk",
+            )],
+            0,
+        );
+        assert_eq!(
+            session.site_url("login", 50_000).unwrap(),
+            "https://contoh.id/masuk"
+        );
+        assert_eq!(session.enforce_lock(169_999), None);
+        assert_eq!(
+            session.enforce_lock(170_000),
+            Some(outcome(LockReason::Idle, false))
+        );
+
+        let mut session = session_dengan(
+            vec![
+                entry_dari("kosong", EntryKind::Login, "Kosong", "u", "p", "", ""),
+                entry_dari(
+                    "skema",
+                    EntryKind::Login,
+                    "Skema",
+                    "u",
+                    "p",
+                    "",
+                    "javascript:alert(1)",
+                ),
+                entry_dari("rusak", EntryKind::Login, "Rusak", "u", "p", "", "https://"),
+                entry_dari("card", EntryKind::Card, "Kartu", "", "", "", ""),
+                entry_dari("note", EntryKind::Note, "Catatan", "", "", "isi", ""),
+            ],
+            0,
+        );
+        assert_eq!(
+            session.site_url("kosong", 1).unwrap_err(),
+            VaultError::InvalidEntry("URL belum diisi.".to_string())
+        );
+        assert_eq!(
+            session.site_url("skema", 1).unwrap_err(),
+            VaultError::InvalidEntry("URL hanya boleh http atau https.".to_string())
+        );
+        assert_eq!(
+            session.site_url("rusak", 1).unwrap_err(),
+            VaultError::InvalidEntry("URL tidak valid.".to_string())
+        );
+        for id in ["card", "note"] {
+            assert_eq!(
+                session.site_url(id, 1).unwrap_err(),
+                VaultError::InvalidEntry(FIELD_TIDAK_DIPAKAI.to_string())
+            );
+        }
+        assert_eq!(
+            session.enforce_lock(120_000),
+            Some(outcome(LockReason::Idle, false))
+        );
+    }
+
+    #[test]
+    fn stage_import_melewati_duplikat_existing_dan_internal_dan_menggeser_aktivitas() {
+        let mut session = unlocked_session(0);
+        let before = session.vault.clone();
+        let incoming = vec![
+            entry_dari("tolak-1", EntryKind::Login, " surel ", " SARI ", "x", "", ""),
+            entry_dari("terima-1", EntryKind::Login, "Baru", "budi", "sandi1", "", ""),
+            entry_dari("tolak-2", EntryKind::Login, "baru", "BUDI", "sandi2", "", ""),
+            entry_dari("terima-2", EntryKind::Login, "BARU", "citra", "sandi3", "", ""),
+            entry_dari("baru-card", EntryKind::Card, "Kartu", "", "", "catatan", ""),
+        ];
+        let (staged, skipped) = session.stage_import(incoming, 50_000).unwrap();
+        assert_eq!(skipped, 2);
+        let ids: Vec<&str> = staged.entries.iter().map(|entry| entry.id.as_str()).collect();
+        assert_eq!(ids, ["b", "a", "c", "terima-1", "terima-2", "baru-card"]);
+        assert_eq!(staged.schema, SCHEMA_VERSION);
+        assert_eq!(session.vault, before);
+        assert_eq!(session.enforce_lock(169_999), None);
+        assert_eq!(
+            session.enforce_lock(170_000),
+            Some(outcome(LockReason::Idle, false))
+        );
+    }
+
+    #[test]
+    fn merged_vault_tidak_menyentuh_aktivitas_atau_vault_sesi() {
+        let mut session = unlocked_session(1_000);
+        let before = session.vault.clone();
+        let mut sample = sample_entries();
+        let mut backup_b = sample.remove(0);
+        backup_b.updated_at = None;
+        let mut backup_a = sample.remove(0);
+        backup_a.title = "Bank Baru".to_string();
+        backup_a.updated_at = Some(500);
+        let mut backup_c = sample.remove(0);
+        backup_c.updated_at = Some(0);
+        let mut backup_new = entry_dari("baru", EntryKind::Login, "Baru", "u", "p", "", "");
+        backup_new.updated_at = Some(1);
+        let backup = Vault {
+            schema: SCHEMA_VERSION,
+            entries: vec![backup_a, backup_new, backup_b, backup_c],
+            settings: VaultSettings::default(),
+        };
+
+        let (merged, merge) = session.merged_vault(&backup, 50_000).unwrap();
+        assert_eq!(
+            merge,
+            MergeOutcome {
+                added: 1,
+                updated: 1,
+                unchanged: 2,
+            }
+        );
+        let ids: Vec<&str> = merged.entries.iter().map(|entry| entry.id.as_str()).collect();
+        assert_eq!(ids, ["b", "a", "c", "baru"]);
+        assert_eq!(merged.entry("a").unwrap().title, "Bank Baru");
+        assert_eq!(merged.entry("b").unwrap().title, "Surel");
+        assert_eq!(merged.entry("c").unwrap().title, "alpha");
+        assert_eq!(merged.entry("baru").unwrap().title, "Baru");
+        assert_eq!(session.vault, before);
+        assert_eq!(session.last_activity_ms, 1_000);
+        assert_eq!(session.enforce_lock(120_999), None);
+        assert_eq!(
+            session.enforce_lock(121_000),
+            Some(outcome(LockReason::Idle, false))
+        );
+    }
+
+    #[test]
+    fn commit_merged_mengganti_isi_membersihkan_hibah_dan_sewa_lalu_menggeser_aktivitas() {
+        let mut session = unlocked_session(0);
+        session.grant_secret("a", 1_000).unwrap();
+        session.note_clipboard_write(2_000);
+        let merged = Vault {
+            schema: SCHEMA_VERSION,
+            entries: vec![
+                entry_dari("a", EntryKind::Login, "Bank", "budi", "sandi-bank", "", ""),
+                entry_dari("cartu", EntryKind::Card, "Kartu", "", "", "catatan", ""),
+            ],
+            settings: VaultSettings::default(),
+        };
+        let sealed = session
+            .seal_staged(&merged, 3_000, &mut FakeRng::new([0x33u8; NONCE_LEN]))
+            .unwrap();
+        let lease_was_active = session
+            .commit_merged(merged.clone(), sealed, 50_000)
+            .unwrap();
+        assert!(lease_was_active);
+        assert!(matches!(
+            session.reveal_secret("a", SecretField::Password, 50_000),
+            Err(VaultError::VerificationRequired)
+        ));
+        assert!(!session.take_due_clipboard_clear(u64::MAX));
+        assert!(!session.clear_grants_and_clipboard_lease());
+        assert_eq!(session.last_activity_ms, 50_000);
+        let list = session
+            .list_entries(EntryFilter::All, EntrySort::TitleAsc, 50_000)
+            .unwrap();
+        assert_eq!(ids(&list), ["a", "cartu"]);
+        assert_eq!(session.enforce_lock(169_999), None);
+        assert_eq!(
+            session.enforce_lock(170_000),
+            Some(outcome(LockReason::Idle, false))
+        );
+
+        let mut session = unlocked_session(0);
+        let merged = Vault::empty();
+        let sealed = session
+            .seal_staged(&merged, 3_000, &mut FakeRng::new([0x34u8; NONCE_LEN]))
+            .unwrap();
+        assert!(!session.commit_merged(merged, sealed, 4_000).unwrap());
+
+        let mut session = unlocked_session(0);
+        let locked = session.commit_merged(Vault::empty(), envelope_with_entries(), 120_000);
+        assert_eq!(locked.unwrap_err(), VaultError::Locked);
+        assert!(!session.is_unlocked());
+    }
+
+    #[test]
+    fn clear_grants_dan_sewa_selalu_bisa_dipanggil() {
+        let mut session = Session::new();
+        assert!(!session.clear_grants_and_clipboard_lease());
+
+        let mut session = unlocked_session(0);
+        session.grant_secret("a", 1_000).unwrap();
+        assert!(!session.clear_grants_and_clipboard_lease());
+        assert!(matches!(
+            session.reveal_secret("a", SecretField::Password, 1_001),
+            Err(VaultError::VerificationRequired)
+        ));
+
+        session.grant_secret("a", 1_002).unwrap();
+        session.note_clipboard_write(1_003);
+        assert!(session.clear_grants_and_clipboard_lease());
+        assert!(!session.clear_grants_and_clipboard_lease());
+        assert!(matches!(
+            session.reveal_secret("a", SecretField::Password, 1_004),
+            Err(VaultError::VerificationRequired)
+        ));
+        assert!(!session.take_due_clipboard_clear(u64::MAX));
+    }
+
+    #[test]
+    fn metode_sesi_baru_saat_terkunci_mengembalikan_locked() {
+        let mut session = Session::new();
+        let entry = entry_dari("x", EntryKind::Login, "X", "u", "p", "", "");
+        let envelope = envelope_with_entries();
+        let empty = Vault::empty();
+        assert!(matches!(
+            session.reveal_secret("a", SecretField::Password, 0),
+            Err(VaultError::Locked)
+        ));
+        assert!(matches!(
+            session.secret_for_copy("a", SecretField::Notes, 0),
+            Err(VaultError::Locked)
+        ));
+        assert_eq!(session.password_history("a", 0), Err(VaultError::Locked));
+        assert_eq!(session.site_url("a", 0), Err(VaultError::Locked));
+        assert_eq!(
+            session.stage_import(vec![entry], 0).unwrap_err(),
+            VaultError::Locked
+        );
+        assert_eq!(
+            session.merged_vault(&empty, 0).unwrap_err(),
+            VaultError::Locked
+        );
+        assert_eq!(
+            session.commit_merged(empty, envelope, 0).unwrap_err(),
+            VaultError::Locked
+        );
+        assert!(!session.clear_grants_and_clipboard_lease());
     }
 }
