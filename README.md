@@ -46,16 +46,20 @@ Build debug, dipakai untuk pengembangan:
 npx tauri android build --debug --apk
 ```
 
-Build rilis bertanda tangan:
+Build rilis bertanda tangan, dipecah per arsitektur:
 
 ```powershell
-npx tauri android build --apk
+npx tauri android build --apk --split-per-abi
 ```
 
-Keduanya menghasilkan APK universal di:
+Build debug tetap menghasilkan APK universal di `src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk`. Build rilis per arsitektur menghasilkan empat APK:
 
-- Debug: `src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk`
-- Rilis: `src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk`
+- `src-tauri/gen/android/app/build/outputs/apk/arm64/release/app-arm64-release.apk` untuk sebagian besar ponsel Android (`arm64-v8a`)
+- `src-tauri/gen/android/app/build/outputs/apk/arm/release/app-arm-release.apk` untuk perangkat 32-bit (`armeabi-v7a`)
+- `src-tauri/gen/android/app/build/outputs/apk/x86/release/app-x86-release.apk` untuk emulator `x86`
+- `src-tauri/gen/android/app/build/outputs/apk/x86_64/release/app-x86_64-release.apk` untuk emulator `x86_64`
+
+Tanpa `--split-per-abi`, build rilis menghasilkan satu APK universal di `src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk`.
 
 Build rilis membaca `src-tauri/gen/android/keystore.properties`. Bila berkas itu tidak ada, build rilis berhenti dengan pesan galat yang jelas, sedangkan build debug tetap jalan.
 
@@ -86,8 +90,10 @@ Pakai garis miring maju untuk `storeFile`. Berkas `keystore.properties`, `*.jks`
 Hubungkan perangkat dengan USB debugging aktif atau jalankan emulator, lalu:
 
 ```powershell
-adb install -r src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk
+adb install -r src-tauri/gen/android/app/build/outputs/apk/arm64/release/app-arm64-release.apk
 ```
+
+Ganti `arm64` dengan `arm`, `x86`, atau `x86_64` sesuai arsitektur perangkat atau emulator.
 
 ## Daftar uji perangkat
 
