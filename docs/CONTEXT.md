@@ -21,4 +21,4 @@ Isi `superpowers/` disimpan lokal dan tidak ikut repo.
 - `superpowers/specs/2026-12-28-kuroveil-android-design.md` — design doc fase Android (`approved`)
 - `superpowers/plans/2026-12-28-kuroveil-android.md` — rencana implementasi fase Android (`approved`)
 - `superpowers/specs/2026-12-29-kuroveil-enam-fitur-design.md` — design doc enam fitur brankas (`approved`)
-- `superpowers/specs/2026-12-29-kuroveil-alur-harian-design.md` — design doc alur harian, isi brankas, dan cadangan (`review`; rencana belum ditulis)
+- `superpowers/specs/2026-12-29-kuroveil-alur-harian-design.md` — design doc alur harian, isi brankas, dan cadangan (`approved`)
