@@ -1,0 +1,170 @@
+use serde::Serialize;
+use vault_core::VaultError;
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct CommandError {
+    pub code: String,
+    pub message: String,
+}
+
+impl CommandError {
+    fn fixed(code: &str, message: &str) -> Self {
+        Self {
+            code: code.to_string(),
+            message: message.to_string(),
+        }
+    }
+
+    pub fn from_vault(error: VaultError) -> Self {
+        Self {
+            code: error.code().to_string(),
+            message: error.to_string(),
+        }
+    }
+
+    pub fn storage() -> Self {
+        Self::fixed("STORAGE_FAILED", "Gagal menyimpan brankas.")
+    }
+
+    pub fn biometric_failed() -> Self {
+        Self::fixed(
+            "BIOMETRIC_FAILED",
+            "Verifikasi sidik jari gagal atau dibatalkan.",
+        )
+    }
+
+    pub fn biometric_not_enabled() -> Self {
+        Self::fixed(
+            "BIOMETRIC_NOT_ENABLED",
+            "Buka dengan sidik jari belum diaktifkan.",
+        )
+    }
+
+    pub fn clipboard_failed() -> Self {
+        Self::fixed("CLIPBOARD_FAILED", "Gagal menulis ke papan klip.")
+    }
+
+    pub fn internal() -> Self {
+        Self::fixed("INTERNAL", "Terjadi kesalahan internal.")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::CommandError;
+    use vault_core::VaultError;
+
+    #[test]
+    fn from_vault_memetakan_semua_varian_ke_kode_dan_pesan() {
+        let cases: [(VaultError, &str, &str); 10] = [
+            (
+                VaultError::InvalidCredentials,
+                "INVALID_CREDENTIALS",
+                "Kata sandi induk salah atau berkas rusak.",
+            ),
+            (VaultError::Locked, "LOCKED", "Brankas terkunci."),
+            (
+                VaultError::VerificationRequired,
+                "VERIFICATION_REQUIRED",
+                "Verifikasi sidik jari diperlukan.",
+            ),
+            (
+                VaultError::AlreadyExists,
+                "ALREADY_EXISTS",
+                "Brankas sudah ada.",
+            ),
+            (
+                VaultError::NotFound,
+                "NOT_FOUND",
+                "Brankas belum dibuat.",
+            ),
+            (
+                VaultError::EntryNotFound,
+                "ENTRY_NOT_FOUND",
+                "Entri tidak ditemukan.",
+            ),
+            (
+                VaultError::InvalidMasterPassword,
+                "INVALID_MASTER_PASSWORD",
+                "Kata sandi induk harus 12–1024 karakter dan tidak boleh hanya spasi.",
+            ),
+            (
+                VaultError::UnsupportedKdf,
+                "UNSUPPORTED_KDF",
+                "Parameter kunci tidak didukung.",
+            ),
+            (
+                VaultError::StorageFailed,
+                "STORAGE_FAILED",
+                "Gagal menyimpan brankas.",
+            ),
+            (
+                VaultError::Internal,
+                "INTERNAL",
+                "Terjadi kesalahan internal.",
+            ),
+        ];
+
+        for (err, code, message) in cases {
+            let mapped = CommandError::from_vault(err);
+            assert_eq!(mapped.code, code);
+            assert_eq!(mapped.message, message);
+        }
+
+        let entry =
+            CommandError::from_vault(VaultError::InvalidEntry("Judul wajib diisi.".to_string()));
+        assert_eq!(entry.code, "INVALID_ENTRY");
+        assert_eq!(entry.message, "Judul wajib diisi.");
+    }
+
+    #[test]
+    fn konstruktor_memakai_kode_dan_pesan_tetap() {
+        assert_eq!(
+            CommandError::storage(),
+            CommandError {
+                code: "STORAGE_FAILED".to_string(),
+                message: "Gagal menyimpan brankas.".to_string(),
+            }
+        );
+        assert_eq!(
+            CommandError::biometric_failed(),
+            CommandError {
+                code: "BIOMETRIC_FAILED".to_string(),
+                message: "Verifikasi sidik jari gagal atau dibatalkan.".to_string(),
+            }
+        );
+        assert_eq!(
+            CommandError::biometric_not_enabled(),
+            CommandError {
+                code: "BIOMETRIC_NOT_ENABLED".to_string(),
+                message: "Buka dengan sidik jari belum diaktifkan.".to_string(),
+            }
+        );
+        assert_eq!(
+            CommandError::clipboard_failed(),
+            CommandError {
+                code: "CLIPBOARD_FAILED".to_string(),
+                message: "Gagal menulis ke papan klip.".to_string(),
+            }
+        );
+        assert_eq!(
+            CommandError::internal(),
+            CommandError {
+                code: "INTERNAL".to_string(),
+                message: "Terjadi kesalahan internal.".to_string(),
+            }
+        );
+    }
+
+    #[test]
+    fn command_error_berserialisasi_dengan_field_code_dan_message() {
+        let value = serde_json::to_value(CommandError::clipboard_failed()).unwrap();
+        assert_eq!(
+            value,
+            serde_json::json!({
+                "code": "CLIPBOARD_FAILED",
+                "message": "Gagal menulis ke papan klip.",
+            })
+        );
+    }
+}

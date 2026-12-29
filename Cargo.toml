@@ -1,3 +1,3 @@
 [workspace]
-members = ["crates/vault-core"]
+members = ["crates/vault-core", "src-tauri"]
 resolver = "3"
