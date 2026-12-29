@@ -1,20 +1,156 @@
 @import "tailwindcss";
 
-@theme {
-  --font-display: "Unbounded Variable", sans-serif;
-  --font-sans: "Instrument Sans Variable", sans-serif;
-  --font-mono: "JetBrains Mono Variable", monospace;
-  --color-kv-obsidian: #0a0c0e;
-  --color-kv-graphite: #14181c;
-  --color-kv-steel: #232a31;
-  --color-kv-line: #2b343c;
-  --color-kv-edge: #5e6975;
-  --color-kv-aluminium: #d5dbe0;
-  --color-kv-fog: #8a949e;
-  --color-kv-amber: #f2a33a;
-  --color-kv-ember: #c97b1e;
-  --color-kv-alert: #e0645a;
+/* Hanya subset Latin Fraunces yang dibundel agar muatan tetap ringan. */
+@font-face {
+  font-family: "Fraunces Variable";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url("../node_modules/@fontsource-variable/fraunces/files/fraunces-latin-wght-normal.woff2")
+    format("woff2-variations");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA,
+    U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191,
+    U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "Fraunces Variable";
+  font-style: italic;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url("../node_modules/@fontsource-variable/fraunces/files/fraunces-latin-wght-italic.woff2")
+    format("woff2-variations");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA,
+    U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191,
+    U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+/*
+ * Selubung Malam — sistem visual Kuroveil.
+ * Beludru hijau gelap sebagai tanah, kertas krem bergaris sebagai lembar
+ * rahasia, dan aksen permata yang bisa dipilih pemilik brankas.
+ */
+@theme static {
+  --font-display: "Fraunces Variable", Georgia, "Times New Roman", serif;
+  --font-sans: "Instrument Sans Variable", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, monospace;
+
+  /* Nama lama dipertahankan agar util yang sudah ada tetap membaca peran yang sama. */
+  --color-kv-obsidian: #0c1714;
+  --color-kv-graphite: #13231d;
+  --color-kv-steel: #21362d;
+  --color-kv-line: #264036;
+  --color-kv-edge: #74907f;
+  --color-kv-aluminium: #f1e8d5;
+  --color-kv-fog: #b9ae95;
+  --color-kv-amber: #e8bf6a;
+  --color-kv-ember: #cfa24e;
+  --color-kv-alert: #f59b8b;
+
+  /* Kertas dan tinta */
+  --color-kv-paper: #f7f0e0;
+  --color-kv-paper-raised: #fdf8ec;
+  --color-kv-paper-well: #ece1c9;
+  --color-kv-amber-paper: #754f10;
+  --color-kv-ember-paper: #573a0a;
+  --color-kv-alert-paper: #9e2b20;
+
+  /* Isi aksen dan teks di atasnya */
+  --color-kv-accent-fill: #e6ba61;
+  --color-kv-accent-fill-hover: #cfa04a;
+  --color-kv-on-accent: #10130f;
+
+  /* Bidang input mengikuti permukaan tempat ia berada */
+  --color-kv-field-bg: #0a1310;
+  --color-kv-field-ink: #f1e8d5;
+  --color-kv-field-border: #74907f;
+  --color-kv-field-placeholder: #b9ae95;
+
+  /* Contoh warna aksen untuk panel pengaturan */
+  --color-kv-swatch-emas: #e6ba61;
+  --color-kv-swatch-zamrud: #6fd4a9;
+  --color-kv-swatch-nilam: #a8bcff;
+  --color-kv-swatch-delima: #f598a9;
+
+  --color-kv-veil: #040a08;
+
   --ease-kv: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+html[data-accent="zamrud"] {
+  --color-kv-amber: #77d9b0;
+  --color-kv-ember: #57bd93;
+  --color-kv-amber-paper: #12624a;
+  --color-kv-ember-paper: #0c4a37;
+  --color-kv-accent-fill: #6fd4a9;
+  --color-kv-accent-fill-hover: #54b88f;
+}
+
+html[data-accent="nilam"] {
+  --color-kv-amber: #aec0ff;
+  --color-kv-ember: #8fa5f5;
+  --color-kv-amber-paper: #33479e;
+  --color-kv-ember-paper: #25357b;
+  --color-kv-accent-fill: #a8bcff;
+  --color-kv-accent-fill-hover: #8ba2f0;
+}
+
+html[data-accent="delima"] {
+  --color-kv-amber: #f7a0b0;
+  --color-kv-ember: #e08294;
+  --color-kv-amber-paper: #a12d47;
+  --color-kv-ember-paper: #7e1f34;
+  --color-kv-accent-fill: #f598a9;
+  --color-kv-accent-fill-hover: #dd7d90;
+}
+
+/* Fajar: linen hangat di tanah, kertas tetap terang, aksen menjadi tinta tua. */
+html[data-theme="fajar"] {
+  color-scheme: light;
+  --color-kv-obsidian: #e6dbc5;
+  --color-kv-graphite: #d9ccb1;
+  --color-kv-steel: #c6b797;
+  --color-kv-line: #c2b18f;
+  --color-kv-edge: #7b705c;
+  --color-kv-aluminium: #1e2b24;
+  --color-kv-fog: #4b584e;
+  --color-kv-amber: var(--color-kv-amber-paper);
+  --color-kv-ember: var(--color-kv-ember-paper);
+  --color-kv-alert: var(--color-kv-alert-paper);
+  --color-kv-accent-fill: var(--color-kv-amber-paper);
+  --color-kv-accent-fill-hover: var(--color-kv-ember-paper);
+  --color-kv-on-accent: #fbf6e9;
+  --color-kv-field-bg: #fbf6ea;
+  --color-kv-field-ink: #261f16;
+  --color-kv-field-border: #8a7a60;
+  --color-kv-field-placeholder: #665944;
+  --color-kv-veil: #12211c;
+}
+
+/*
+ * Permukaan kertas selalu terang di kedua tema. Variabel lokal ini membuat
+ * util seperti text-kv-aluminium, bg-kv-obsidian, dan text-kv-amber otomatis
+ * membaca tinta gelap saat berada di atas kertas.
+ */
+.kv-panel,
+.kv-entry,
+.kv-inset,
+.kv-paper {
+  --color-kv-obsidian: var(--color-kv-paper-well);
+  --color-kv-graphite: var(--color-kv-paper-raised);
+  --color-kv-steel: #d9cbac;
+  --color-kv-line: #d3c4a4;
+  --color-kv-edge: #8a7a60;
+  --color-kv-aluminium: #261f16;
+  --color-kv-fog: #665944;
+  --color-kv-amber: var(--color-kv-amber-paper);
+  --color-kv-ember: var(--color-kv-ember-paper);
+  --color-kv-alert: var(--color-kv-alert-paper);
+  --color-kv-field-bg: #f1e7d2;
+  --color-kv-field-ink: #261f16;
+  --color-kv-field-border: #8a7a60;
+  --color-kv-field-placeholder: #665944;
+  color: var(--color-kv-aluminium);
 }
 
 @layer base {
@@ -39,8 +175,8 @@
   h5,
   h6 {
     font-family: var(--font-display);
-    font-weight: 600;
-    letter-spacing: -0.02em;
+    font-weight: 560;
+    letter-spacing: -0.015em;
   }
 
   *:focus-visible {
@@ -49,8 +185,12 @@
   }
 
   ::selection {
-    background-color: var(--color-kv-amber);
-    color: var(--color-kv-obsidian);
+    background-color: var(--color-kv-accent-fill);
+    color: var(--color-kv-on-accent);
+  }
+
+  input[type="range"] {
+    accent-color: var(--color-kv-accent-fill);
   }
 }
 
@@ -59,29 +199,41 @@
     position: relative;
     border: 1px solid var(--color-kv-steel);
     border-radius: 6px;
-    background:
-      linear-gradient(180deg, rgb(213 219 224 / 0.045), rgb(213 219 224 / 0) 96px),
-      var(--color-kv-graphite);
+    background-color: var(--color-kv-paper);
+    background-image:
+      linear-gradient(180deg, rgb(255 255 255 / 0.5), rgb(255 255 255 / 0) 96px),
+      repeating-linear-gradient(
+        to bottom,
+        transparent 0,
+        transparent 31px,
+        color-mix(in srgb, var(--color-kv-paper-well) 62%, transparent) 31px,
+        color-mix(in srgb, var(--color-kv-paper-well) 62%, transparent) 32px
+      );
     box-shadow:
-      inset 0 1px 0 rgb(213 219 224 / 0.07),
-      0 28px 56px -36px rgb(0 0 0 / 0.9);
+      inset 0 1px 0 rgb(255 255 255 / 0.6),
+      0 30px 60px -34px color-mix(in srgb, var(--color-kv-veil) 78%, transparent),
+      0 2px 6px color-mix(in srgb, var(--color-kv-veil) 22%, transparent);
   }
 
   .kv-inset {
     border: 1px solid var(--color-kv-steel);
     border-radius: 4px;
-    background-color: rgb(10 12 14 / 0.72);
-    box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.35);
+    background-color: var(--color-kv-paper-well);
+    box-shadow: inset 0 1px 2px rgb(38 31 22 / 0.08);
   }
 
   .kv-keyline {
     position: absolute;
     top: -1px;
-    left: 18px;
-    width: 64px;
-    height: 2px;
-    border-radius: 2px;
-    background: linear-gradient(90deg, var(--color-kv-amber), rgb(242 163 58 / 0));
+    left: 20px;
+    width: 72px;
+    height: 3px;
+    border-radius: 0 0 3px 3px;
+    background: linear-gradient(
+      90deg,
+      var(--color-kv-accent-fill),
+      color-mix(in srgb, var(--color-kv-accent-fill) 0%, transparent)
+    );
     pointer-events: none;
   }
 
@@ -89,25 +241,23 @@
   .kv-brackets::after {
     content: "";
     position: absolute;
-    width: 16px;
-    height: 16px;
+    width: 14px;
+    height: 14px;
     pointer-events: none;
   }
 
   .kv-brackets::before {
-    top: 5px;
-    left: 5px;
+    top: 6px;
+    left: 6px;
     border-top: 2px solid var(--color-kv-amber);
     border-left: 2px solid var(--color-kv-amber);
-    border-top-left-radius: 4px;
   }
 
   .kv-brackets::after {
-    right: 5px;
-    bottom: 5px;
-    border-right: 2px solid var(--color-kv-fog);
-    border-bottom: 2px solid var(--color-kv-fog);
-    border-bottom-right-radius: 4px;
+    right: 6px;
+    bottom: 6px;
+    border-right: 2px solid color-mix(in srgb, var(--color-kv-fog) 55%, transparent);
+    border-bottom: 2px solid color-mix(in srgb, var(--color-kv-fog) 55%, transparent);
   }
 
   .kv-icon-badge {
@@ -128,7 +278,7 @@
     font-size: 0.75rem;
     line-height: 1rem;
     font-weight: 500;
-    letter-spacing: 0.2em;
+    letter-spacing: 0.18em;
     text-transform: uppercase;
     color: var(--color-kv-amber);
   }
@@ -136,8 +286,14 @@
   .kv-label {
     font-size: 0.875rem;
     line-height: 1.25rem;
-    font-weight: 500;
+    font-weight: 600;
     color: var(--color-kv-aluminium);
+  }
+
+  .kv-display-em {
+    font-style: italic;
+    font-weight: 480;
+    color: var(--color-kv-amber);
   }
 
   .kv-chip {
@@ -146,7 +302,7 @@
     gap: 0.375rem;
     border: 1px solid var(--color-kv-steel);
     border-radius: 999px;
-    background-color: rgb(10 12 14 / 0.7);
+    background-color: var(--color-kv-obsidian);
     padding: 0.25rem 0.625rem;
     font-family: var(--font-mono);
     font-size: 0.75rem;
@@ -160,14 +316,14 @@
     display: block;
     width: 100%;
     min-height: 2.75rem;
-    border: 1px solid var(--color-kv-edge);
+    border: 1px solid var(--color-kv-field-border);
     border-radius: 4px;
-    background-color: var(--color-kv-obsidian);
+    background-color: var(--color-kv-field-bg);
     padding: 0.5rem 0.75rem;
     font-size: 1rem;
     line-height: 1.5;
-    color: var(--color-kv-aluminium);
-    box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.45);
+    color: var(--color-kv-field-ink);
+    box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.14);
     transition:
       border-color 140ms ease-out,
       background-color 140ms ease-out,
@@ -175,16 +331,19 @@
   }
 
   .kv-input::placeholder {
-    color: var(--color-kv-fog);
+    color: var(--color-kv-field-placeholder);
+    opacity: 1;
   }
 
   .kv-input:hover {
-    border-color: var(--color-kv-fog);
+    border-color: var(--color-kv-amber);
   }
 
   .kv-input:focus {
     border-color: var(--color-kv-amber);
-    background-color: #0c1014;
+    box-shadow:
+      inset 0 1px 2px rgb(0 0 0 / 0.1),
+      0 0 0 3px color-mix(in srgb, var(--color-kv-amber) 18%, transparent);
   }
 
   .kv-input[aria-invalid="true"] {
@@ -235,31 +394,31 @@
 
   .kv-btn:disabled {
     cursor: not-allowed;
-    opacity: 0.4;
+    opacity: 0.45;
   }
 
   .kv-btn-primary {
-    border-color: rgb(242 163 58 / 0.75);
-    background-color: var(--color-kv-amber);
-    color: var(--color-kv-obsidian);
+    border-color: var(--color-kv-ember);
+    background-color: var(--color-kv-accent-fill);
+    color: var(--color-kv-on-accent);
     box-shadow:
-      inset 0 1px 0 rgb(255 255 255 / 0.28),
-      0 10px 24px -12px rgb(242 163 58 / 0.65);
+      inset 0 1px 0 rgb(255 255 255 / 0.35),
+      0 12px 24px -14px color-mix(in srgb, var(--color-kv-accent-fill) 55%, transparent);
   }
 
   .kv-btn-primary:hover:not(:disabled) {
-    background-color: var(--color-kv-ember);
+    background-color: var(--color-kv-accent-fill-hover);
   }
 
   .kv-btn-secondary {
     border-color: var(--color-kv-edge);
-    background-color: var(--color-kv-graphite);
+    background-color: color-mix(in srgb, var(--color-kv-graphite) 75%, transparent);
     color: var(--color-kv-amber);
-    font-weight: 500;
+    font-weight: 600;
   }
 
   .kv-btn-secondary:hover:not(:disabled) {
-    border-color: var(--color-kv-fog);
+    border-color: var(--color-kv-amber);
     background-color: var(--color-kv-obsidian);
   }
 
@@ -272,7 +431,7 @@
 
   .kv-btn-quiet:hover:not(:disabled) {
     border-color: var(--color-kv-fog);
-    background-color: rgb(20 24 28 / 0.7);
+    background-color: color-mix(in srgb, var(--color-kv-graphite) 60%, transparent);
     color: var(--color-kv-aluminium);
   }
 
@@ -280,11 +439,44 @@
     border-color: var(--color-kv-alert);
     background-color: transparent;
     color: var(--color-kv-alert);
-    font-weight: 500;
+    font-weight: 600;
   }
 
   .kv-btn-danger:hover:not(:disabled) {
-    background-color: rgb(224 100 90 / 0.12);
+    background-color: color-mix(in srgb, var(--color-kv-alert) 12%, transparent);
+  }
+
+  .kv-btn-solid-danger {
+    border-color: var(--color-kv-alert);
+    background-color: var(--color-kv-alert);
+    color: var(--color-kv-obsidian);
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.2);
+  }
+
+  .kv-btn-solid-danger:hover:not(:disabled) {
+    background-color: color-mix(in srgb, var(--color-kv-alert) 88%, black);
+  }
+
+  .kv-icon-btn {
+    display: inline-flex;
+    min-height: 2.75rem;
+    min-width: 2.75rem;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid color-mix(in srgb, var(--color-kv-edge) 75%, transparent);
+    border-radius: 999px;
+    background-color: color-mix(in srgb, var(--color-kv-graphite) 65%, transparent);
+    color: var(--color-kv-fog);
+    transition:
+      color 140ms ease-out,
+      border-color 140ms ease-out,
+      background-color 140ms ease-out;
+  }
+
+  .kv-icon-btn:hover:not(:disabled) {
+    border-color: var(--color-kv-amber);
+    color: var(--color-kv-amber);
   }
 
   .kv-entry {
@@ -293,15 +485,23 @@
     align-items: stretch;
     overflow: hidden;
     border: 1px solid var(--color-kv-steel);
-    border-radius: 6px;
-    background:
-      linear-gradient(180deg, rgb(213 219 224 / 0.035), rgb(213 219 224 / 0) 56px),
-      var(--color-kv-graphite);
-    box-shadow: inset 0 1px 0 rgb(213 219 224 / 0.05);
+    border-radius: 5px;
+    background-color: var(--color-kv-paper);
+    background-image:
+      linear-gradient(180deg, rgb(255 255 255 / 0.45), rgb(255 255 255 / 0) 48px),
+      repeating-linear-gradient(
+        to bottom,
+        transparent 0,
+        transparent 31px,
+        color-mix(in srgb, var(--color-kv-paper-well) 55%, transparent) 31px,
+        color-mix(in srgb, var(--color-kv-paper-well) 55%, transparent) 32px
+      );
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.55),
+      0 16px 30px -24px color-mix(in srgb, var(--color-kv-veil) 72%, transparent);
     transition:
-      border-color 140ms ease-out,
-      background-color 140ms ease-out,
-      box-shadow 140ms ease-out;
+      border-color 160ms ease-out,
+      box-shadow 160ms ease-out;
   }
 
   .kv-entry::before {
@@ -310,19 +510,19 @@
     top: 0;
     bottom: 0;
     left: 0;
-    width: 2px;
+    width: 3px;
     background-color: var(--color-kv-amber);
     opacity: 0;
-    transition: opacity 140ms ease-out;
+    transition: opacity 160ms ease-out;
     pointer-events: none;
   }
 
   .kv-entry:hover,
   .kv-entry:focus-within {
-    border-color: var(--color-kv-fog);
+    border-color: var(--color-kv-edge);
     box-shadow:
-      inset 0 1px 0 rgb(213 219 224 / 0.08),
-      0 14px 30px -22px rgb(0 0 0 / 0.9);
+      inset 0 1px 0 rgb(255 255 255 / 0.6),
+      0 22px 36px -24px color-mix(in srgb, var(--color-kv-veil) 82%, transparent);
   }
 
   .kv-entry:hover::before,
@@ -337,7 +537,7 @@
     align-items: center;
     justify-content: center;
     border-right: 1px solid var(--color-kv-line);
-    background-color: rgb(10 12 14 / 0.5);
+    background-color: color-mix(in srgb, var(--color-kv-paper-well) 65%, transparent);
     font-family: var(--font-mono);
     font-size: 0.6875rem;
     letter-spacing: 0.08em;
@@ -350,27 +550,131 @@
     color: var(--color-kv-amber);
   }
 
-  .kv-deep-field {
-    background:
-      radial-gradient(55% 50% at 72% 28%, rgb(242 163 58 / 0.11), transparent 70%),
-      radial-gradient(50% 50% at 12% 92%, rgb(138 148 158 / 0.08), transparent 70%),
-      var(--color-kv-obsidian);
+  .kv-option {
+    position: relative;
+    display: flex;
+    min-height: 2.75rem;
+    cursor: pointer;
+    align-items: center;
+    gap: 0.75rem;
+    border: 1px solid var(--color-kv-edge);
+    border-radius: 5px;
+    background-color: color-mix(in srgb, var(--color-kv-graphite) 55%, transparent);
+    padding: 0.625rem 0.75rem;
+    color: var(--color-kv-aluminium);
+    transition:
+      border-color 140ms ease-out,
+      background-color 140ms ease-out,
+      box-shadow 140ms ease-out;
+  }
+
+  .kv-option:hover {
+    border-color: var(--color-kv-fog);
+  }
+
+  .kv-option[data-selected="true"] {
+    border-color: var(--color-kv-amber);
+    background-color: color-mix(in srgb, var(--color-kv-amber) 10%, transparent);
+    box-shadow: inset 0 0 0 1px var(--color-kv-amber);
+  }
+
+  .kv-option:has(input:focus-visible) {
+    outline: 2px solid var(--color-kv-amber);
+    outline-offset: 2px;
+  }
+
+  .kv-radio-dot {
+    display: inline-flex;
+    width: 1.125rem;
+    height: 1.125rem;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    border: 2px solid var(--color-kv-edge);
+    border-radius: 999px;
+  }
+
+  .kv-option[data-selected="true"] .kv-radio-dot {
+    border-color: var(--color-kv-amber);
+  }
+
+  .kv-radio-dot::after {
+    content: "";
+    width: 0.5rem;
+    height: 0.5rem;
+    border-radius: 999px;
+    background-color: var(--color-kv-amber);
+    opacity: 0;
+    transition: opacity 120ms ease-out;
+  }
+
+  .kv-option[data-selected="true"] .kv-radio-dot::after {
+    opacity: 1;
+  }
+
+  .kv-preview-malam {
+    background: linear-gradient(
+      112deg,
+      #13231d 0 46%,
+      #0c1714 46% 58%,
+      #f7f0e0 58% 84%,
+      #e6ba61 84% 100%
+    );
+  }
+
+  .kv-preview-fajar {
+    background: linear-gradient(
+      112deg,
+      #e6dbc5 0 46%,
+      #d9ccb1 46% 58%,
+      #fdf8ec 58% 84%,
+      #754f10 84% 100%
+    );
+  }
+
+  .kv-velvet {
+    background-image:
+      repeating-linear-gradient(
+        90deg,
+        rgb(255 255 255 / 0.022) 0,
+        rgb(255 255 255 / 0.022) 1px,
+        transparent 1px,
+        transparent 52px
+      ),
+      repeating-linear-gradient(
+        90deg,
+        rgb(0 0 0 / 0.18) 0,
+        rgb(0 0 0 / 0.18) 18px,
+        transparent 18px,
+        transparent 52px
+      ),
+      radial-gradient(120% 92% at 50% 38%, transparent 38%, rgb(0 0 0 / 0.5) 100%);
+  }
+
+  html[data-theme="fajar"] .kv-velvet {
+    background-image:
+      repeating-linear-gradient(
+        90deg,
+        rgb(30 43 36 / 0.03) 0,
+        rgb(30 43 36 / 0.03) 1px,
+        transparent 1px,
+        transparent 52px
+      ),
+      radial-gradient(120% 92% at 50% 38%, transparent 46%, rgb(90 75 45 / 0.16) 100%);
   }
 
   .kv-ambient {
     background:
-      radial-gradient(58% 46% at 78% 0%, rgb(242 163 58 / 0.1), transparent 72%),
-      radial-gradient(46% 42% at 6% 100%, rgb(138 148 158 / 0.09), transparent 72%),
-      linear-gradient(180deg, rgb(20 24 28 / 0.35), transparent 42%);
-  }
-
-  .kv-blueprint {
-    background-image:
-      linear-gradient(to right, rgb(138 148 158 / 0.075) 1px, transparent 1px),
-      linear-gradient(to bottom, rgb(138 148 158 / 0.075) 1px, transparent 1px);
-    background-size: 56px 56px;
-    -webkit-mask-image: radial-gradient(125% 88% at 68% 0%, black 12%, transparent 76%);
-    mask-image: radial-gradient(125% 88% at 68% 0%, black 12%, transparent 76%);
+      radial-gradient(
+        58% 46% at 84% 0%,
+        color-mix(in srgb, var(--color-kv-accent-fill) 15%, transparent),
+        transparent 72%
+      ),
+      radial-gradient(
+        46% 42% at 4% 100%,
+        color-mix(in srgb, var(--color-kv-amber) 10%, transparent),
+        transparent 72%
+      );
   }
 
   .kv-veil {
@@ -383,34 +687,29 @@
     inset: 0;
     background-image: repeating-linear-gradient(
       to right,
-      rgb(213 219 224 / 0.05) 0,
-      rgb(213 219 224 / 0.05) 1px,
+      rgb(255 255 255 / 0.04) 0,
+      rgb(255 255 255 / 0.04) 1px,
       transparent 1px,
-      transparent 18px
+      transparent 22px
     );
-    box-shadow: inset 0 -80px 90px -60px rgb(0 0 0 / 0.85);
+    box-shadow: inset 0 -90px 100px -60px rgb(0 0 0 / 0.75);
     pointer-events: none;
   }
 
-  .kv-grid {
-    background-image:
-      linear-gradient(to right, rgb(138 148 158 / 0.09) 1px, transparent 1px),
-      linear-gradient(to bottom, rgb(138 148 158 / 0.09) 1px, transparent 1px);
-    background-size: 44px 44px;
+  .kv-scrim {
+    background-color: color-mix(in srgb, var(--color-kv-veil) 82%, transparent);
+    -webkit-backdrop-filter: blur(3px);
+    backdrop-filter: blur(3px);
   }
 
-  .kv-louvers {
-    background-image: repeating-linear-gradient(
-      to bottom,
-      rgb(213 219 224 / 0.055) 0,
-      rgb(213 219 224 / 0.055) 1px,
-      transparent 1px,
-      transparent 18px
-    );
+  .kv-drawer-shadow {
+    box-shadow: -32px 0 64px -32px color-mix(in srgb, var(--color-kv-veil) 85%, transparent);
   }
 
-  .kv-vignette {
-    background: radial-gradient(120% 95% at 50% 40%, transparent 42%, rgb(4 6 8 / 0.78) 100%);
+  .kv-toast {
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.06),
+      0 18px 38px -18px color-mix(in srgb, var(--color-kv-veil) 82%, transparent);
   }
 }
 
@@ -469,15 +768,16 @@
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .kv-spin,
-  .kv-pop,
-  .kv-fade,
-  .kv-toast-in {
-    animation: none;
-  }
+/* Dikurangi: matikan animasi dekoratif dan transisi tanpa bergantung pada media query. */
+html[data-motion="reduced"] *,
+html[data-motion="reduced"] *::before,
+html[data-motion="reduced"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
 
-  .kv-btn:active:not(:disabled) {
-    transform: none;
-  }
+html[data-motion="reduced"] .kv-btn:active:not(:disabled) {
+  transform: none;
 }
