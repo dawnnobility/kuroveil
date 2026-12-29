@@ -13,7 +13,9 @@ use vault_core::model::{EntryFilter, EntryInput, EntryMeta, EntrySort, VaultSett
 use zeroize::Zeroizing;
 
 use crate::error::CommandError;
-use crate::service::{SecretField, StatusView, TotpView, UnlockResult, VaultService};
+use crate::service::{
+    RestoreMode, RestoreOutcome, SecretField, StatusView, TotpView, UnlockResult, VaultService,
+};
 
 async fn run_blocking<T, F>(task: F) -> Result<T, CommandError>
 where
@@ -417,7 +419,15 @@ pub async fn vault_restore_backup(
 ) -> Result<StatusView, CommandError> {
     let service = Arc::clone(service.inner());
     let master_password = Zeroizing::new(master_password);
-    run_blocking(move || service.restore_backup(&backup_json, &master_password)).await
+    run_blocking(move || {
+        let outcome =
+            service.restore_backup(&backup_json, &master_password, RestoreMode::Replace)?;
+        match outcome {
+            RestoreOutcome::Replace { status } => Ok(status),
+            RestoreOutcome::Merge { .. } => Err(CommandError::internal()),
+        }
+    })
+    .await
 }
 
 fn sanitize_backup_name(name: &str) -> String {

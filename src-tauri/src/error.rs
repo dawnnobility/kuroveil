@@ -1,5 +1,5 @@
 use serde::Serialize;
-use vault_core::VaultError;
+use vault_core::{ImportError, VaultError};
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct CommandError {
@@ -71,6 +71,36 @@ impl CommandError {
 
     pub fn internal() -> Self {
         Self::fixed("INTERNAL", "Terjadi kesalahan internal.")
+    }
+
+    pub fn from_import(error: ImportError) -> Self {
+        Self {
+            code: error.code().to_string(),
+            message: error.message().to_string(),
+            retry_after_seconds: None,
+        }
+    }
+
+    pub fn import_read_failed() -> Self {
+        Self::fixed("IMPORT_READ_FAILED", "Gagal membaca berkas impor.")
+    }
+
+    pub fn import_session_expired() -> Self {
+        Self::fixed(
+            "IMPORT_SESSION_EXPIRED",
+            "Sesi impor sudah berakhir. Pilih ulang berkas.",
+        )
+    }
+
+    pub fn site_open_failed() -> Self {
+        Self::fixed("SITE_OPEN_FAILED", "Tidak bisa membuka situs.")
+    }
+
+    pub fn autofill_settings_failed() -> Self {
+        Self::fixed(
+            "AUTOFILL_SETTINGS_FAILED",
+            "Tidak bisa membuka pengaturan isi otomatis.",
+        )
     }
 }
 
@@ -218,6 +248,69 @@ mod tests {
                 retry_after_seconds: None,
             }
         );
+    }
+
+    #[test]
+    fn from_import_memetakan_tiga_galat_impor() {
+        use vault_core::ImportError;
+
+        let cases = [
+            (
+                ImportError::Unsupported,
+                "IMPORT_UNSUPPORTED",
+                "Format berkas impor tidak didukung.",
+            ),
+            (
+                ImportError::TooLarge,
+                "IMPORT_TOO_LARGE",
+                "Berkas impor terlalu besar; maksimal 4 MiB dan 2.000 baris.",
+            ),
+            (
+                ImportError::Empty,
+                "IMPORT_EMPTY",
+                "Berkas impor kosong.",
+            ),
+        ];
+        for (error, code, message) in cases {
+            let mapped = CommandError::from_import(error);
+            assert_eq!(mapped.code, code);
+            assert_eq!(mapped.message, message);
+            assert_eq!(mapped.retry_after_seconds, None);
+        }
+    }
+
+    #[test]
+    fn helper_kode_baru_memakai_pesan_tabel_desain() {
+        let cases = [
+            (
+                CommandError::import_read_failed(),
+                "IMPORT_READ_FAILED",
+                "Gagal membaca berkas impor.",
+            ),
+            (
+                CommandError::import_session_expired(),
+                "IMPORT_SESSION_EXPIRED",
+                "Sesi impor sudah berakhir. Pilih ulang berkas.",
+            ),
+            (
+                CommandError::site_open_failed(),
+                "SITE_OPEN_FAILED",
+                "Tidak bisa membuka situs.",
+            ),
+            (
+                CommandError::autofill_settings_failed(),
+                "AUTOFILL_SETTINGS_FAILED",
+                "Tidak bisa membuka pengaturan isi otomatis.",
+            ),
+        ];
+        for (error, code, message) in cases {
+            assert_eq!(error.code, code);
+            assert_eq!(error.message, message);
+            assert_eq!(
+                serde_json::to_value(&error).unwrap(),
+                serde_json::json!({"code": code, "message": message})
+            );
+        }
     }
 
     #[test]

@@ -1,11 +1,14 @@
+pub mod autofill;
 mod biometric;
 pub mod clock;
 mod clipboard;
 mod commands;
 pub mod error;
 mod lifecycle;
+mod native_text;
 pub mod service;
 pub mod storage;
+pub mod system;
 
 use std::sync::Arc;
 use std::time::Duration;
