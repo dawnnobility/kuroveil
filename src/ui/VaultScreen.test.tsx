@@ -807,6 +807,7 @@ describe("VaultScreen alur tambah, ubah, hapus", () => {
     );
 
     expect(await screen.findByTestId("lembar-verifikasi")).toBeInTheDocument();
+    expect(screen.queryByTestId("dialog-konfirmasi")).not.toBeInTheDocument();
     await user.click(screen.getByTestId("tombol-gunakan-sidik-jari"));
 
     await waitFor(() => expect(mocks.deleteEntry).toHaveBeenCalledTimes(2));
@@ -820,6 +821,82 @@ describe("VaultScreen alur tambah, ubah, hapus", () => {
     expect(screen.queryByTestId("detail-entri")).not.toBeInTheDocument();
     expect(screen.queryByTestId("lembar-verifikasi")).not.toBeInTheDocument();
     await waitFor(() => expect(mocks.listEntries).toHaveBeenCalledTimes(2));
+  });
+
+  it("Escape saat verifikasi hapus tidak pending menutup VerifySheet dan mengembalikan dialog tanpa deleteEntry lagi", async () => {
+    const user = userEvent.setup();
+    mocks.listEntries.mockResolvedValue(ENTRI);
+    mocks.deleteEntry.mockRejectedValueOnce(
+      new ApiError("VERIFICATION_REQUIRED", "Verifikasi diperlukan."),
+    );
+    render(<VaultScreen />);
+    await screen.findByText("Bank");
+    await openFirstCard(user);
+
+    await user.click(
+      within(screen.getByTestId("detail-entri")).getByRole("button", {
+        name: "Hapus",
+      }),
+    );
+    await user.click(
+      within(screen.getByRole("alertdialog")).getByRole("button", {
+        name: "Hapus",
+      }),
+    );
+
+    expect(await screen.findByTestId("lembar-verifikasi")).toBeInTheDocument();
+    expect(screen.queryByTestId("dialog-konfirmasi")).not.toBeInTheDocument();
+    expect(mocks.deleteEntry).toHaveBeenCalledTimes(1);
+
+    fireEvent.keyDown(window, { key: "Escape" });
+
+    await waitFor(() =>
+      expect(screen.queryByTestId("lembar-verifikasi")).not.toBeInTheDocument(),
+    );
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog).toHaveTextContent("Hapus entri?");
+    expect(mocks.deleteEntry).toHaveBeenCalledTimes(1);
+  });
+
+  it("Escape saat verifikasi hapus pending tidak menutup VerifySheet maupun menampilkan dialog", async () => {
+    const user = userEvent.setup();
+    mocks.listEntries.mockResolvedValue(ENTRI);
+    mocks.deleteEntry.mockRejectedValueOnce(
+      new ApiError("VERIFICATION_REQUIRED", "Verifikasi diperlukan."),
+    );
+    mocks.verifyBiometric.mockImplementation(
+      () => new Promise<void>(() => {}),
+    );
+    render(<VaultScreen />);
+    await screen.findByText("Bank");
+    await openFirstCard(user);
+
+    await user.click(
+      within(screen.getByTestId("detail-entri")).getByRole("button", {
+        name: "Hapus",
+      }),
+    );
+    await user.click(
+      within(screen.getByRole("alertdialog")).getByRole("button", {
+        name: "Hapus",
+      }),
+    );
+
+    const sheet = await screen.findByTestId("lembar-verifikasi");
+    expect(screen.queryByTestId("dialog-konfirmasi")).not.toBeInTheDocument();
+    await user.click(
+      within(sheet).getByTestId("tombol-gunakan-sidik-jari"),
+    );
+    expect(mocks.verifyBiometric).toHaveBeenCalledWith("e1");
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(screen.getByTestId("lembar-verifikasi")).toBeInTheDocument();
+    expect(screen.queryByTestId("dialog-konfirmasi")).not.toBeInTheDocument();
+    expect(mocks.deleteEntry).toHaveBeenCalledTimes(1);
   });
 
   it("deleteEntry dengan galat lain menampilkan toast dan dialog boleh tetap terbuka", async () => {

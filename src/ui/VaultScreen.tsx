@@ -285,7 +285,7 @@ export function VaultScreen() {
         />
       )}
 
-      {deleteTarget && (
+      {deleteTarget && verifyDelete === null && (
         <ConfirmDialog
           title="Hapus entri?"
           message={`Entri "${deleteTarget.title}" akan dihapus dari brankas.`}

@@ -31,6 +31,18 @@ describe("validateEntryInput", () => {
     expect(validateEntryInput(input({ title: "   \t " })).title).toBe(
       TITLE_ERROR,
     );
+    expect(validateEntryInput(input({ title: "\u0085Bank\u0085" }))).toEqual(
+      {},
+    );
+    expect(
+      validateEntryInput(input({ title: "\uFEFF" + "a".repeat(120) })).title,
+    ).toBe(TITLE_ERROR);
+    expect(
+      validateEntryInput(input({ title: "\uFEFF" + "a".repeat(119) })).title,
+    ).toBeUndefined();
+    expect(
+      validateEntryInput(input({ username: "\u0085budi\u0085" })),
+    ).toEqual({});
   });
 
   it("judul 120 karakter diterima, 121 ditolak, menghitung code point", () => {

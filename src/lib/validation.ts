@@ -32,12 +32,18 @@ function codePointLength(value: string): number {
   return [...value].length;
 }
 
+// Cocok dengan str::trim Rust yang memangkas properti Unicode White_Space
+// (termasuk U+0085, tanpa U+FEFF).
+function trimWhitespace(value: string): string {
+  return value.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, "");
+}
+
 export function validateEntryInput(
   input: Pick<EntryInput, "title" | "username" | "password" | "notes">,
 ): EntryFieldErrors {
   const errors: EntryFieldErrors = {};
 
-  const title = input.title.trim();
+  const title = trimWhitespace(input.title);
   const titleLength = codePointLength(title);
   if (
     titleLength < 1 ||
@@ -47,7 +53,7 @@ export function validateEntryInput(
     errors.title = TITLE_ERROR;
   }
 
-  const username = input.username.trim();
+  const username = trimWhitespace(input.username);
   const usernameLength = codePointLength(username);
   if (usernameLength > USERNAME_MAX_LEN || CONTROL_CHAR.test(username)) {
     errors.username = USERNAME_ERROR;

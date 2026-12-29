@@ -48,10 +48,16 @@ export function GeneratorPanel({ onUse }: GeneratorPanelProps) {
 
   const parsedWords = Number(wordsText);
   const wordsValid =
-    wordsText.trim() !== "" && Number.isInteger(parsedWords) && parsedWords > 0;
+    wordsText.trim() !== "" &&
+    Number.isInteger(parsedWords) &&
+    parsedWords >= PASSPHRASE_WORDS_MIN &&
+    parsedWords <= PASSPHRASE_WORDS_MAX;
 
   async function runGenerate() {
     if (mode === "passphrase" && !wordsValid) {
+      requestRef.current += 1;
+      setResult("");
+      setError(null);
       return;
     }
     const requestId = requestRef.current + 1;
@@ -87,9 +93,6 @@ export function GeneratorPanel({ onUse }: GeneratorPanelProps) {
   }
 
   useEffect(() => {
-    if (mode === "passphrase" && !wordsValid) {
-      return;
-    }
     // Dipanggil ulang setiap opsi berubah, tanpa debounce.
     void runGenerate();
   }, [mode, options, wordsText]);
@@ -174,7 +177,7 @@ export function GeneratorPanel({ onUse }: GeneratorPanelProps) {
                   length: Number(event.target.value),
                 }))
               }
-              className="w-full accent-kv-amber"
+              className="min-h-11 w-full accent-kv-amber"
             />
           </div>
           <div className="grid grid-cols-2 gap-2">

@@ -15,6 +15,10 @@ import { GeneratorPanel } from "./GeneratorPanel";
 import { VerifySheet } from "./VerifySheet";
 
 const SHEET_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
+const PASSWORD_LOAD_CANCELLED =
+  "Verifikasi dibatalkan. Kata sandi entri belum dimuat.";
+const NOTES_LOAD_CANCELLED =
+  "Verifikasi dibatalkan. Catatan entri belum dimuat.";
 
 type FieldName = keyof EntryFieldErrors;
 
@@ -51,6 +55,11 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
   const [showPassword, setShowPassword] = useState(false);
   const [generatorOpen, setGeneratorOpen] = useState(false);
   const [loading, setLoading] = useState(entry !== null);
+  const [passwordLoadError, setPasswordLoadError] = useState<string | null>(
+    null,
+  );
+  const [notesLoadError, setNotesLoadError] = useState<string | null>(null);
+  const [notesLoading, setNotesLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [errors, setErrors] = useState<EntryFieldErrors>({});
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -69,6 +78,7 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
   const saveRef = useRef<HTMLButtonElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const pendingActionRef = useRef<(() => void) | null>(null);
+  const pendingCancelRef = useRef<(() => void) | null>(null);
   const mountedRef = useRef(true);
   const savingRef = useRef(false);
   const generationRef = useRef(0);
@@ -87,6 +97,7 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
       mountedRef.current = false;
       generationRef.current += 1;
       pendingActionRef.current = null;
+      pendingCancelRef.current = null;
       const previous = previousFocusRef.current;
       if (previous && previous.isConnected) {
         previous.focus();
@@ -101,20 +112,25 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
   }, [entry]);
 
   useEffect(() => {
-    if (entry !== null && !loading) {
+    if (
+      entry !== null &&
+      !loading &&
+      passwordLoadError === null &&
+      notesLoadError === null
+    ) {
       saveRef.current?.focus();
     }
-  }, [entry, loading]);
+  }, [entry, loading, passwordLoadError, notesLoadError]);
 
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key !== "Escape") return;
-      if (verifyOpen || saving || loading) return;
+      if (verifyOpen || saving || loading || notesLoading) return;
       onClose();
     }
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [verifyOpen, saving, loading, onClose]);
+  }, [verifyOpen, saving, loading, notesLoading, onClose]);
 
   function handleLockedOrAlert(error: ApiError, onOther: (message: string) => void) {
     if (error.code === "LOCKED") {
@@ -124,20 +140,27 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
     onOther(error.message);
   }
 
-  function requestVerify(action: () => void) {
+  function requestVerify(action: () => void, onCancel?: () => void) {
     pendingActionRef.current = action;
+    pendingCancelRef.current = onCancel ?? null;
     setVerifyOpen(true);
   }
 
   function handleVerifyClose() {
+    const onCancel = pendingCancelRef.current;
     pendingActionRef.current = null;
+    pendingCancelRef.current = null;
     setVerifyOpen(false);
+    if (onCancel) {
+      onCancel();
+    }
   }
 
   function handleVerified() {
     if (!mountedRef.current) return;
     const action = pendingActionRef.current;
     pendingActionRef.current = null;
+    pendingCancelRef.current = null;
     setVerifyOpen(false);
     if (action) {
       action();
@@ -145,26 +168,38 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
   }
 
   async function loadNotes(current: EntryMeta, generation: number) {
+    setNotesLoading(true);
     const result = await attemptSecretAction(() =>
       api.reveal(current.id, "notes"),
     );
     if (!isCurrent(generation)) return;
     if (result.ok) {
       setNotes(result.value);
+      setNotesLoadError(null);
+      setNotesLoading(false);
       setLoading(false);
       return;
     }
     if (result.verificationRequired) {
-      requestVerify(() => {
-        if (isCurrent(generation)) {
-          void loadNotes(current, generation);
-        }
-      });
+      requestVerify(
+        () => {
+          if (isCurrent(generation)) {
+            void loadNotes(current, generation);
+          }
+        },
+        () => {
+          if (!isCurrent(generation)) return;
+          setNotesLoading(false);
+          setLoading(false);
+          setNotesLoadError(NOTES_LOAD_CANCELLED);
+        },
+      );
       return;
     }
     handleLockedOrAlert(result.error, (message) => {
+      setNotesLoading(false);
       setLoading(false);
-      setSubmitError(message);
+      setNotesLoadError(message);
     });
   }
 
@@ -175,6 +210,7 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
     if (!isCurrent(generation)) return;
     if (result.ok) {
       setPassword(result.value);
+      setPasswordLoadError(null);
       if (current.hasNotes) {
         await loadNotes(current, generation);
       } else {
@@ -183,24 +219,57 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
       return;
     }
     if (result.verificationRequired) {
-      requestVerify(() => {
-        if (isCurrent(generation)) {
-          void loadPassword(current, generation);
-        }
-      });
+      requestVerify(
+        () => {
+          if (isCurrent(generation)) {
+            void loadPassword(current, generation);
+          }
+        },
+        () => {
+          if (!isCurrent(generation)) return;
+          setLoading(false);
+          setPasswordLoadError(PASSWORD_LOAD_CANCELLED);
+        },
+      );
       return;
     }
     handleLockedOrAlert(result.error, (message) => {
       setLoading(false);
-      setSubmitError(message);
+      setPasswordLoadError(message);
     });
+  }
+
+  function retryPasswordLoad() {
+    if (entry === null || loading) return;
+    generationRef.current += 1;
+    const generation = generationRef.current;
+    setPasswordLoadError(null);
+    setNotesLoadError(null);
+    setNotesLoading(false);
+    setLoading(true);
+    void loadPassword(entry, generation);
+  }
+
+  function retryNotesLoad() {
+    if (entry === null || notesLoading) return;
+    setNotesLoadError(null);
+    void loadNotes(entry, generationRef.current);
   }
 
   useEffect(() => {
     if (entry === null) return;
+    generationRef.current += 1;
     const generation = generationRef.current;
+    setTitle(entry.title);
+    setUsername(entry.username);
+    setPassword("");
+    setNotes("");
+    setPasswordLoadError(null);
+    setNotesLoadError(null);
+    setNotesLoading(false);
+    setLoading(true);
     void loadPassword(entry, generation);
-    // Muat sekali saat mount; percobaan ulang setelah verifikasi memakai aksi tertunda.
+    // Muat saat entri berubah; percobaan ulang memakai aksi tertunda atau tombol Coba lagi.
   }, [entry]);
 
   function focusField(field: FieldName) {
@@ -259,7 +328,15 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (savingRef.current || loading) return;
+    if (
+      savingRef.current ||
+      loading ||
+      notesLoading ||
+      passwordLoadError !== null ||
+      notesLoadError !== null
+    ) {
+      return;
+    }
     setSubmitError(null);
     const nextErrors = validateEntryInput({
       title,
@@ -342,6 +419,37 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
                   <p role="alert" className="text-sm text-kv-alert">
                     {submitError}
                   </p>
+                )}
+
+                {passwordLoadError && (
+                  <div className="flex flex-col items-start gap-2">
+                    <p role="alert" className="text-sm text-kv-alert">
+                      {passwordLoadError}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={retryPasswordLoad}
+                      className="inline-flex min-h-11 items-center justify-center rounded-[2px] border border-kv-steel bg-kv-graphite px-3 py-2 text-sm font-medium text-kv-amber transition-colors hover:border-kv-fog"
+                    >
+                      Coba lagi
+                    </button>
+                  </div>
+                )}
+
+                {notesLoadError && (
+                  <div className="flex flex-col items-start gap-2">
+                    <p role="alert" className="text-sm text-kv-alert">
+                      {notesLoadError}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={retryNotesLoad}
+                      disabled={notesLoading}
+                      className="inline-flex min-h-11 items-center justify-center rounded-[2px] border border-kv-steel bg-kv-graphite px-3 py-2 text-sm font-medium text-kv-amber transition-colors hover:border-kv-fog disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      Coba lagi
+                    </button>
+                  </div>
                 )}
 
                 <div className="flex flex-col gap-1.5">
@@ -505,7 +613,12 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
                     ref={saveRef}
                     type="submit"
                     data-testid="tombol-simpan"
-                    disabled={saving}
+                    disabled={
+                      saving ||
+                      notesLoading ||
+                      passwordLoadError !== null ||
+                      notesLoadError !== null
+                    }
                     className="inline-flex min-h-11 items-center justify-center rounded-[2px] bg-kv-amber px-4 py-2 text-sm font-semibold text-kv-obsidian transition-colors hover:bg-kv-ember disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     Simpan entri

@@ -64,6 +64,7 @@ describe("GeneratorPanel", () => {
     expect(slider).toHaveAttribute("max", "128");
     expect(slider).toHaveValue("20");
     expect(slider).toHaveAccessibleName("Panjang");
+    expect(slider).toHaveClass("min-h-11");
 
     for (const label of ["Huruf kecil", "Huruf besar", "Angka", "Simbol"]) {
       expect(screen.getByLabelText(label)).toBeChecked();
@@ -122,7 +123,7 @@ describe("GeneratorPanel", () => {
     expect(mocks.generatePassword).toHaveBeenLastCalledWith(PASSWORD_DEFAULTS);
   });
 
-  it("Pakai memanggil onUse dengan hasil dan menonaktifkan diri saat kosong", async () => {
+  it("Pakai memanggil onUse dengan hasil", async () => {
     const user = userEvent.setup();
     const onUse = vi.fn();
     render(<GeneratorPanel onUse={onUse} />);
@@ -243,6 +244,46 @@ describe("GeneratorPanel", () => {
     );
     expect(screen.getByTestId("hasil-generator")).toHaveTextContent("");
     expect(screen.getByRole("button", { name: "Pakai" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Salin" })).toBeDisabled();
+  });
+
+  it("input jumlah kata tidak valid mengosongkan hasil dan menonaktifkan Pakai serta Salin", async () => {
+    const user = userEvent.setup();
+    render(<GeneratorPanel onUse={vi.fn()} />);
+    await waitFor(() =>
+      expect(screen.getByTestId("hasil-generator")).toHaveTextContent(
+        "Aa1!Aa1!Aa1!Aa1!Aa1!",
+      ),
+    );
+
+    await user.click(screen.getByRole("button", { name: "Frasa sandi" }));
+    await waitFor(() =>
+      expect(screen.getByTestId("hasil-generator")).toHaveTextContent(
+        "kata-kata-enam-kata-acak-sekali",
+      ),
+    );
+
+    const input = screen.getByTestId("input-jumlah-kata");
+    await user.clear(input);
+    expect(screen.getByTestId("hasil-generator")).toHaveTextContent("");
+    expect(screen.getByRole("button", { name: "Pakai" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Salin" })).toBeDisabled();
+
+    fireEvent.change(input, { target: { value: "13" } });
+    expect(screen.getByTestId("hasil-generator")).toHaveTextContent("");
+    expect(mocks.generatePassphrase).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole("button", { name: "Kata sandi" }));
+    await waitFor(() =>
+      expect(screen.getByTestId("hasil-generator")).toHaveTextContent(
+        "Aa1!Aa1!Aa1!Aa1!Aa1!",
+      ),
+    );
+
+    await user.click(screen.getByRole("button", { name: "Frasa sandi" }));
+    expect(screen.getByTestId("hasil-generator")).toHaveTextContent("");
+    expect(screen.getByRole("button", { name: "Pakai" })).toBeDisabled();
+    expect(mocks.generatePassphrase).toHaveBeenCalledTimes(1);
   });
 
   it("respons lama tidak menimpa hasil terbaru", async () => {
