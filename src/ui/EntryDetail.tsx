@@ -40,6 +40,7 @@ export function EntryDetail({
   const [notesReveal, setNotesReveal] = useState<RevealedSecret | null>(null);
   const [verifyOpen, setVerifyOpen] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [passwordCopied, setPasswordCopied] = useState(false);
 
   const backRef = useRef<HTMLButtonElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
@@ -47,6 +48,8 @@ export function EntryDetail({
   const passwordTimerRef = useRef<number | null>(null);
   const notesTimerRef = useRef<number | null>(null);
   const copyTimerRef = useRef<number | null>(null);
+  const copyPasswordTimerRef = useRef<number | null>(null);
+  const busyActionsRef = useRef(0);
   const currentEntryIdRef = useRef(entry.id);
   const mountedRef = useRef(true);
   const generationRef = useRef(0);
@@ -96,16 +99,19 @@ export function EntryDetail({
     setNotesReveal(null);
     setVerifyOpen(false);
     setCopied(false);
+    setPasswordCopied(false);
     pendingActionRef.current = null;
     clearTimer(passwordTimerRef);
     clearTimer(notesTimerRef);
     clearTimer(copyTimerRef);
+    clearTimer(copyPasswordTimerRef);
     return () => {
       generationRef.current += 1;
       pendingActionRef.current = null;
       clearTimer(passwordTimerRef);
       clearTimer(notesTimerRef);
       clearTimer(copyTimerRef);
+      clearTimer(copyPasswordTimerRef);
     };
   }, [entry.id]);
 
@@ -117,12 +123,24 @@ export function EntryDetail({
         hideField("notes");
         pendingActionRef.current = null;
         setVerifyOpen(false);
+        clearTimer(copyPasswordTimerRef);
+        setPasswordCopied(false);
       }
     }
     document.addEventListener("visibilitychange", handleVisibilityChange);
     return () =>
       document.removeEventListener("visibilitychange", handleVisibilityChange);
   }, []);
+
+  useEffect(() => {
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key !== "Escape") return;
+      if (verifyOpen || busyActionsRef.current > 0) return;
+      onClose();
+    }
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [verifyOpen, onClose]);
 
   function armRevealTimer(field: SecretField) {
     const timerRef = field === "password" ? passwordTimerRef : notesTimerRef;
@@ -178,52 +196,69 @@ export function EntryDetail({
   }
 
   async function runReveal(field: SecretField) {
-    const entryId = entry.id;
-    const generation = generationRef.current;
-    const result = await attemptSecretAction(() =>
-      api.reveal(entryId, field),
-    );
-    if (!isActionCurrent(entryId, generation)) {
-      return;
-    }
-    if (result.ok) {
-      const revealed = { entryId, value: result.value };
-      if (field === "password") {
-        setPasswordReveal(revealed);
-      } else {
-        setNotesReveal(revealed);
+    busyActionsRef.current += 1;
+    try {
+      const entryId = entry.id;
+      const generation = generationRef.current;
+      const result = await attemptSecretAction(() =>
+        api.reveal(entryId, field),
+      );
+      if (!isActionCurrent(entryId, generation)) {
+        return;
       }
-      armRevealTimer(field);
-      return;
+      if (result.ok) {
+        const revealed = { entryId, value: result.value };
+        if (field === "password") {
+          setPasswordReveal(revealed);
+        } else {
+          setNotesReveal(revealed);
+        }
+        armRevealTimer(field);
+        return;
+      }
+      if (result.verificationRequired) {
+        requestVerification(() => runReveal(field));
+        return;
+      }
+      handleSecretError(result.error);
+    } finally {
+      busyActionsRef.current -= 1;
     }
-    if (result.verificationRequired) {
-      requestVerification(() => runReveal(field));
-      return;
-    }
-    handleSecretError(result.error);
   }
 
   async function runCopyPassword() {
-    const entryId = entry.id;
-    const generation = generationRef.current;
-    const result = await attemptSecretAction(() => api.copyPassword(entryId));
-    if (!isActionCurrent(entryId, generation)) {
-      return;
+    busyActionsRef.current += 1;
+    try {
+      const entryId = entry.id;
+      const generation = generationRef.current;
+      const result = await attemptSecretAction(() => api.copyPassword(entryId));
+      if (!isActionCurrent(entryId, generation)) {
+        return;
+      }
+      if (result.ok) {
+        showToast(
+          "Kata sandi disalin. Papan klip dikosongkan dalam 20 detik.",
+        );
+        setPasswordCopied(true);
+        clearTimer(copyPasswordTimerRef);
+        copyPasswordTimerRef.current = window.setTimeout(() => {
+          copyPasswordTimerRef.current = null;
+          setPasswordCopied(false);
+        }, COPY_FEEDBACK_MS);
+        return;
+      }
+      if (result.verificationRequired) {
+        requestVerification(() => runCopyPassword());
+        return;
+      }
+      handleSecretError(result.error);
+    } finally {
+      busyActionsRef.current -= 1;
     }
-    if (result.ok) {
-      showToast(
-        "Kata sandi disalin. Papan klip dikosongkan dalam 20 detik.",
-      );
-      return;
-    }
-    if (result.verificationRequired) {
-      requestVerification(() => runCopyPassword());
-      return;
-    }
-    handleSecretError(result.error);
   }
 
   async function handleCopyUsername() {
+    busyActionsRef.current += 1;
     const entryId = entry.id;
     const generation = generationRef.current;
     try {
@@ -248,6 +283,8 @@ export function EntryDetail({
         return;
       }
       showToast(normalized.message);
+    } finally {
+      busyActionsRef.current -= 1;
     }
   }
 
@@ -362,11 +399,16 @@ export function EntryDetail({
               <button
                 type="button"
                 data-testid="tombol-salin-password"
+                data-copied={passwordCopied ? "true" : "false"}
                 aria-label="Salin kata sandi"
                 onClick={() => void runCopyPassword()}
                 className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-[2px] border border-kv-steel bg-kv-graphite px-3 py-2 text-sm font-medium text-kv-fog transition-colors hover:text-kv-amber"
               >
-                <Copy aria-hidden="true" className="size-4" />
+                {passwordCopied ? (
+                  <Check aria-hidden="true" className="size-4 text-kv-amber" />
+                ) : (
+                  <Copy aria-hidden="true" className="size-4" />
+                )}
                 Salin
               </button>
             </div>

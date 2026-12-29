@@ -43,6 +43,35 @@ function resetStore() {
   });
 }
 
+const visibilityDescriptor = Object.getOwnPropertyDescriptor(
+  document,
+  "visibilityState",
+);
+
+function setDocumentVisibility(state: DocumentVisibilityState) {
+  Object.defineProperty(document, "visibilityState", {
+    configurable: true,
+    get: () => state,
+  });
+}
+
+function restoreDocumentVisibility() {
+  if (visibilityDescriptor) {
+    Object.defineProperty(document, "visibilityState", visibilityDescriptor);
+  } else {
+    delete (
+      document as unknown as { visibilityState?: DocumentVisibilityState }
+    ).visibilityState;
+  }
+}
+
+async function dispatchVisibility(state: DocumentVisibilityState) {
+  setDocumentVisibility(state);
+  await act(async () => {
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+}
+
 let mocks: ApiMock;
 
 beforeEach(() => {
@@ -55,6 +84,7 @@ afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
   resetStore();
+  restoreDocumentVisibility();
 });
 
 function fillValid() {
@@ -608,7 +638,9 @@ describe("EntryForm mode ubah", () => {
     render(<EntryForm entry={META} onClose={vi.fn()} onSaved={vi.fn()} />);
 
     const sheet = await screen.findByTestId("lembar-verifikasi");
-    expect(screen.getByRole("status")).toHaveTextContent("Memuat entri…");
+    expect(screen.getByRole("status", { hidden: true })).toHaveTextContent(
+      "Memuat entri…",
+    );
 
     await user.click(within(sheet).getByRole("button", { name: "Batal" }));
 
@@ -658,5 +690,331 @@ describe("EntryForm mode ubah", () => {
       expect(screen.getByTestId("input-notes")).toHaveValue("catatan asli"),
     );
     expect(screen.getByTestId("tombol-simpan")).toBeEnabled();
+  });
+});
+
+describe("EntryForm aksesibilitas modal", () => {
+  it("menonaktifkan form dengan inert dan aria-hidden selama VerifySheet terbuka", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    mocks.reveal.mockRejectedValueOnce(
+      new ApiError("VERIFICATION_REQUIRED", "Verifikasi diperlukan."),
+    );
+    render(<EntryForm entry={META} onClose={onClose} onSaved={vi.fn()} />);
+
+    expect(await screen.findByTestId("lembar-verifikasi")).toBeInTheDocument();
+    const form = screen.getByTestId("formulir-entri");
+    const scrim = form.closest("[aria-hidden]");
+    expect(scrim).not.toBeNull();
+    expect(scrim).toHaveAttribute("inert");
+    expect(scrim).toHaveAttribute("aria-hidden", "true");
+    expect(form).not.toHaveAttribute("aria-modal");
+
+    const tombolBatalForm = within(form).getByRole("button", {
+      name: "Batal",
+      hidden: true,
+    });
+    fireEvent.click(tombolBatalForm);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByTestId("lembar-verifikasi")).toBeInTheDocument();
+
+    const sheet = screen.getByTestId("lembar-verifikasi");
+    await user.click(within(sheet).getByRole("button", { name: "Batal" }));
+
+    await waitFor(() =>
+      expect(
+        screen.queryByTestId("lembar-verifikasi"),
+      ).not.toBeInTheDocument(),
+    );
+    expect(form).toHaveAttribute("aria-modal", "true");
+    const scrimAfter = form.parentElement?.parentElement;
+    expect(scrimAfter).not.toHaveAttribute("inert");
+    expect(scrimAfter).not.toHaveAttribute("aria-hidden");
+
+    await user.click(within(form).getByRole("button", { name: "Batal" }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("EntryForm saat dokumen tersembunyi", () => {
+  it("mode ubah mengosongkan rahasia, memblokir simpan, dan Coba lagi memuat ulang", async () => {
+    const user = userEvent.setup();
+    const entry = { ...META, hasNotes: true };
+    mocks.reveal.mockImplementation((_id, field) =>
+      Promise.resolve(field === "password" ? "rahasia" : "catatan lama"),
+    );
+    render(<EntryForm entry={entry} onClose={vi.fn()} onSaved={vi.fn()} />);
+
+    await waitFor(() =>
+      expect(screen.getByTestId("input-notes")).toHaveValue("catatan lama"),
+    );
+    await user.click(screen.getByRole("button", { name: "Tampilkan" }));
+    expect(screen.getByTestId("input-password")).toHaveAttribute("type", "text");
+
+    await dispatchVisibility("hidden");
+
+    expect(screen.getByTestId("input-password")).toHaveValue("");
+    expect(screen.getByTestId("input-notes")).toHaveValue("");
+    expect(screen.getByTestId("input-password")).toHaveAttribute("type", "password");
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Aplikasi tersembunyi. Muat ulang kata sandi dan catatan entri.",
+    );
+    expect(screen.getByTestId("tombol-simpan")).toBeDisabled();
+
+    await dispatchVisibility("visible");
+    mocks.reveal.mockImplementation((_id, field) =>
+      Promise.resolve(field === "password" ? "rahasia baru" : "catatan baru"),
+    );
+    await user.click(screen.getByRole("button", { name: "Coba lagi" }));
+
+    await waitFor(() =>
+      expect(screen.getByTestId("input-password")).toHaveValue("rahasia baru"),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("input-notes")).toHaveValue("catatan baru"),
+    );
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByTestId("tombol-simpan")).toBeEnabled();
+  });
+
+  it("mode tambah mengosongkan kata sandi dan catatan lalu form bisa dipakai lagi", async () => {
+    const user = userEvent.setup();
+    render(<EntryForm entry={null} onClose={vi.fn()} onSaved={vi.fn()} />);
+
+    fireEvent.change(screen.getByTestId("input-judul"), {
+      target: { value: "Bank" },
+    });
+    fireEvent.change(screen.getByTestId("input-username"), {
+      target: { value: "budi" },
+    });
+    fireEvent.change(screen.getByTestId("input-password"), {
+      target: { value: "rahasia" },
+    });
+    fireEvent.change(screen.getByTestId("input-notes"), {
+      target: { value: "catatan" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Tampilkan" }));
+
+    await dispatchVisibility("hidden");
+
+    expect(screen.getByTestId("input-password")).toHaveValue("");
+    expect(screen.getByTestId("input-notes")).toHaveValue("");
+    expect(screen.getByTestId("input-password")).toHaveAttribute("type", "password");
+    expect(screen.getByTestId("input-judul")).toHaveValue("Bank");
+    expect(screen.getByTestId("input-username")).toHaveValue("budi");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+    await dispatchVisibility("visible");
+    fireEvent.change(screen.getByTestId("input-password"), {
+      target: { value: "baru" },
+    });
+    fireEvent.change(screen.getByTestId("input-notes"), {
+      target: { value: "catatan baru" },
+    });
+    await user.click(screen.getByTestId("tombol-simpan"));
+
+    await waitFor(() =>
+      expect(mocks.saveEntry).toHaveBeenCalledWith({
+        id: null,
+        title: "Bank",
+        username: "budi",
+        password: "baru",
+        notes: "catatan baru",
+      }),
+    );
+  });
+
+  it("mengabaikan hasil reveal yang selesai setelah dokumen tersembunyi", async () => {
+    let resolveReveal!: (value: string) => void;
+    mocks.reveal.mockImplementation(
+      () =>
+        new Promise<string>((resolve) => {
+          resolveReveal = resolve;
+        }),
+    );
+    render(<EntryForm entry={META} onClose={vi.fn()} onSaved={vi.fn()} />);
+    await waitFor(() =>
+      expect(mocks.reveal).toHaveBeenCalledWith("e1", "password"),
+    );
+
+    await dispatchVisibility("hidden");
+    await act(async () => {
+      resolveReveal("rahasia");
+      await Promise.resolve();
+    });
+
+    expect(screen.getByTestId("input-password")).toHaveValue("");
+    expect(screen.queryByText("rahasia")).not.toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Aplikasi tersembunyi. Muat ulang kata sandi dan catatan entri.",
+    );
+  });
+
+  it("menutup VerifySheet dan membatalkan aksi tertunda saat dokumen tersembunyi", async () => {
+    mocks.reveal.mockRejectedValue(
+      new ApiError("VERIFICATION_REQUIRED", "Verifikasi diperlukan."),
+    );
+    render(<EntryForm entry={META} onClose={vi.fn()} onSaved={vi.fn()} />);
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId("lembar-verifikasi")).toBeInTheDocument();
+    expect(mocks.reveal).toHaveBeenCalledTimes(1);
+
+    await dispatchVisibility("hidden");
+
+    expect(screen.queryByTestId("lembar-verifikasi")).not.toBeInTheDocument();
+    expect(mocks.reveal).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Aplikasi tersembunyi. Muat ulang kata sandi dan catatan entri.",
+    );
+    expect(screen.queryByText(/Verifikasi dibatalkan/)).not.toBeInTheDocument();
+  });
+});
+
+describe("EntryForm fokus dan percobaan ulang", () => {
+  it("memfokuskan tombol Coba lagi password saat reveal password gagal", async () => {
+    mocks.reveal.mockRejectedValue(
+      new ApiError("STORAGE_FAILED", "Gagal membaca entri."),
+    );
+    render(<EntryForm entry={META} onClose={vi.fn()} onSaved={vi.fn()} />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Gagal membaca entri.",
+    );
+    expect(screen.getByRole("button", { name: "Coba lagi" })).toHaveFocus();
+  });
+
+  it("memfokuskan tombol Coba lagi catatan saat reveal catatan gagal", async () => {
+    const entry = { ...META, hasNotes: true };
+    mocks.reveal
+      .mockResolvedValueOnce("rahasia")
+      .mockRejectedValueOnce(
+        new ApiError("STORAGE_FAILED", "Gagal membaca catatan."),
+      );
+    render(<EntryForm entry={entry} onClose={vi.fn()} onSaved={vi.fn()} />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Gagal membaca catatan.",
+    );
+    expect(screen.getByRole("button", { name: "Coba lagi" })).toHaveFocus();
+  });
+
+  it("klik ganda Coba lagi catatan saat reveal berjalan hanya memanggil API sekali", async () => {
+    const entry = { ...META, hasNotes: true };
+    let notesCalls = 0;
+    let resolveNotes!: (value: string) => void;
+    mocks.reveal.mockImplementation((_id, field) => {
+      if (field === "password") return Promise.resolve("rahasia");
+      notesCalls += 1;
+      if (notesCalls === 1) {
+        return Promise.reject(
+          new ApiError("STORAGE_FAILED", "Gagal membaca catatan."),
+        );
+      }
+      return new Promise<string>((resolve) => {
+        resolveNotes = resolve;
+      });
+    });
+    render(<EntryForm entry={entry} onClose={vi.fn()} onSaved={vi.fn()} />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Gagal membaca catatan.",
+    );
+    expect(mocks.reveal).toHaveBeenCalledTimes(2);
+    const tombol = screen.getByRole("button", { name: "Coba lagi" });
+
+    fireEvent.click(tombol);
+    fireEvent.click(tombol);
+
+    expect(mocks.reveal).toHaveBeenCalledTimes(3);
+    await act(async () => {
+      resolveNotes("catatan asli");
+      await Promise.resolve();
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId("input-notes")).toHaveValue("catatan asli"),
+    );
+    expect(mocks.reveal).toHaveBeenCalledTimes(3);
+  });
+
+  it("hasil percobaan catatan lama yang selesai belakangan tidak menimpa hasil baru", async () => {
+    const user = userEvent.setup();
+    const entry = { ...META, hasNotes: true };
+    let notesCalls = 0;
+    let resolveOldNotes!: (value: string) => void;
+    let resolveNewNotes!: (value: string) => void;
+    mocks.reveal.mockImplementation((_id, field) => {
+      if (field === "password") return Promise.resolve("rahasia");
+      notesCalls += 1;
+      if (notesCalls === 1) {
+        return Promise.reject(
+          new ApiError("STORAGE_FAILED", "Gagal membaca catatan."),
+        );
+      }
+      if (notesCalls === 2) {
+        return new Promise<string>((resolve) => {
+          resolveOldNotes = resolve;
+        });
+      }
+      return new Promise<string>((resolve) => {
+        resolveNewNotes = resolve;
+      });
+    });
+    render(<EntryForm entry={entry} onClose={vi.fn()} onSaved={vi.fn()} />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Gagal membaca catatan.",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Coba lagi" }));
+    expect(mocks.reveal).toHaveBeenCalledTimes(3);
+
+    await dispatchVisibility("hidden");
+    await dispatchVisibility("visible");
+    await user.click(screen.getByRole("button", { name: "Coba lagi" }));
+    await waitFor(() => expect(mocks.reveal).toHaveBeenCalledTimes(5));
+
+    await act(async () => {
+      resolveNewNotes("catatan baru");
+      await Promise.resolve();
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId("input-notes")).toHaveValue("catatan baru"),
+    );
+
+    await act(async () => {
+      resolveOldNotes("catatan lama");
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId("input-notes")).toHaveValue("catatan baru");
+  });
+
+  it("mempertahankan U+FEFF di judul dan nama pengguna saat menyimpan", async () => {
+    const user = userEvent.setup();
+    mocks.saveEntry.mockResolvedValue(META);
+    render(<EntryForm entry={null} onClose={vi.fn()} onSaved={vi.fn()} />);
+
+    fireEvent.change(screen.getByTestId("input-judul"), {
+      target: { value: "  \uFEFFBank\uFEFF  " },
+    });
+    fireEvent.change(screen.getByTestId("input-username"), {
+      target: { value: " \uFEFFbudi\uFEFF " },
+    });
+    fireEvent.change(screen.getByTestId("input-password"), {
+      target: { value: "rahasia" },
+    });
+    await user.click(screen.getByTestId("tombol-simpan"));
+
+    await waitFor(() =>
+      expect(mocks.saveEntry).toHaveBeenCalledWith({
+        id: null,
+        title: "\uFEFFBank\uFEFF",
+        username: "\uFEFFbudi\uFEFF",
+        password: "rahasia",
+        notes: "",
+      }),
+    );
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 });

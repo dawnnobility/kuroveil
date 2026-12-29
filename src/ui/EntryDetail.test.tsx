@@ -36,11 +36,26 @@ function resetStore() {
   });
 }
 
+const visibilityDescriptor = Object.getOwnPropertyDescriptor(
+  document,
+  "visibilityState",
+);
+
 function setDocumentVisibility(state: DocumentVisibilityState) {
   Object.defineProperty(document, "visibilityState", {
     configurable: true,
-    value: state,
+    get: () => state,
   });
+}
+
+function restoreDocumentVisibility() {
+  if (visibilityDescriptor) {
+    Object.defineProperty(document, "visibilityState", visibilityDescriptor);
+  } else {
+    delete (
+      document as unknown as { visibilityState?: DocumentVisibilityState }
+    ).visibilityState;
+  }
 }
 
 let mocks: ApiMock;
@@ -55,7 +70,7 @@ afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
   resetStore();
-  setDocumentVisibility("visible");
+  restoreDocumentVisibility();
 });
 
 async function clickAndFlush(element: HTMLElement) {
@@ -820,5 +835,122 @@ describe("EntryDetail", () => {
     expect(screen.queryByTestId("lembar-verifikasi")).not.toBeInTheDocument();
     expect(mocks.copyPassword).toHaveBeenCalledTimes(1);
     expect(mocks.verifyBiometric).not.toHaveBeenCalled();
+  });
+
+  it("menutup detail dengan Escape saat lembar verifikasi tertutup dan tidak sibuk", () => {
+    const onClose = vi.fn();
+    render(<EntryDetail entry={ENTRY} onClose={onClose} />);
+
+    fireEvent.keyDown(document, { key: "Escape" });
+
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("Escape saat lembar verifikasi terbuka hanya menutup lembar", async () => {
+    mocks.copyPassword.mockRejectedValueOnce(
+      new ApiError("VERIFICATION_REQUIRED", "Verifikasi sidik jari diperlukan."),
+    );
+    const onClose = vi.fn();
+    const user = userEvent.setup();
+    render(<EntryDetail entry={ENTRY} onClose={onClose} />);
+
+    await user.click(screen.getByRole("button", { name: "Salin kata sandi" }));
+    expect(await screen.findByTestId("lembar-verifikasi")).toBeInTheDocument();
+
+    fireEvent.keyDown(document, { key: "Escape" });
+
+    await waitFor(() =>
+      expect(
+        screen.queryByTestId("lembar-verifikasi"),
+      ).not.toBeInTheDocument(),
+    );
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByTestId("detail-entri")).toBeInTheDocument();
+  });
+
+  it("Escape tidak menutup detail selama salin kata sandi berjalan lalu bisa setelah selesai", async () => {
+    let resolveCopy!: () => void;
+    mocks.copyPassword.mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveCopy = resolve;
+        }),
+    );
+    const onClose = vi.fn();
+    render(<EntryDetail entry={ENTRY} onClose={onClose} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Salin kata sandi" }));
+    expect(mocks.copyPassword).toHaveBeenCalledTimes(1);
+
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(onClose).not.toHaveBeenCalled();
+
+    await act(async () => {
+      resolveCopy();
+      await Promise.resolve();
+    });
+
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("menandai tombol salin kata sandi selama 1500 ms lalu mengembalikannya", async () => {
+    vi.useFakeTimers();
+    render(<EntryDetail entry={ENTRY} onClose={vi.fn()} />);
+    const button = screen.getByTestId("tombol-salin-password");
+    expect(button).toHaveAttribute("data-copied", "false");
+
+    await clickAndFlush(button);
+
+    expect(mocks.copyPassword).toHaveBeenCalledWith("e1");
+    expect(button).toHaveAttribute("data-copied", "true");
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1499);
+    });
+    expect(button).toHaveAttribute("data-copied", "true");
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(button).toHaveAttribute("data-copied", "false");
+  });
+
+  it("mereset status salin kata sandi saat dokumen tersembunyi", async () => {
+    render(<EntryDetail entry={ENTRY} onClose={vi.fn()} />);
+    const button = screen.getByTestId("tombol-salin-password");
+
+    fireEvent.click(button);
+    await waitFor(() =>
+      expect(button).toHaveAttribute("data-copied", "true"),
+    );
+
+    await dispatchVisibility("hidden");
+
+    expect(button).toHaveAttribute("data-copied", "false");
+  });
+
+  it("hasil salin kata sandi basi setelah dokumen tersembunyi tidak menandai copied", async () => {
+    let resolveCopy!: () => void;
+    mocks.copyPassword.mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveCopy = resolve;
+        }),
+    );
+    render(<EntryDetail entry={ENTRY} onClose={vi.fn()} />);
+    const button = screen.getByTestId("tombol-salin-password");
+
+    fireEvent.click(button);
+    expect(mocks.copyPassword).toHaveBeenCalledTimes(1);
+
+    await dispatchVisibility("hidden");
+    await act(async () => {
+      resolveCopy();
+      await Promise.resolve();
+    });
+
+    expect(button).toHaveAttribute("data-copied", "false");
+    expect(useVault.getState().toast).toBeNull();
   });
 });

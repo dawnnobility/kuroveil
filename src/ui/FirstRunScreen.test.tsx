@@ -61,6 +61,22 @@ describe("FirstRunScreen", () => {
     expect(screen.getByTestId("tombol-buat")).toBeDisabled();
   });
 
+  it("menjadikan baris checkbox target sentuh minimal 44px dan label dapat diklik", () => {
+    render(<FirstRunScreen />);
+    const checkbox = screen.getByLabelText(
+      "Saya mengerti kata sandi induk tidak bisa dipulihkan.",
+    ) as HTMLInputElement;
+    const row = checkbox.closest("label");
+    expect(row).not.toBeNull();
+    expect(row).toHaveClass("min-h-11");
+    expect(checkbox).not.toBeChecked();
+
+    fireEvent.click(
+      screen.getByText("Saya mengerti kata sandi induk tidak bisa dipulihkan."),
+    );
+    expect(checkbox).toBeChecked();
+  });
+
   it("menonaktifkan tombol saat ulangi berbeda", async () => {
     const user = userEvent.setup();
     render(<FirstRunScreen />);

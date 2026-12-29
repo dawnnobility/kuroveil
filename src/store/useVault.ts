@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { api, normalizeError } from "../lib/api";
 import type { EntryMeta, StatusView } from "../lib/types";
+import { trimWhitespace } from "../lib/validation";
 
 export type VaultPhase = "loading" | "firstRun" | "locked" | "unlocked";
 
@@ -35,13 +36,28 @@ export interface VaultState {
 
 export const useVault = create<VaultState>((set, get) => {
   let nextToastId = 1;
+  let entriesGeneration = 0;
+  let biometricSaving = false;
 
   function applySessionStatus(status: StatusView) {
-    if (!status.unlocked && get().phase === "unlocked") {
+    if (get().phase !== "unlocked") return;
+    if (!status.unlocked) {
       get().handleLocked(status.biometricUnlock);
       return;
     }
-    set({ biometricUnlock: status.biometricUnlock });
+    set({ biometricUnlock: status.biometricUnlock, error: null });
+  }
+
+  function handleSessionError(err: unknown) {
+    if (get().phase !== "unlocked") return;
+    const normalized = normalizeError(err);
+    if (normalized.code === "LOCKED") {
+      get().handleLocked();
+      return;
+    }
+    if (get().error !== normalized.message) {
+      set({ error: normalized.message });
+    }
   }
 
   return {
@@ -128,7 +144,7 @@ export const useVault = create<VaultState>((set, get) => {
         const status = await api.checkSession();
         applySessionStatus(status);
       } catch (err) {
-        set({ error: normalizeError(err).message });
+        handleSessionError(err);
       }
     },
 
@@ -137,15 +153,18 @@ export const useVault = create<VaultState>((set, get) => {
         const status = await api.touchSession();
         applySessionStatus(status);
       } catch (err) {
-        set({ error: normalizeError(err).message });
+        handleSessionError(err);
       }
     },
 
     handleLocked: (biometricUnlock) => {
+      entriesGeneration += 1;
       set((state) => ({
         phase: "locked",
         error: null,
         toast: null,
+        entries: [],
+        query: "",
         entriesLoading: false,
         biometricUnlock:
           biometricUnlock === undefined ? state.biometricUnlock : biometricUnlock,
@@ -157,27 +176,36 @@ export const useVault = create<VaultState>((set, get) => {
     },
 
     reloadEntries: async () => {
+      if (get().phase !== "unlocked") return;
+      entriesGeneration += 1;
+      const generation = entriesGeneration;
       set({ entriesLoading: true });
       try {
         const q = get().query;
         const entries =
-          q.trim() === ""
+          trimWhitespace(q) === ""
             ? await api.listEntries()
             : await api.searchEntries(q);
-        set({ entries });
+        if (entriesGeneration !== generation || get().phase !== "unlocked") {
+          return;
+        }
+        set({ entries, entriesLoading: false });
       } catch (err) {
+        if (entriesGeneration !== generation || get().phase !== "unlocked") {
+          return;
+        }
         const normalized = normalizeError(err);
         if (normalized.code === "LOCKED") {
           get().handleLocked();
           return;
         }
-        get().showToast(normalized.message);
-      } finally {
         set({ entriesLoading: false });
+        get().showToast(normalized.message);
       }
     },
 
     setQuery: async (q) => {
+      if (get().phase !== "unlocked") return;
       set({ query: q });
       await get().reloadEntries();
     },
@@ -195,12 +223,15 @@ export const useVault = create<VaultState>((set, get) => {
     },
 
     setBiometricUnlock: async (enabled) => {
+      if (biometricSaving || get().phase !== "unlocked") return;
+      biometricSaving = true;
       try {
         if (enabled) {
           await api.enableBiometricUnlock();
         } else {
           await api.disableBiometricUnlock();
         }
+        if (get().phase !== "unlocked") return;
         set({ biometricUnlock: enabled });
         get().showToast(
           enabled
@@ -208,12 +239,15 @@ export const useVault = create<VaultState>((set, get) => {
             : "Buka dengan sidik jari dimatikan.",
         );
       } catch (err) {
+        if (get().phase !== "unlocked") return;
         const normalized = normalizeError(err);
         if (normalized.code === "LOCKED") {
           get().handleLocked();
           return;
         }
         get().showToast(normalized.message);
+      } finally {
+        biometricSaving = false;
       }
     },
   };

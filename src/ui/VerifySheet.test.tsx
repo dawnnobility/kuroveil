@@ -3,12 +3,26 @@ import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../lib/api";
+import { useVault } from "../store/useVault";
 import { installApiMock, type ApiMock } from "../test/api.mock";
 import { VerifySheet } from "./VerifySheet";
 
 let mocks: ApiMock;
 
+function resetStore() {
+  useVault.setState({
+    phase: "unlocked",
+    entries: [],
+    query: "",
+    error: null,
+    toast: null,
+    entriesLoading: false,
+    biometricUnlock: false,
+  });
+}
+
 beforeEach(() => {
+  resetStore();
   mocks = installApiMock();
 });
 
@@ -16,6 +30,7 @@ afterEach(() => {
   cleanup();
   vi.useRealTimers();
   vi.restoreAllMocks();
+  resetStore();
 });
 
 function renderSheet() {
@@ -299,5 +314,40 @@ describe("VerifySheet", () => {
     fireEvent.keyDown(document, { key: "Escape" });
 
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("mengunci dan menutup lembar saat verifikasi biometrik ditolak LOCKED", async () => {
+    const user = userEvent.setup();
+    mocks.verifyBiometric.mockRejectedValue(
+      new ApiError("LOCKED", "Brankas terkunci."),
+    );
+    const { onClose, onVerified } = renderSheet();
+
+    await user.click(screen.getByTestId("tombol-gunakan-sidik-jari"));
+
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(useVault.getState().phase).toBe("locked");
+    expect(onVerified).not.toHaveBeenCalled();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("mengunci dan menutup lembar saat verifikasi kata sandi induk ditolak LOCKED", async () => {
+    const user = userEvent.setup();
+    mocks.verifyMasterPassword.mockRejectedValue(
+      new ApiError("LOCKED", "Brankas terkunci."),
+    );
+    const { onClose, onVerified } = renderSheet();
+
+    await user.click(screen.getByTestId("tombol-pakai-kata-sandi-induk"));
+    await user.type(
+      screen.getByTestId("input-verifikasi-kata-sandi"),
+      "sandi",
+    );
+    await user.click(screen.getByTestId("tombol-verifikasi"));
+
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(useVault.getState().phase).toBe("locked");
+    expect(onVerified).not.toHaveBeenCalled();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 });

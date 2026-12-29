@@ -69,6 +69,27 @@ describe("VaultScreen", () => {
     expect(screen.getAllByLabelText("Ada catatan")).toHaveLength(1);
   });
 
+  it("menampilkan galat sesi sebagai alert lalu menghilang setelah checkSession sukses", async () => {
+    useVault.setState({ error: "Gagal memeriksa sesi." });
+    mocks.checkSession.mockResolvedValue({
+      hasVault: true,
+      unlocked: true,
+      biometricUnlock: false,
+    });
+    render(<VaultScreen />);
+
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveAttribute("data-testid", "galat-sesi");
+    expect(alert).toHaveTextContent("Gagal memeriksa sesi.");
+
+    await act(async () => {
+      await useVault.getState().checkSession();
+    });
+
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(useVault.getState().error).toBeNull();
+  });
+
   it("menampilkan status memuat selama daftar diambil", async () => {
     let selesai!: (entries: EntryMeta[]) => void;
     mocks.listEntries.mockImplementation(
@@ -247,6 +268,42 @@ describe("VaultScreen", () => {
         "aria-checked",
         "false",
       );
+    });
+
+    it("mengabaikan klik ganda saat menunggu, menonaktifkan tombol, lalu pulih setelah selesai", async () => {
+      let resolveEnable!: () => void;
+      mocks.enableBiometricUnlock.mockImplementation(
+        () =>
+          new Promise<void>((resolve) => {
+            resolveEnable = resolve;
+          }),
+      );
+      render(<VaultScreen />);
+      await screen.findByTestId("daftar-kosong");
+      const sakelar = screen.getByTestId("sakelar-sidik-jari");
+
+      await act(async () => {
+        fireEvent.click(sakelar);
+        fireEvent.click(sakelar);
+      });
+
+      expect(mocks.enableBiometricUnlock).toHaveBeenCalledTimes(1);
+      expect(mocks.disableBiometricUnlock).not.toHaveBeenCalled();
+      expect(sakelar).toBeDisabled();
+      expect(sakelar).toHaveAttribute("aria-busy", "true");
+
+      await act(async () => {
+        resolveEnable();
+        await Promise.resolve();
+      });
+      await waitFor(() => expect(sakelar).toBeEnabled());
+
+      expect(sakelar).not.toHaveAttribute("aria-busy");
+      expect(sakelar).toHaveAttribute("aria-checked", "true");
+      expect(useVault.getState()).toMatchObject({
+        biometricUnlock: true,
+        toast: { message: "Buka dengan sidik jari diaktifkan." },
+      });
     });
   });
 
@@ -474,6 +531,81 @@ describe("EntryCard", () => {
     expect(onOpen).not.toHaveBeenCalled();
     expect(mocks.copyUsername).toHaveBeenCalledWith("e1");
     expect(useVault.getState().toast?.message).toBe("Nama pengguna disalin");
+  });
+
+  it("tidak menampilkan toast bila salin selesai setelah unmount", async () => {
+    let resolveCopy!: () => void;
+    mocks.copyUsername.mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveCopy = resolve;
+        }),
+    );
+    const { unmount } = render(
+      <ul>
+        <EntryCard entry={ENTRI[0]} index={0} onOpen={vi.fn()} />
+      </ul>,
+    );
+    fireEvent.click(screen.getByTestId("tombol-salin-username"));
+    expect(mocks.copyUsername).toHaveBeenCalledWith("e1");
+
+    unmount();
+    await act(async () => {
+      resolveCopy();
+      await Promise.resolve();
+    });
+
+    expect(useVault.getState().toast).toBeNull();
+  });
+
+  it("tidak menampilkan toast bila salin selesai setelah brankas terkunci", async () => {
+    let resolveCopy!: () => void;
+    mocks.copyUsername.mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveCopy = resolve;
+        }),
+    );
+    render(
+      <ul>
+        <EntryCard entry={ENTRI[0]} index={0} onOpen={vi.fn()} />
+      </ul>,
+    );
+    fireEvent.click(screen.getByTestId("tombol-salin-username"));
+
+    await act(async () => {
+      useVault.setState({ phase: "locked" });
+    });
+    await act(async () => {
+      resolveCopy();
+      await Promise.resolve();
+    });
+
+    expect(useVault.getState().toast).toBeNull();
+    expect(screen.getByTestId("tombol-salin-username")).toHaveAttribute(
+      "data-copied",
+      "false",
+    );
+  });
+
+  it("tetap menampilkan toast galat saat masih terpasang", async () => {
+    mocks.copyUsername.mockRejectedValue(
+      new ApiError("CLIPBOARD_FAILED", "Papan klip tidak bisa ditulis."),
+    );
+    render(
+      <ul>
+        <EntryCard entry={ENTRI[0]} index={0} onOpen={vi.fn()} />
+      </ul>,
+    );
+
+    fireEvent.click(screen.getByTestId("tombol-salin-username"));
+
+    await waitFor(() =>
+      expect(useVault.getState().toast?.message).toBe(
+        "Papan klip tidak bisa ditulis.",
+      ),
+    );
+    expect(useVault.getState().phase).toBe("unlocked");
   });
 });
 

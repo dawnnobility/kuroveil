@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../lib/api";
-import type { EntryMeta } from "../lib/types";
+import type { EntryMeta, StatusView } from "../lib/types";
 import { installApiMock, type ApiMock } from "../test/api.mock";
 import { useVault } from "./useVault";
 
@@ -295,6 +295,108 @@ describe("useVault", () => {
   });
 
   describe("checkSession", () => {
+    it("sukses membarui biometricUnlock dan menghapus galat sesi", async () => {
+      installApiMock({
+        checkSession: async () => ({
+          hasVault: true,
+          unlocked: true,
+          biometricUnlock: false,
+        }),
+      });
+      useVault.setState({
+        phase: "unlocked",
+        biometricUnlock: true,
+        error: "Gagal memeriksa sesi.",
+      });
+
+      await useVault.getState().checkSession();
+
+      expect(useVault.getState()).toMatchObject({
+        phase: "unlocked",
+        biometricUnlock: false,
+        error: null,
+      });
+    });
+
+    it("galat non-LOCKED yang sama berulang tidak menulis state lagi", async () => {
+      installApiMock({
+        checkSession: async () => {
+          throw new ApiError("INTERNAL", "Gagal memeriksa sesi.");
+        },
+      });
+      useVault.setState({ phase: "unlocked", error: null });
+
+      await useVault.getState().checkSession();
+      expect(useVault.getState().error).toBe("Gagal memeriksa sesi.");
+
+      const listener = vi.fn();
+      const unsubscribe = useVault.subscribe(listener);
+      await useVault.getState().checkSession();
+
+      expect(listener).not.toHaveBeenCalled();
+      expect(useVault.getState().error).toBe("Gagal memeriksa sesi.");
+      unsubscribe();
+    });
+
+    it("LOCKED memanggil handleLocked tanpa menyimpan galat", async () => {
+      installApiMock({
+        checkSession: async () => {
+          throw new ApiError("LOCKED", "Brankas terkunci.");
+        },
+      });
+      useVault.setState({
+        phase: "unlocked",
+        biometricUnlock: true,
+        error: null,
+        toast: { id: 1, message: "pesan" },
+        entries: CONTOH_ENTRI,
+        query: "bank",
+        entriesLoading: true,
+      });
+
+      await useVault.getState().checkSession();
+
+      expect(useVault.getState()).toMatchObject({
+        phase: "locked",
+        biometricUnlock: true,
+        error: null,
+        toast: null,
+        entries: [],
+        query: "",
+        entriesLoading: false,
+      });
+    });
+
+    it("mengabaikan hasil bila phase sudah locked", async () => {
+      let resolveCheck!: (status: StatusView) => void;
+      installApiMock({
+        checkSession: () =>
+          new Promise<StatusView>((resolve) => {
+            resolveCheck = resolve;
+          }),
+      });
+      useVault.setState({
+        phase: "unlocked",
+        biometricUnlock: false,
+        error: null,
+      });
+
+      const janji = useVault.getState().checkSession();
+      useVault.getState().handleLocked();
+      const listener = vi.fn();
+      const unsubscribe = useVault.subscribe(listener);
+      resolveCheck({ hasVault: true, unlocked: true, biometricUnlock: true });
+      await janji;
+
+      expect(listener).not.toHaveBeenCalled();
+      expect(useVault.getState()).toMatchObject({
+        phase: "locked",
+        biometricUnlock: false,
+        error: null,
+      });
+      unsubscribe();
+    });
+
     it("mengunci brankas dan menyimpan flag saat sesi tidak lagi terbuka", async () => {
       mocks = installApiMock({
         checkSession: async () => ({
@@ -354,6 +456,91 @@ describe("useVault", () => {
   });
 
   describe("touch", () => {
+    it("sukses membarui biometricUnlock dan menghapus galat sesi", async () => {
+      installApiMock({
+        touchSession: async () => ({
+          hasVault: true,
+          unlocked: true,
+          biometricUnlock: false,
+        }),
+      });
+      useVault.setState({
+        phase: "unlocked",
+        biometricUnlock: true,
+        error: "Gagal memperbarui sesi.",
+      });
+
+      await useVault.getState().touch();
+
+      expect(useVault.getState()).toMatchObject({
+        phase: "unlocked",
+        biometricUnlock: false,
+        error: null,
+      });
+    });
+
+    it("galat non-LOCKED disimpan tanpa menimpa galat yang sama", async () => {
+      installApiMock({
+        touchSession: async () => {
+          throw new ApiError("INTERNAL", "Gagal memperbarui sesi.");
+        },
+      });
+      useVault.setState({ phase: "unlocked", error: null });
+
+      await useVault.getState().touch();
+      expect(useVault.getState().error).toBe("Gagal memperbarui sesi.");
+
+      const listener = vi.fn();
+      const unsubscribe = useVault.subscribe(listener);
+      await useVault.getState().touch();
+      expect(listener).not.toHaveBeenCalled();
+      unsubscribe();
+    });
+
+    it("LOCKED memanggil handleLocked tanpa error dan hasil saat locked diabaikan", async () => {
+      installApiMock({
+        touchSession: async () => {
+          throw new ApiError("LOCKED", "Brankas terkunci.");
+        },
+      });
+      useVault.setState({ phase: "unlocked", error: null, toast: null });
+      await useVault.getState().touch();
+      expect(useVault.getState()).toMatchObject({
+        phase: "locked",
+        error: null,
+        toast: null,
+      });
+
+      useVault.setState({ phase: "locked", error: null });
+      await useVault.getState().touch();
+      expect(useVault.getState()).toMatchObject({
+        phase: "locked",
+        error: null,
+      });
+    });
+
+    it("mengabaikan hasil saat phase sudah locked", async () => {
+      let rejectTouch!: (err: unknown) => void;
+      installApiMock({
+        touchSession: () =>
+          new Promise<StatusView>((_resolve, reject) => {
+            rejectTouch = reject;
+          }),
+      });
+      useVault.setState({ phase: "unlocked", error: null });
+
+      const janji = useVault.getState().touch();
+      useVault.setState({ phase: "locked", error: null });
+      const listener = vi.fn();
+      const unsubscribe = useVault.subscribe(listener);
+      rejectTouch(new ApiError("INTERNAL", "Gagal memperbarui sesi."));
+      await janji;
+
+      expect(listener).not.toHaveBeenCalled();
+      expect(useVault.getState().error).toBeNull();
+      unsubscribe();
+    });
+
     it("mengunci brankas saat sesi sentuh tidak lagi terbuka", async () => {
       mocks = installApiMock({
         touchSession: async () => ({
@@ -398,12 +585,14 @@ describe("useVault", () => {
   });
 
   describe("handleLocked dan clearError", () => {
-    it("handleLocked mengunci, menghapus galat dan toast, serta menyimpan flag bila diberi", () => {
+    it("handleLocked mengunci, menghapus galat dan toast, mengosongkan daftar, serta menyimpan flag bila diberi", () => {
       useVault.setState({
         phase: "unlocked",
         biometricUnlock: true,
         error: "galat",
         toast: { id: 1, message: "pesan" },
+        entries: CONTOH_ENTRI,
+        query: "bank",
         entriesLoading: true,
       });
 
@@ -414,6 +603,8 @@ describe("useVault", () => {
         biometricUnlock: true,
         error: null,
         toast: null,
+        entries: [],
+        query: "",
         entriesLoading: false,
       });
 
@@ -444,6 +635,7 @@ describe("useVault", () => {
   describe("reloadEntries", () => {
     beforeEach(() => {
       mocks = installApiMock();
+      useVault.setState({ phase: "unlocked" });
     });
 
     it("memuat daftar lewat listEntries saat query kosong", async () => {
@@ -521,11 +713,168 @@ describe("useVault", () => {
         toast: { message: "Berkas brankas tidak bisa dibaca." },
       });
     });
+
+    it("mengabaikan hasil permintaan lama yang selesai belakangan dan memakai hasil terbaru", async () => {
+      let resolveFirst!: (entries: EntryMeta[]) => void;
+      let resolveSecond!: (entries: EntryMeta[]) => void;
+      mocks.listEntries
+        .mockImplementationOnce(
+          () =>
+            new Promise<EntryMeta[]>((resolve) => {
+              resolveFirst = resolve;
+            }),
+        )
+        .mockImplementationOnce(
+          () =>
+            new Promise<EntryMeta[]>((resolve) => {
+              resolveSecond = resolve;
+            }),
+        );
+
+      const first = useVault.getState().reloadEntries();
+      expect(useVault.getState().entriesLoading).toBe(true);
+      const second = useVault.getState().reloadEntries();
+
+      resolveSecond([CONTOH_ENTRI[1]]);
+      await second;
+      expect(useVault.getState().entries).toEqual([CONTOH_ENTRI[1]]);
+      expect(useVault.getState().entriesLoading).toBe(false);
+
+      resolveFirst(CONTOH_ENTRI);
+      await first;
+      expect(useVault.getState().entries).toEqual([CONTOH_ENTRI[1]]);
+      expect(useVault.getState().entriesLoading).toBe(false);
+    });
+
+    it("mengabaikan hasil list lama setelah query berubah menjadi pencarian", async () => {
+      let resolveList!: (entries: EntryMeta[]) => void;
+      mocks.listEntries.mockImplementationOnce(
+        () =>
+          new Promise<EntryMeta[]>((resolve) => {
+            resolveList = resolve;
+          }),
+      );
+      mocks.searchEntries.mockResolvedValue([CONTOH_ENTRI[0]]);
+
+      const listRequest = useVault.getState().reloadEntries();
+      await useVault.getState().setQuery("bank");
+
+      expect(useVault.getState().entries).toEqual([CONTOH_ENTRI[0]]);
+      expect(useVault.getState().entriesLoading).toBe(false);
+
+      resolveList(CONTOH_ENTRI);
+      await listRequest;
+      expect(useVault.getState().entries).toEqual([CONTOH_ENTRI[0]]);
+      expect(useVault.getState().entriesLoading).toBe(false);
+    });
+
+    it("handleLocked saat permintaan terbang membuang hasil dan mengosongkan entries serta query", async () => {
+      let resolveEntries!: (entries: EntryMeta[]) => void;
+      useVault.setState({ query: "bank", entries: CONTOH_ENTRI });
+      mocks.searchEntries.mockImplementation(
+        () =>
+          new Promise<EntryMeta[]>((resolve) => {
+            resolveEntries = resolve;
+          }),
+      );
+
+      const janji = useVault.getState().reloadEntries();
+      expect(useVault.getState().entriesLoading).toBe(true);
+      useVault.getState().handleLocked();
+
+      expect(useVault.getState()).toMatchObject({
+        phase: "locked",
+        entries: [],
+        query: "",
+        entriesLoading: false,
+      });
+
+      resolveEntries(CONTOH_ENTRI);
+      await janji;
+      expect(useVault.getState()).toMatchObject({
+        phase: "locked",
+        entries: [],
+        query: "",
+        entriesLoading: false,
+        toast: null,
+      });
+    });
+
+    it("tidak memanggil API saat phase bukan unlocked", async () => {
+      useVault.setState({ phase: "locked", query: "bank" });
+
+      await useVault.getState().reloadEntries();
+      await useVault.getState().setQuery("lain");
+
+      expect(mocks.listEntries).not.toHaveBeenCalled();
+      expect(mocks.searchEntries).not.toHaveBeenCalled();
+      expect(useVault.getState()).toMatchObject({
+        phase: "locked",
+        query: "bank",
+        entriesLoading: false,
+      });
+    });
+
+    it("mengabaikan galat permintaan basi termasuk LOCKED tanpa toast atau mengunci", async () => {
+      let rejectFirst!: (err: unknown) => void;
+      mocks.listEntries
+        .mockImplementationOnce(
+          () =>
+            new Promise<EntryMeta[]>((_resolve, reject) => {
+              rejectFirst = reject;
+            }),
+        )
+        .mockResolvedValueOnce([CONTOH_ENTRI[0]]);
+
+      const first = useVault.getState().reloadEntries();
+      const second = useVault.getState().reloadEntries();
+      await second;
+      expect(useVault.getState().entries).toEqual([CONTOH_ENTRI[0]]);
+
+      rejectFirst(new ApiError("LOCKED", "Brankas terkunci."));
+      await first;
+
+      expect(useVault.getState()).toMatchObject({
+        phase: "unlocked",
+        toast: null,
+        entries: [CONTOH_ENTRI[0]],
+        entriesLoading: false,
+      });
+    });
+
+    it("mengabaikan galat non-LOCKED dari permintaan basi tanpa toast", async () => {
+      let rejectFirst!: (err: unknown) => void;
+      mocks.listEntries
+        .mockImplementationOnce(
+          () =>
+            new Promise<EntryMeta[]>((_resolve, reject) => {
+              rejectFirst = reject;
+            }),
+        )
+        .mockResolvedValueOnce([CONTOH_ENTRI[1]]);
+
+      const first = useVault.getState().reloadEntries();
+      const second = useVault.getState().reloadEntries();
+      await second;
+
+      rejectFirst(
+        new ApiError("STORAGE_FAILED", "Berkas brankas tidak bisa dibaca."),
+      );
+      await first;
+
+      expect(useVault.getState()).toMatchObject({
+        phase: "unlocked",
+        toast: null,
+        entries: [CONTOH_ENTRI[1]],
+        entriesLoading: false,
+      });
+    });
   });
 
   describe("setQuery", () => {
     beforeEach(() => {
       mocks = installApiMock();
+      useVault.setState({ phase: "unlocked" });
     });
 
     it("menyimpan query lalu memuat ulang dengan pencarian", async () => {
@@ -638,6 +987,59 @@ describe("useVault", () => {
         phase: "unlocked",
         biometricUnlock: false,
         toast: { message: pesan },
+      });
+    });
+
+    it("mengabaikan panggilan kedua selama panggilan pertama belum selesai", async () => {
+      let resolveEnable!: () => void;
+      mocks.enableBiometricUnlock.mockImplementation(
+        () =>
+          new Promise<void>((resolve) => {
+            resolveEnable = resolve;
+          }),
+      );
+      useVault.setState({ phase: "unlocked", biometricUnlock: false });
+
+      const first = useVault.getState().setBiometricUnlock(true);
+      const second = useVault.getState().setBiometricUnlock(false);
+
+      expect(mocks.enableBiometricUnlock).toHaveBeenCalledTimes(1);
+      expect(mocks.disableBiometricUnlock).not.toHaveBeenCalled();
+
+      resolveEnable();
+      await second;
+      await first;
+
+      expect(useVault.getState()).toMatchObject({
+        phase: "unlocked",
+        biometricUnlock: true,
+        toast: { message: "Buka dengan sidik jari diaktifkan." },
+      });
+    });
+
+    it("tidak menulis state bila hasil selesai setelah brankas terkunci", async () => {
+      let resolveEnable!: () => void;
+      mocks.enableBiometricUnlock.mockImplementation(
+        () =>
+          new Promise<void>((resolve) => {
+            resolveEnable = resolve;
+          }),
+      );
+      useVault.setState({
+        phase: "unlocked",
+        biometricUnlock: false,
+        toast: null,
+      });
+
+      const janji = useVault.getState().setBiometricUnlock(true);
+      useVault.getState().handleLocked();
+      resolveEnable();
+      await janji;
+
+      expect(useVault.getState()).toMatchObject({
+        phase: "locked",
+        biometricUnlock: false,
+        toast: null,
       });
     });
   });

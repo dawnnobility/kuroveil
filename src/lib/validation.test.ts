@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { validateEntryInput } from "./validation";
+import { trimWhitespace, validateEntryInput } from "./validation";
 
 const TITLE_ERROR =
   "Judul wajib diisi (1–120 karakter) tanpa karakter kontrol.";
@@ -19,6 +19,15 @@ function input(overrides: Partial<Parameters<typeof validateEntryInput>[0]>) {
     ...overrides,
   };
 }
+
+describe("trimWhitespace", () => {
+  it("memangkas spasi Unicode tetapi tidak membuang U+FEFF", () => {
+    expect(trimWhitespace(" \t\n\u0085Bank\u0085 \r\n")).toBe("Bank");
+    expect(trimWhitespace(" \uFEFFBank\uFEFF ")).toBe("\uFEFFBank\uFEFF");
+    expect(trimWhitespace("")).toBe("");
+    expect(trimWhitespace("   ")).toBe("");
+  });
+});
 
 describe("validateEntryInput", () => {
   it("menerima input valid tanpa galat", () => {

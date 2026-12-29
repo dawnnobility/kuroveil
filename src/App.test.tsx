@@ -1,9 +1,32 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
+import { ApiError } from "./lib/api";
 import { SESSION_POLL_MS, TOUCH_THROTTLE_MS } from "./lib/constants";
 import { useVault } from "./store/useVault";
 import { installApiMock } from "./test/api.mock";
+
+const visibilityDescriptor = Object.getOwnPropertyDescriptor(
+  document,
+  "visibilityState",
+);
+
+function setDocumentVisibility(state: DocumentVisibilityState) {
+  Object.defineProperty(document, "visibilityState", {
+    configurable: true,
+    get: () => state,
+  });
+}
+
+function restoreDocumentVisibility() {
+  if (visibilityDescriptor) {
+    Object.defineProperty(document, "visibilityState", visibilityDescriptor);
+  } else {
+    delete (
+      document as unknown as { visibilityState?: DocumentVisibilityState }
+    ).visibilityState;
+  }
+}
 
 function resetStore() {
   useVault.setState({
@@ -25,6 +48,7 @@ afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   vi.useRealTimers();
+  restoreDocumentVisibility();
   resetStore();
 });
 
@@ -130,6 +154,9 @@ describe("App", () => {
     expect(await screen.findByTestId("daftar-entri")).toBeInTheDocument();
     expect(await screen.findByText("Bank")).toBeInTheDocument();
     expect(screen.getByTestId("layar-brankas")).toBeInTheDocument();
+    expect(screen.getByRole("main")).toContainElement(
+      screen.getByTestId("layar-brankas"),
+    );
   });
 
   it("kembali ke layar kunci dan menghapus toast saat polling sesi mengembalikan locked", async () => {
@@ -173,6 +200,7 @@ describe("App", () => {
   });
 
   it("memeriksa sesi saat dokumen kembali terlihat", async () => {
+    vi.useFakeTimers();
     const mocks = installApiMock({
       status: async () => ({
         hasVault: true,
@@ -186,27 +214,96 @@ describe("App", () => {
       }),
     });
     render(<App />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
     expect(
-      await screen.findByRole("heading", { level: 1, name: "Brankas" }),
+      screen.getByRole("heading", { level: 1, name: "Brankas" }),
     ).toBeInTheDocument();
 
-    Object.defineProperty(document, "visibilityState", {
-      configurable: true,
-      value: "hidden",
-    });
     await act(async () => {
+      setDocumentVisibility("hidden");
       document.dispatchEvent(new Event("visibilitychange"));
+      await vi.advanceTimersByTimeAsync(0);
     });
     expect(mocks.checkSession).not.toHaveBeenCalled();
 
-    Object.defineProperty(document, "visibilityState", {
-      configurable: true,
-      value: "visible",
-    });
     await act(async () => {
+      setDocumentVisibility("visible");
       document.dispatchEvent(new Event("visibilitychange"));
+      await vi.advanceTimersByTimeAsync(0);
     });
     expect(mocks.checkSession).toHaveBeenCalledTimes(1);
+  });
+
+  it("menampilkan banner galat sesi lalu menghapusnya setelah poll sukses", async () => {
+    vi.useFakeTimers();
+    const mocks = installApiMock({
+      status: async () => ({
+        hasVault: true,
+        unlocked: true,
+        biometricUnlock: false,
+      }),
+    });
+    mocks.checkSession
+      .mockRejectedValueOnce(
+        new ApiError("INTERNAL", "Gagal memeriksa sesi."),
+      )
+      .mockResolvedValue({
+        hasVault: true,
+        unlocked: true,
+        biometricUnlock: false,
+      });
+    render(<App />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(screen.getByTestId("layar-brankas")).toBeInTheDocument();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SESSION_POLL_MS);
+    });
+
+    expect(mocks.checkSession).toHaveBeenCalledTimes(1);
+    const banner = screen.getByRole("alert");
+    expect(banner).toHaveAttribute("data-testid", "galat-sesi");
+    expect(banner).toHaveTextContent("Gagal memeriksa sesi.");
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SESSION_POLL_MS);
+    });
+
+    expect(mocks.checkSession).toHaveBeenCalledTimes(2);
+    expect(screen.queryByTestId("galat-sesi")).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("kembali ke layar kunci tanpa banner galat saat poll ditolak LOCKED", async () => {
+    vi.useFakeTimers();
+    const mocks = installApiMock({
+      status: async () => ({
+        hasVault: true,
+        unlocked: true,
+        biometricUnlock: false,
+      }),
+    });
+    mocks.checkSession.mockRejectedValue(
+      new ApiError("LOCKED", "Brankas terkunci."),
+    );
+    render(<App />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(screen.getByTestId("layar-brankas")).toBeInTheDocument();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SESSION_POLL_MS);
+    });
+
+    expect(mocks.checkSession).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("layar-kunci")).toBeInTheDocument();
+    expect(screen.queryByTestId("galat-sesi")).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("mengirim touch dengan throttle saat ada aktivitas", async () => {

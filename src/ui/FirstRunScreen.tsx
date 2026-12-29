@@ -91,7 +91,10 @@ export function FirstRunScreen() {
           />
         </div>
 
-        <div className="flex items-start gap-3">
+        <label
+          htmlFor={understandId}
+          className="flex min-h-11 items-center gap-3 text-sm leading-relaxed text-kv-fog"
+        >
           <input
             id={understandId}
             data-testid="cek-paham"
@@ -101,12 +104,10 @@ export function FirstRunScreen() {
               setUnderstood(event.target.checked);
               if (error) clearError();
             }}
-            className="mt-1 size-4 accent-kv-amber"
+            className="size-4 shrink-0 accent-kv-amber"
           />
-          <label htmlFor={understandId} className="text-sm leading-relaxed text-kv-fog">
-            Saya mengerti kata sandi induk tidak bisa dipulihkan.
-          </label>
-        </div>
+          Saya mengerti kata sandi induk tidak bisa dipulihkan.
+        </label>
 
         {error && (
           <p id={errorId} role="alert" data-testid="galat" className="text-sm text-kv-alert">

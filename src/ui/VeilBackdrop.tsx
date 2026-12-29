@@ -37,13 +37,17 @@ export function veilPanelMotion(
 const PANELS = [0, 1, 2, 3, 4, 5] as const;
 
 function panelClass(index: number): string {
+  return `min-w-0 flex-1 origin-top`;
+}
+
+function panelInnerClass(index: number): string {
   const border = index % 2 === 0 ? "border-kv-steel" : "border-kv-fog/25";
   const skew = index % 2 === 0 ? "skew-x-[0.8deg]" : "skew-x-[-0.8deg]";
   const gradient =
     index % 2 === 0
       ? "bg-gradient-to-b from-kv-graphite via-kv-obsidian to-kv-graphite"
       : "bg-gradient-to-b from-kv-obsidian via-kv-graphite to-kv-obsidian";
-  return `min-w-0 flex-1 origin-top border-r ${border} ${skew} ${gradient}`;
+  return `h-full w-full origin-top border-r ${border} ${skew} ${gradient}`;
 }
 
 export function VeilBackdrop({ open }: { open: boolean }) {
@@ -72,7 +76,9 @@ export function VeilBackdrop({ open }: { open: boolean }) {
                   | [number, number, number, number]
                   | "linear",
               }}
-            />
+            >
+              <div className={panelInnerClass(index)} />
+            </motion.div>
           );
         })}
       </div>

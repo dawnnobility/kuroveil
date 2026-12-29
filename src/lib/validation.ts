@@ -34,7 +34,7 @@ function codePointLength(value: string): number {
 
 // Cocok dengan str::trim Rust yang memangkas properti Unicode White_Space
 // (termasuk U+0085, tanpa U+FEFF).
-function trimWhitespace(value: string): string {
+export function trimWhitespace(value: string): string {
   return value.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, "");
 }
 

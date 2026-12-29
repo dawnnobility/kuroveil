@@ -24,6 +24,31 @@ describe("VeilBackdrop", () => {
     expect(document.querySelectorAll("[data-panel]")).toHaveLength(6);
   });
 
+  it("memindahkan skew ke elemen dalam sehingga motion.div hanya memegang tata letak", () => {
+    render(createElement(VeilBackdrop, { open: false }));
+
+    const panels = Array.from(document.querySelectorAll<HTMLElement>("[data-panel]"));
+    expect(panels).toHaveLength(6);
+    panels.forEach((panel, index) => {
+      expect(panel.className).not.toContain("skew-x-");
+      expect(panel.className).toContain("min-w-0");
+      expect(panel.className).toContain("flex-1");
+      expect(panel.className).toContain("origin-top");
+
+      const inner = panel.firstElementChild as HTMLElement | null;
+      expect(inner).not.toBeNull();
+      expect(inner?.className).toContain("h-full");
+      expect(inner?.className).toContain("w-full");
+      expect(inner?.className).toContain(
+        index % 2 === 0 ? "border-kv-steel" : "border-kv-fog/25",
+      );
+      expect(inner?.className).toContain(
+        index % 2 === 0 ? "skew-x-[0.8deg]" : "skew-x-[-0.8deg]",
+      );
+      expect(inner?.className).toContain("bg-gradient-to-b");
+    });
+  });
+
   it("veilPanelMotion saat tertutup mengembalikan panel ke posisi semula", () => {
     const motion = veilPanelMotion(false, false, 0);
 

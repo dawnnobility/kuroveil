@@ -9,7 +9,11 @@ import { motion, useReducedMotion } from "motion/react";
 import { api, type ApiError } from "../lib/api";
 import { attemptSecretAction } from "../lib/secretAction";
 import type { EntryInput, EntryMeta } from "../lib/types";
-import { validateEntryInput, type EntryFieldErrors } from "../lib/validation";
+import {
+  trimWhitespace,
+  validateEntryInput,
+  type EntryFieldErrors,
+} from "../lib/validation";
 import { useVault } from "../store/useVault";
 import { GeneratorPanel } from "./GeneratorPanel";
 import { VerifySheet } from "./VerifySheet";
@@ -19,6 +23,8 @@ const PASSWORD_LOAD_CANCELLED =
   "Verifikasi dibatalkan. Kata sandi entri belum dimuat.";
 const NOTES_LOAD_CANCELLED =
   "Verifikasi dibatalkan. Catatan entri belum dimuat.";
+const HIDDEN_LOAD_CANCELLED =
+  "Aplikasi tersembunyi. Muat ulang kata sandi dan catatan entri.";
 
 type FieldName = keyof EntryFieldErrors;
 
@@ -76,11 +82,14 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
   const passwordRef = useRef<HTMLInputElement>(null);
   const notesRef = useRef<HTMLTextAreaElement>(null);
   const saveRef = useRef<HTMLButtonElement>(null);
+  const retryPasswordRef = useRef<HTMLButtonElement>(null);
+  const retryNotesRef = useRef<HTMLButtonElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const pendingActionRef = useRef<(() => void) | null>(null);
   const pendingCancelRef = useRef<(() => void) | null>(null);
   const mountedRef = useRef(true);
   const savingRef = useRef(false);
+  const notesLoadingRef = useRef(false);
   const generationRef = useRef(0);
 
   function isCurrent(generation: number) {
@@ -112,12 +121,16 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
   }, [entry]);
 
   useEffect(() => {
-    if (
-      entry !== null &&
-      !loading &&
-      passwordLoadError === null &&
-      notesLoadError === null
-    ) {
+    if (loading || document.visibilityState === "hidden") return;
+    if (passwordLoadError !== null) {
+      retryPasswordRef.current?.focus();
+      return;
+    }
+    if (notesLoadError !== null) {
+      retryNotesRef.current?.focus();
+      return;
+    }
+    if (entry !== null) {
       saveRef.current?.focus();
     }
   }, [entry, loading, passwordLoadError, notesLoadError]);
@@ -131,6 +144,36 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [verifyOpen, saving, loading, notesLoading, onClose]);
+
+  useEffect(() => {
+    function handleVisibilityChange() {
+      if (document.visibilityState !== "hidden") return;
+      generationRef.current += 1;
+      pendingActionRef.current = null;
+      pendingCancelRef.current = null;
+      setVerifyOpen(false);
+      savingRef.current = false;
+      setSaving(false);
+      setLoading(false);
+      notesLoadingRef.current = false;
+      setNotesLoading(false);
+      setPassword("");
+      setNotes("");
+      setShowPassword(false);
+      setGeneratorOpen(false);
+      setSubmitError(null);
+      if (entry !== null) {
+        setPasswordLoadError(HIDDEN_LOAD_CANCELLED);
+        setNotesLoadError(null);
+      } else {
+        setPasswordLoadError(null);
+        setNotesLoadError(null);
+      }
+    }
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () =>
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+  }, [entry]);
 
   function handleLockedOrAlert(error: ApiError, onOther: (message: string) => void) {
     if (error.code === "LOCKED") {
@@ -167,13 +210,20 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
     }
   }
 
+  function handleClose() {
+    if (verifyOpen || saving) return;
+    onClose();
+  }
+
   async function loadNotes(current: EntryMeta, generation: number) {
+    notesLoadingRef.current = true;
     setNotesLoading(true);
     const result = await attemptSecretAction(() =>
       api.reveal(current.id, "notes"),
     );
     if (!isCurrent(generation)) return;
     if (result.ok) {
+      notesLoadingRef.current = false;
       setNotes(result.value);
       setNotesLoadError(null);
       setNotesLoading(false);
@@ -189,6 +239,7 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
         },
         () => {
           if (!isCurrent(generation)) return;
+          notesLoadingRef.current = false;
           setNotesLoading(false);
           setLoading(false);
           setNotesLoadError(NOTES_LOAD_CANCELLED);
@@ -196,6 +247,7 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
       );
       return;
     }
+    notesLoadingRef.current = false;
     handleLockedOrAlert(result.error, (message) => {
       setNotesLoading(false);
       setLoading(false);
@@ -245,15 +297,18 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
     const generation = generationRef.current;
     setPasswordLoadError(null);
     setNotesLoadError(null);
+    notesLoadingRef.current = false;
     setNotesLoading(false);
     setLoading(true);
     void loadPassword(entry, generation);
   }
 
   function retryNotesLoad() {
-    if (entry === null || notesLoading) return;
+    if (entry === null || notesLoadingRef.current) return;
+    generationRef.current += 1;
+    const generation = generationRef.current;
     setNotesLoadError(null);
-    void loadNotes(entry, generationRef.current);
+    void loadNotes(entry, generation);
   }
 
   useEffect(() => {
@@ -351,8 +406,8 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
       return;
     }
     const values: EntryPayload = {
-      title: title.trim(),
-      username: username.trim(),
+      title: trimWhitespace(title),
+      username: trimWhitespace(username),
       password,
       notes,
     };
@@ -375,7 +430,11 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
 
   return (
     <>
-      <div className="fixed inset-0 z-40 flex items-end justify-center overflow-y-auto bg-kv-obsidian/[0.72] px-5 pt-4 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
+      <div
+        inert={verifyOpen}
+        aria-hidden={verifyOpen ? true : undefined}
+        className="fixed inset-0 z-40 flex items-end justify-center overflow-y-auto bg-kv-obsidian/[0.72] px-5 pt-4 pb-[max(1.5rem,env(safe-area-inset-bottom))]"
+      >
         <motion.div
           initial={initial}
           animate={animate}
@@ -384,7 +443,7 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
         >
           <section
             role="dialog"
-            aria-modal="true"
+            aria-modal={verifyOpen ? undefined : "true"}
             aria-labelledby={dialogTitleId}
             data-testid="formulir-entri"
             className="flex max-h-[calc(100dvh-2rem)] flex-col gap-4 overflow-y-auto rounded-[2px] border border-kv-steel bg-kv-graphite p-4"
@@ -403,7 +462,7 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
                 </p>
                 <button
                   type="button"
-                  onClick={onClose}
+                  onClick={handleClose}
                   className="inline-flex min-h-11 items-center justify-center rounded-[2px] border border-kv-steel bg-kv-graphite px-4 py-2 text-sm font-medium text-kv-fog transition-colors hover:border-kv-fog hover:text-kv-aluminium"
                 >
                   Batal
@@ -427,6 +486,7 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
                       {passwordLoadError}
                     </p>
                     <button
+                      ref={retryPasswordRef}
                       type="button"
                       onClick={retryPasswordLoad}
                       className="inline-flex min-h-11 items-center justify-center rounded-[2px] border border-kv-steel bg-kv-graphite px-3 py-2 text-sm font-medium text-kv-amber transition-colors hover:border-kv-fog"
@@ -442,6 +502,7 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
                       {notesLoadError}
                     </p>
                     <button
+                      ref={retryNotesRef}
                       type="button"
                       onClick={retryNotesLoad}
                       disabled={notesLoading}
@@ -625,7 +686,7 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
                   </button>
                   <button
                     type="button"
-                    onClick={onClose}
+                    onClick={handleClose}
                     disabled={saving}
                     className="inline-flex min-h-11 items-center justify-center rounded-[2px] border border-kv-steel bg-kv-graphite px-4 py-2 text-sm font-medium text-kv-fog transition-colors hover:border-kv-fog hover:text-kv-aluminium disabled:cursor-not-allowed disabled:opacity-40"
                   >

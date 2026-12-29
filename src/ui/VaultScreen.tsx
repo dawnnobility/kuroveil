@@ -3,6 +3,7 @@ import { api } from "../lib/api";
 import { SEARCH_DEBOUNCE_MS } from "../lib/constants";
 import { attemptSecretAction } from "../lib/secretAction";
 import type { EntryMeta } from "../lib/types";
+import { trimWhitespace } from "../lib/validation";
 import { useVault } from "../store/useVault";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { EntryCard } from "./EntryCard";
@@ -26,8 +27,10 @@ export function VaultScreen() {
   const lock = useVault((state) => state.lock);
   const showToast = useVault((state) => state.showToast);
   const handleLocked = useVault((state) => state.handleLocked);
+  const error = useVault((state) => state.error);
 
   const [inputValue, setInputValue] = useState(query);
+  const [biometricSaving, setBiometricSaving] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selectedFallback, setSelectedFallback] = useState<EntryMeta | null>(
     null,
@@ -40,6 +43,7 @@ export function VaultScreen() {
 
   const debounceTimer = useRef<number | null>(null);
   const deletingRef = useRef(false);
+  const biometricSavingRef = useRef(false);
   const mountedRef = useRef(true);
   const searchId = useId();
 
@@ -95,6 +99,20 @@ export function VaultScreen() {
       }
     };
   }, []);
+
+  async function handleBiometricToggle() {
+    if (biometricSavingRef.current) return;
+    biometricSavingRef.current = true;
+    setBiometricSaving(true);
+    try {
+      await setBiometricUnlock(!biometricUnlock);
+    } finally {
+      biometricSavingRef.current = false;
+      if (mountedRef.current) {
+        setBiometricSaving(false);
+      }
+    }
+  }
 
   function handleSearchChange(value: string) {
     setInputValue(value);
@@ -211,6 +229,16 @@ export function VaultScreen() {
         </div>
       </header>
 
+      {error !== null && (
+        <p
+          role="alert"
+          data-testid="galat-sesi"
+          className="rounded-[2px] border border-kv-alert bg-kv-obsidian px-3 py-2 text-sm text-kv-alert"
+        >
+          {error}
+        </p>
+      )}
+
       <div className="flex flex-col gap-1.5">
         <label htmlFor={searchId} className="text-sm font-medium text-kv-aluminium">
           Cari judul atau nama pengguna
@@ -229,9 +257,11 @@ export function VaultScreen() {
         type="button"
         role="switch"
         aria-checked={biometricUnlock}
+        aria-busy={biometricSaving ? true : undefined}
         data-testid="sakelar-sidik-jari"
-        onClick={() => void setBiometricUnlock(!biometricUnlock)}
-        className={`inline-flex min-h-11 items-center justify-between rounded-[2px] border bg-kv-graphite px-3 py-2 text-sm transition-colors ${
+        onClick={() => void handleBiometricToggle()}
+        disabled={biometricSaving}
+        className={`inline-flex min-h-11 items-center justify-between rounded-[2px] border bg-kv-graphite px-3 py-2 text-sm transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
           biometricUnlock
             ? "border-kv-amber text-kv-amber"
             : "border-kv-steel text-kv-fog"
@@ -259,7 +289,7 @@ export function VaultScreen() {
 
       {kosong && (
         <p data-testid="daftar-kosong" className="text-sm text-kv-fog">
-          {query.trim() === ""
+          {trimWhitespace(query) === ""
             ? "Belum ada entri. Tambahkan akun pertama."
             : "Tidak ada entri yang cocok."}
         </p>

@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { motion, useReducedMotion } from "motion/react";
 import { api, normalizeError } from "../lib/api";
+import { useVault } from "../store/useVault";
 
 const SHEET_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
 
@@ -12,6 +13,7 @@ export interface VerifySheetProps {
 
 export function VerifySheet({ entryId, onClose, onVerified }: VerifySheetProps) {
   const reducedMotion = useReducedMotion();
+  const handleLocked = useVault((state) => state.handleLocked);
   const titleId = useId();
   const passwordId = useId();
   const [passwordMode, setPasswordMode] = useState(false);
@@ -33,7 +35,11 @@ export function VerifySheet({ entryId, onClose, onVerified }: VerifySheetProps) 
     return () => {
       mountedRef.current = false;
       const previous = previousFocusRef.current;
-      if (previous && previous.isConnected) {
+      if (
+        document.visibilityState !== "hidden" &&
+        previous &&
+        previous.isConnected
+      ) {
         previous.focus();
       }
     };
@@ -71,7 +77,13 @@ export function VerifySheet({ entryId, onClose, onVerified }: VerifySheetProps) 
         return;
       }
       setPending(false);
-      setError(normalizeError(err).message);
+      const normalized = normalizeError(err);
+      if (normalized.code === "LOCKED") {
+        handleLocked();
+        onClose();
+        return;
+      }
+      setError(normalized.message);
     }
   }
 
@@ -92,7 +104,13 @@ export function VerifySheet({ entryId, onClose, onVerified }: VerifySheetProps) 
         return;
       }
       setPending(false);
-      setError(normalizeError(err).message);
+      const normalized = normalizeError(err);
+      if (normalized.code === "LOCKED") {
+        handleLocked();
+        onClose();
+        return;
+      }
+      setError(normalized.message);
     }
   }
 

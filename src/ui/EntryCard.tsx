@@ -19,9 +19,12 @@ export function EntryCard({ entry, index, onOpen }: EntryCardProps) {
   const handleLocked = useVault((state) => state.handleLocked);
   const [copied, setCopied] = useState(false);
   const copyTimer = useRef<number | null>(null);
+  const mountedRef = useRef(true);
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       if (copyTimer.current !== null) {
         window.clearTimeout(copyTimer.current);
       }
@@ -31,6 +34,9 @@ export function EntryCard({ entry, index, onOpen }: EntryCardProps) {
   async function handleCopy() {
     try {
       await api.copyUsername(entry.id);
+      if (!mountedRef.current || useVault.getState().phase !== "unlocked") {
+        return;
+      }
       showToast("Nama pengguna disalin");
       setCopied(true);
       if (copyTimer.current !== null) {
@@ -41,9 +47,15 @@ export function EntryCard({ entry, index, onOpen }: EntryCardProps) {
         copyTimer.current = null;
       }, COPY_FEEDBACK_MS);
     } catch (err) {
+      if (!mountedRef.current) {
+        return;
+      }
       const normalized = normalizeError(err);
       if (normalized.code === "LOCKED") {
         handleLocked();
+        return;
+      }
+      if (useVault.getState().phase !== "unlocked") {
         return;
       }
       showToast(normalized.message);

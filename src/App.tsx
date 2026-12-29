@@ -55,7 +55,7 @@ export default function App() {
   return (
     <>
       <VeilBackdrop open={phase === "unlocked"} />
-      <div className="relative z-10 mx-auto flex min-h-dvh w-full max-w-[480px] flex-col px-5">
+      <main className="relative z-10 mx-auto flex min-h-dvh w-full max-w-[480px] flex-col px-5">
         {phase === "loading" && (
           <p role="status" className="m-auto text-sm text-kv-fog">
             Membuka…
@@ -64,7 +64,7 @@ export default function App() {
         {phase === "firstRun" && <FirstRunScreen />}
         {phase === "locked" && <LockScreen />}
         {phase === "unlocked" && <VaultScreen />}
-      </div>
+      </main>
       <Toast />
     </>
   );
