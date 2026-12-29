@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import { motion } from "motion/react";
 import { api, normalizeError } from "../lib/api";
+import { useBackButton } from "../lib/backButton";
 import { useMotionReduced } from "../store/usePrefs";
 import { useVault } from "../store/useVault";
 
@@ -32,6 +33,10 @@ export function VerifySheet({ entryId, onClose, onVerified }: VerifySheetProps) 
   const biometricRef = useRef<HTMLButtonElement>(null);
   const passwordInputRef = useRef<HTMLInputElement>(null);
   const mountedRef = useRef(true);
+
+  useBackButton(() => {
+    if (!pending) onClose();
+  });
 
   useEffect(() => {
     mountedRef.current = true;

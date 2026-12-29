@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef } from "react";
 import { LoaderCircle, TriangleAlert } from "lucide-react";
 import { motion } from "motion/react";
+import { useBackButton } from "../lib/backButton";
 import { useMotionReduced } from "../store/usePrefs";
 
 const SHEET_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
@@ -28,6 +29,10 @@ export function ConfirmDialog({
   const dialogRef = useRef<HTMLDivElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
+
+  useBackButton(() => {
+    if (!busy) onCancel();
+  });
 
   useEffect(() => {
     const active = document.activeElement;

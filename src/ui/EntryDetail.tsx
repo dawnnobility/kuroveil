@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { motion } from "motion/react";
 import { api, normalizeError, type ApiError } from "../lib/api";
+import { useBackButton } from "../lib/backButton";
 import { REVEAL_VISIBLE_MS } from "../lib/constants";
 import { attemptSecretAction } from "../lib/secretAction";
 import type { EntryMeta, SecretField } from "../lib/types";
@@ -68,6 +69,11 @@ export function EntryDetail({
   const mountedRef = useRef(true);
   const generationRef = useRef(0);
   currentEntryIdRef.current = entry.id;
+
+  useBackButton(() => {
+    if (verifyOpen || busyActionsRef.current > 0) return;
+    onClose();
+  });
 
   function clearTimer(ref: { current: number | null }) {
     if (ref.current !== null) {

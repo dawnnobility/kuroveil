@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import { motion } from "motion/react";
 import { api, type ApiError } from "../lib/api";
+import { useBackButton } from "../lib/backButton";
 import {
   passwordStrength,
   type StrengthScore,
@@ -133,6 +134,11 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
   const savingRef = useRef(false);
   const notesLoadingRef = useRef(false);
   const generationRef = useRef(0);
+
+  useBackButton(() => {
+    if (verifyOpen || saving || loading || notesLoading) return;
+    onClose();
+  });
 
   function isCurrent(generation: number) {
     return mountedRef.current && generationRef.current === generation;

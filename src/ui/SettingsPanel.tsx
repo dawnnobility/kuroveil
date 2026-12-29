@@ -10,6 +10,7 @@ import {
   X,
 } from "lucide-react";
 import { motion } from "motion/react";
+import { useBackButton } from "../lib/backButton";
 import {
   PASSPHRASE_WORDS_MAX,
   PASSPHRASE_WORDS_MIN,
@@ -101,6 +102,8 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
   const closeRef = useRef<HTMLButtonElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const [wordsText, setWordsText] = useState(() => String(generator.words));
+
+  useBackButton(onClose);
 
   useEffect(() => {
     const active = document.activeElement;
