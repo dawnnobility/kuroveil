@@ -9,16 +9,20 @@ pub mod generator;
 pub mod health;
 pub mod key;
 pub mod model;
+pub mod otpauth;
 pub mod search;
 pub mod session;
 pub mod totp;
+pub mod url;
 
 pub use error::VaultError;
 pub use generator::{
     PasswordOptions, eff_wordlist, generate_passphrase, generate_password, uniform_index,
 };
 pub use model::{CardFields, EntryKind, PasswordHistoryItem, SecretField};
+pub use otpauth::parse_otpauth;
 pub use session::{LockOutcome, LockReason, Session};
+pub use url::{autofill_candidates, domains_match, host_from_url, normalize_open_url};
 
 #[cfg(test)]
 mod tests {
