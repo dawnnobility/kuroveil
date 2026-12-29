@@ -18,6 +18,14 @@ export const USERNAME_MAX_LEN = 200;
 export const PASSWORD_MAX_LEN = 512;
 export const NOTES_MAX_LEN = 10_000;
 export const URL_MAX_LEN = 2048;
+export const TAG_MAX_COUNT = 10;
+export const TAG_MAX_CHARS = 24;
+export const CARD_HOLDER_MAX_LEN = 120;
+export const CARD_NUMBER_MIN_DIGITS = 12;
+export const CARD_NUMBER_MAX_DIGITS = 19;
+export const CARD_SECURITY_CODE_MIN_DIGITS = 3;
+export const CARD_SECURITY_CODE_MAX_DIGITS = 4;
+export const PASSWORD_HISTORY_MAX_ITEMS = 5;
 
 export const IDLE_LOCK_CHOICES_MS = [
   30_000, 60_000, 120_000, 300_000, 900_000,

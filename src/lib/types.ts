@@ -8,14 +8,32 @@ export interface UnlockResult {
   restoredFromBackup: boolean;
 }
 
+export type EntryKind = "login" | "card" | "note";
+
+export interface CardFields {
+  holder: string;
+  number: string;
+  expiry: string;
+  securityCode: string;
+}
+
+export interface PasswordHistoryItem {
+  password: string;
+  replacedAt: number;
+}
+
 export interface EntryMeta {
   id: string;
+  kind: EntryKind;
   title: string;
   username: string;
   hasNotes: boolean;
   url: string;
   favorite: boolean;
   hasTotp: boolean;
+  tags: string[];
+  historyCount: number;
+  createdAt: number | null;
   updatedAt: number | null;
 }
 
@@ -42,6 +60,7 @@ export interface TotpView {
 
 export interface EntryInput {
   id: string | null;
+  kind: EntryKind;
   title: string;
   username: string;
   password: string;
@@ -49,9 +68,11 @@ export interface EntryInput {
   url: string;
   favorite: boolean;
   totp: TotpChange;
+  tags: string[];
+  card: CardFields | null;
 }
 
-export type EntryFilter = "all" | "favorite";
+export type EntryFilter = "all" | "favorite" | { tag: string };
 
 export type EntrySort = "titleAsc" | "titleDesc" | "updatedDesc";
 
@@ -70,6 +91,7 @@ export interface HealthReport {
   weak: HealthIssue[];
   reused: HealthIssue[];
   stale: HealthIssue[];
+  no2fa: HealthIssue[];
 }
 
 export interface PasswordOptions {
@@ -80,7 +102,44 @@ export interface PasswordOptions {
   symbols: boolean;
 }
 
-export type SecretField = "password" | "notes";
+export type SecretField =
+  | "password"
+  | "notes"
+  | "cardNumber"
+  | "cardExpiry"
+  | "cardSecurityCode"
+  | "cardHolder";
+
+export interface BackupCheck {
+  entries: number;
+  schema: number;
+  sameVault: boolean;
+}
+
+export type RestoreMode = "replace" | "merge";
+
+export type RestoreOutcome =
+  | { mode: "replace"; status: StatusView }
+  | { mode: "merge"; added: number; updated: number; unchanged: number };
+
+export interface ImportPreview {
+  token: string;
+  totalRows: number;
+  importable: number;
+  duplicates: number;
+  skipped: number;
+  totpSkipped: number;
+}
+
+export interface ImportResult {
+  imported: number;
+  skippedDuplicates: number;
+}
+
+export interface AutofillStatus {
+  available: boolean;
+  enabled: boolean;
+}
 
 export type ErrorCode =
   | "INVALID_CREDENTIALS"
@@ -101,6 +160,13 @@ export type ErrorCode =
   | "BACKUP_WRITE_FAILED"
   | "BACKUP_TARGET_NOT_EMPTY"
   | "BACKUP_READ_FAILED"
+  | "IMPORT_READ_FAILED"
+  | "IMPORT_TOO_LARGE"
+  | "IMPORT_UNSUPPORTED"
+  | "IMPORT_EMPTY"
+  | "IMPORT_SESSION_EXPIRED"
+  | "SITE_OPEN_FAILED"
+  | "AUTOFILL_SETTINGS_FAILED"
   | "INTERNAL";
 
 export const PASSWORD_DEFAULTS: PasswordOptions = {

@@ -1,5 +1,6 @@
 import { vi, type MockInstance } from "vitest";
 import { api, type VaultApi } from "../lib/api";
+import type { EntryMeta } from "../lib/types";
 
 export type ApiMock = { [K in keyof VaultApi]: MockInstance<VaultApi[K]> };
 
@@ -11,6 +12,21 @@ const DEFAULT_STATUS = {
   hasVault: false,
   unlocked: false,
   biometricUnlock: false,
+};
+
+const DEFAULT_ENTRY_META: EntryMeta = {
+  id: "mock-entry",
+  kind: "login",
+  title: "",
+  username: "",
+  hasNotes: false,
+  url: "",
+  favorite: false,
+  hasTotp: false,
+  tags: [],
+  historyCount: 0,
+  createdAt: null,
+  updatedAt: null,
 };
 
 const DEFAULTS: ApiResults = {
@@ -29,40 +45,32 @@ const DEFAULTS: ApiResults = {
   searchEntries: [],
   reveal: "",
   copyUsername: undefined,
-  copyPassword: undefined,
+  copySecret: undefined,
+  entryHistory: [],
+  parseOtpauth: { secret: "", algorithm: "SHA1", digits: 6, period: 30 },
+  openSite: undefined,
   copyUrl: undefined,
-  saveEntry: {
-    id: "mock-entry",
-    title: "",
-    username: "",
-    hasNotes: false,
-    url: "",
-    favorite: false,
-    hasTotp: false,
-    updatedAt: null,
-  },
-  setFavorite: {
-    id: "mock-entry",
-    title: "",
-    username: "",
-    hasNotes: false,
-    url: "",
-    favorite: false,
-    hasTotp: false,
-    updatedAt: null,
-  },
+  saveEntry: DEFAULT_ENTRY_META,
+  setFavorite: DEFAULT_ENTRY_META,
   deleteEntry: undefined,
   generatePassword: "Aa1!Aa1!Aa1!Aa1!Aa1!",
   generatePassphrase: "kata-kata-enam-kata-acak-sekali",
   copyGenerated: undefined,
   entryTotp: { code: "000000", secondsRemaining: 30 },
-  healthReport: { total: 0, weak: [], reused: [], stale: [] },
+  healthReport: { total: 0, weak: [], reused: [], stale: [], no2fa: [] },
   lockSettings: { idleLockMs: 120_000, backgroundGraceMs: 30_000 },
   saveSettings: { idleLockMs: 120_000, backgroundGraceMs: 30_000 },
   changeMasterPassword: undefined,
+  autofillStatus: { available: false, enabled: false },
+  openAutofillSettings: undefined,
+  setNativeLanguage: undefined,
+  importPreview: null,
+  importApply: { imported: 0, skippedDuplicates: 0 },
+  importCancel: undefined,
   exportBackup: null,
   pickBackup: null,
-  restoreBackup: DEFAULT_STATUS,
+  verifyBackup: { entries: 0, schema: 3, sameVault: false },
+  restoreBackup: { mode: "replace", status: DEFAULT_STATUS },
 };
 
 export function installApiMock(overrides: Partial<VaultApi> = {}): ApiMock {
