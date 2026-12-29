@@ -96,12 +96,23 @@ pub fn parse_backup_envelope(json: &str) -> Result<Envelope, VaultError> {
 /// Dipakai saat kata sandi induk berganti atau brankas dipulihkan, supaya salinan lama
 /// yang masih bisa dibuka dengan sandi lama tidak tertinggal di disk.
 pub fn save_envelope_everywhere(dir: &Path, envelope: &Envelope) -> Result<(), VaultError> {
-    save_envelope(dir, envelope)?;
+    fs::create_dir_all(dir).map_err(|_| VaultError::StorageFailed)?;
     let json = envelope.to_json().map_err(|_| VaultError::StorageFailed)?;
+    let primary_tmp = dir.join(PRIMARY_TMP);
     let backup_tmp = dir.join(BACKUP_TMP);
-    write_synced(&backup_tmp, json.as_bytes())?;
+
+    write_synced(&primary_tmp, json.as_bytes())?;
+    if write_synced(&backup_tmp, json.as_bytes()).is_err() {
+        let _ = fs::remove_file(&primary_tmp);
+        return Err(VaultError::StorageFailed);
+    }
     if fs::rename(&backup_tmp, dir.join(BACKUP_FILE)).is_err() {
+        let _ = fs::remove_file(&primary_tmp);
         let _ = fs::remove_file(&backup_tmp);
+        return Err(VaultError::StorageFailed);
+    }
+    if fs::rename(&primary_tmp, dir.join(PRIMARY_FILE)).is_err() {
+        let _ = fs::remove_file(&primary_tmp);
         return Err(VaultError::StorageFailed);
     }
     Ok(())
@@ -162,7 +173,8 @@ mod tests {
 
     use super::{
         BiometricRecord, EnvelopeSource, LoadedEnvelope, load_candidates, read_biometric,
-        remove_biometric, restore_primary, save_envelope, vault_exists, write_biometric,
+        remove_biometric, restore_primary, save_envelope, save_envelope_everywhere, vault_exists,
+        write_biometric,
     };
 
     fn sample_envelope(seed: u8) -> Envelope {
@@ -450,5 +462,47 @@ mod tests {
         assert!(!dir.join("vault.tmp").exists());
         assert!(!dir.join("vault.bak.json").exists());
         assert!(dir.join("vault.json").is_dir());
+    }
+
+    #[test]
+    fn save_envelope_everywhere_menulis_isi_sama_ke_primary_dan_backup() {
+        let tmp = tempdir().unwrap();
+        let dir = tmp.path();
+        let first = sample_envelope(0x83);
+        let second = sample_envelope(0x84);
+        let replacement = sample_envelope(0x85);
+        save_envelope(dir, &first).unwrap();
+        save_envelope(dir, &second).unwrap();
+
+        save_envelope_everywhere(dir, &replacement).unwrap();
+
+        assert_eq!(read_envelope(&dir.join("vault.json")), replacement);
+        assert_eq!(read_envelope(&dir.join("vault.bak.json")), replacement);
+        assert!(!dir.join("vault.tmp").exists());
+        assert!(!dir.join("vault.bak.tmp").exists());
+    }
+
+    #[test]
+    fn save_envelope_everywhere_gagal_menulis_tmp_cadangan_tidak_mengubah_kedua_berkas() {
+        let tmp = tempdir().unwrap();
+        let dir = tmp.path();
+        let first = sample_envelope(0x86);
+        let second = sample_envelope(0x87);
+        let replacement = sample_envelope(0x88);
+        save_envelope(dir, &first).unwrap();
+        save_envelope(dir, &second).unwrap();
+        let primary_before = fs::read(dir.join("vault.json")).unwrap();
+        let backup_before = fs::read(dir.join("vault.bak.json")).unwrap();
+        fs::create_dir(dir.join("vault.bak.tmp")).unwrap();
+
+        assert_eq!(
+            save_envelope_everywhere(dir, &replacement),
+            Err(VaultError::StorageFailed)
+        );
+
+        assert_eq!(fs::read(dir.join("vault.json")).unwrap(), primary_before);
+        assert_eq!(fs::read(dir.join("vault.bak.json")).unwrap(), backup_before);
+        assert!(!dir.join("vault.tmp").exists());
+        assert!(dir.join("vault.bak.tmp").is_dir());
     }
 }
