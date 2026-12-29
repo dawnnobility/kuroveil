@@ -434,6 +434,7 @@ describe("normalizeError", () => {
       "INVALID_BACKUP",
       "TOO_MANY_ATTEMPTS",
       "BACKUP_WRITE_FAILED",
+      "BACKUP_TARGET_NOT_EMPTY",
       "BACKUP_READ_FAILED",
     ] as const) {
       const error = normalizeError({ code, message: "pesan" });

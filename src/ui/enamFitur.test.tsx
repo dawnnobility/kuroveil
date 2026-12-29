@@ -125,7 +125,9 @@ describe("ganti kata sandi induk", () => {
 describe("ekspor cadangan", () => {
   it("mengirim nama berkas, menampilkan toast, lalu menutup dialog", async () => {
     const onClose = vi.fn();
-    mocks.exportBackup.mockResolvedValue("kuroveil-cadangan-20261229.json");
+    mocks.exportBackup.mockResolvedValue(
+      "kuroveil-cadangan-20261229-143005.json",
+    );
     render(<ExportBackupDialog onClose={onClose} />);
 
     fireEvent.change(screen.getByTestId("input-sandi-ekspor"), {
@@ -136,12 +138,14 @@ describe("ekspor cadangan", () => {
     await waitFor(() =>
       expect(mocks.exportBackup).toHaveBeenCalledWith(
         "induk-panjang-sekali",
-        expect.stringMatching(/^kuroveil-cadangan-\d{8}\.json$/),
+        expect.stringMatching(
+          /^kuroveil-cadangan-\d{8}-\d{6}\.json$/,
+        ),
       ),
     );
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
     expect(useVault.getState().toast?.message).toBe(
-      "Cadangan disimpan: kuroveil-cadangan-20261229.json",
+      "Cadangan disimpan: kuroveil-cadangan-20261229-143005.json",
     );
   });
 

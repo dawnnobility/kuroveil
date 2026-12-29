@@ -58,6 +58,13 @@ impl CommandError {
         Self::fixed("BACKUP_WRITE_FAILED", "Gagal menulis berkas cadangan.")
     }
 
+    pub fn backup_target_not_empty() -> Self {
+        Self::fixed(
+            "BACKUP_TARGET_NOT_EMPTY",
+            "Berkas tujuan sudah berisi data. Pilih nama lain.",
+        )
+    }
+
     pub fn backup_read_failed() -> Self {
         Self::fixed("BACKUP_READ_FAILED", "Gagal membaca berkas cadangan.")
     }
@@ -184,6 +191,14 @@ mod tests {
             CommandError {
                 code: "BACKUP_WRITE_FAILED".to_string(),
                 message: "Gagal menulis berkas cadangan.".to_string(),
+                retry_after_seconds: None,
+            }
+        );
+        assert_eq!(
+            CommandError::backup_target_not_empty(),
+            CommandError {
+                code: "BACKUP_TARGET_NOT_EMPTY".to_string(),
+                message: "Berkas tujuan sudah berisi data. Pilih nama lain.".to_string(),
                 retry_after_seconds: None,
             }
         );

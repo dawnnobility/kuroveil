@@ -1,9 +1,10 @@
 use std::io::{Read, Write};
+use std::path::Path;
 use std::sync::Arc;
 
 use tauri::State;
 use tauri_plugin_dialog::DialogExt;
-use tauri_plugin_fs::{FsExt, OpenOptions};
+use tauri_plugin_fs::{FilePath, FsExt, OpenOptions};
 use vault_core::PasswordOptions;
 use vault_core::VaultError;
 use vault_core::constants::BACKUP_MAX_BYTES;
@@ -294,7 +295,7 @@ pub async fn vault_export_backup(
     run_blocking(move || {
         let json = service.export_backup(&master_password)?;
         let name = sanitize_backup_name(&file_name);
-        let Some(path) = app
+        let Some(target) = app
             .dialog()
             .file()
             .set_title("Simpan cadangan terenkripsi")
@@ -304,22 +305,75 @@ pub async fn vault_export_backup(
         else {
             return Ok(None);
         };
-        let mut options = OpenOptions::new();
-        options.write(true).create(true).truncate(true);
-        let mut file = app
-            .fs()
-            .open(path, options)
-            .map_err(|_| CommandError::backup_write_failed())?;
-        if file
-            .write_all(json.as_bytes())
-            .and_then(|_| file.sync_all())
-            .is_err()
-        {
-            return Err(CommandError::backup_write_failed());
+        match target.clone().into_path() {
+            Ok(path) => write_backup_atomically(&path, json.as_bytes())
+                .map_err(|_| CommandError::backup_write_failed())?,
+            Err(_) => write_backup_to_uri(&app, target, json.as_bytes())?,
         }
         Ok(Some(name))
     })
     .await
+}
+
+fn write_backup_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let parent = path
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let file_name = path.file_name().ok_or_else(|| {
+        std::io::Error::new(std::io::ErrorKind::InvalidInput, "nama berkas kosong")
+    })?;
+    let mut temp_name = file_name.to_os_string();
+    temp_name.push(".part");
+    let temp_path = parent.join(temp_name);
+
+    let result = (|| {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&temp_path)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&temp_path, path)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&temp_path);
+    }
+    result
+}
+
+fn write_backup_to_uri(
+    app: &tauri::AppHandle,
+    target: FilePath,
+    bytes: &[u8],
+) -> Result<(), CommandError> {
+    let mut probe_options = OpenOptions::new();
+    probe_options.read(true);
+    let mut probe = app
+        .fs()
+        .open(target.clone(), probe_options)
+        .map_err(|_| CommandError::backup_write_failed())?;
+    let mut first = [0u8; 1];
+    let has_content = probe
+        .read(&mut first)
+        .map_err(|_| CommandError::backup_write_failed())?
+        > 0;
+    drop(probe);
+    if has_content {
+        return Err(CommandError::backup_target_not_empty());
+    }
+
+    let mut write_options = OpenOptions::new();
+    write_options.write(true);
+    let mut file = app
+        .fs()
+        .open(target, write_options)
+        .map_err(|_| CommandError::backup_write_failed())?;
+    file.write_all(bytes)
+        .and_then(|_| file.sync_all())
+        .map_err(|_| CommandError::backup_write_failed())
 }
 
 #[tauri::command]
@@ -385,7 +439,9 @@ fn sanitize_backup_name(name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::sanitize_backup_name;
+    use std::fs;
+
+    use super::{sanitize_backup_name, write_backup_atomically};
 
     #[test]
     fn nama_berkas_cadangan_dibersihkan_dan_dipaksa_json() {
@@ -398,5 +454,32 @@ mod tests {
         assert_eq!(sanitize_backup_name("..."), "kuroveil-cadangan.json");
         assert_eq!(sanitize_backup_name("cadangan"), "cadangan.json");
         assert_eq!(sanitize_backup_name("a\\b/c:d"), "abcd.json");
+    }
+
+    #[test]
+    fn ekspor_menulis_lewat_berkas_sementara_lalu_mengganti_tujuan() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("kuroveil-cadangan.json");
+        let temp = dir.path().join("kuroveil-cadangan.json.part");
+        fs::write(&target, "isi lama").unwrap();
+
+        write_backup_atomically(&target, b"isi baru").unwrap();
+
+        assert_eq!(fs::read(&target).unwrap(), b"isi baru");
+        assert!(!temp.exists());
+    }
+
+    #[test]
+    fn ekspor_gagal_mengganti_tujuan_tidak_merusak_tujuan_lama() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("kuroveil-cadangan.json");
+        let temp = dir.path().join("kuroveil-cadangan.json.part");
+        fs::create_dir(&target).unwrap();
+        fs::write(target.join("penanda"), "tetap").unwrap();
+
+        assert!(write_backup_atomically(&target, b"isi baru").is_err());
+
+        assert_eq!(fs::read(target.join("penanda")).unwrap(), b"tetap");
+        assert!(!temp.exists());
     }
 }

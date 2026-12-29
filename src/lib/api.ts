@@ -31,6 +31,7 @@ const KNOWN_ERROR_CODES: ReadonlySet<string> = new Set<ErrorCode>([
   "INVALID_BACKUP",
   "TOO_MANY_ATTEMPTS",
   "BACKUP_WRITE_FAILED",
+  "BACKUP_TARGET_NOT_EMPTY",
   "BACKUP_READ_FAILED",
   "INTERNAL",
 ]);
