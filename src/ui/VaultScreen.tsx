@@ -1,8 +1,19 @@
 import { useEffect, useId, useRef, useState } from "react";
+import { api } from "../lib/api";
 import { SEARCH_DEBOUNCE_MS } from "../lib/constants";
+import { attemptSecretAction } from "../lib/secretAction";
+import type { EntryMeta } from "../lib/types";
 import { useVault } from "../store/useVault";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { EntryCard } from "./EntryCard";
 import { EntryDetail } from "./EntryDetail";
+import { EntryForm } from "./EntryForm";
+import { VerifySheet } from "./VerifySheet";
+
+type FormState =
+  | { mode: "create" }
+  | { mode: "edit"; entry: EntryMeta }
+  | null;
 
 export function VaultScreen() {
   const entries = useVault((state) => state.entries);
@@ -13,15 +24,40 @@ export function VaultScreen() {
   const biometricUnlock = useVault((state) => state.biometricUnlock);
   const setBiometricUnlock = useVault((state) => state.setBiometricUnlock);
   const lock = useVault((state) => state.lock);
+  const showToast = useVault((state) => state.showToast);
+  const handleLocked = useVault((state) => state.handleLocked);
 
   const [inputValue, setInputValue] = useState(query);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const selected =
+  const [selectedFallback, setSelectedFallback] = useState<EntryMeta | null>(
+    null,
+  );
+  const [form, setForm] = useState<FormState>(null);
+  const [deleteTarget, setDeleteTarget] = useState<EntryMeta | null>(null);
+  const [verifyEdit, setVerifyEdit] = useState<EntryMeta | null>(null);
+  const [verifyDelete, setVerifyDelete] = useState<EntryMeta | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
+  const debounceTimer = useRef<number | null>(null);
+  const deletingRef = useRef(false);
+  const mountedRef = useRef(true);
+  const searchId = useId();
+
+  const selectedFromEntries =
     selectedId === null
       ? null
       : entries.find((entry) => entry.id === selectedId) ?? null;
-  const debounceTimer = useRef<number | null>(null);
-  const searchId = useId();
+  const selected =
+    selectedFallback !== null && selectedFallback.id === selectedId
+      ? selectedFallback
+      : selectedFromEntries;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     void reloadEntries();
@@ -32,6 +68,19 @@ export function VaultScreen() {
       setSelectedId(null);
     }
   }, [selectedId, selected]);
+
+  useEffect(() => {
+    if (selectedFallback === null) return;
+    const match = entries.find((entry) => entry.id === selectedFallback.id);
+    if (
+      match &&
+      match.title === selectedFallback.title &&
+      match.username === selectedFallback.username &&
+      match.hasNotes === selectedFallback.hasNotes
+    ) {
+      setSelectedFallback(null);
+    }
+  }, [entries, selectedFallback]);
 
   useEffect(() => {
     if (debounceTimer.current === null) {
@@ -58,7 +107,78 @@ export function VaultScreen() {
     }, SEARCH_DEBOUNCE_MS);
   }
 
+  function handleOpenEntry(id: string) {
+    setSelectedFallback(null);
+    setSelectedId(id);
+  }
+
+  function handleCloseDetail() {
+    setSelectedFallback(null);
+    setSelectedId(null);
+  }
+
+  function handleEditVerified() {
+    const entry = verifyEdit;
+    setVerifyEdit(null);
+    if (entry) {
+      setForm({ mode: "edit", entry });
+    }
+  }
+
+  function handleSaved(meta: EntryMeta) {
+    const wasEdit = form?.mode === "edit";
+    setForm(null);
+    setSelectedFallback(meta);
+    setSelectedId(meta.id);
+    showToast(wasEdit ? "Entri diperbarui." : "Entri disimpan.");
+    void reloadEntries();
+  }
+
+  async function executeDelete(entry: EntryMeta) {
+    if (deletingRef.current) return;
+    deletingRef.current = true;
+    setDeleting(true);
+    const result = await attemptSecretAction(() => api.deleteEntry(entry.id));
+    deletingRef.current = false;
+    if (!mountedRef.current) return;
+    setDeleting(false);
+    if (result.ok) {
+      showToast("Entri dihapus.");
+      setSelectedFallback(null);
+      setSelectedId(null);
+      setDeleteTarget(null);
+      setVerifyDelete(null);
+      void reloadEntries();
+      return;
+    }
+    if (result.verificationRequired) {
+      setVerifyDelete(entry);
+      return;
+    }
+    if (result.error.code === "LOCKED") {
+      handleLocked();
+      return;
+    }
+    showToast(result.error.message);
+  }
+
+  function handleDeleteVerified() {
+    const entry = verifyDelete;
+    setVerifyDelete(null);
+    if (entry) {
+      void executeDelete(entry);
+    }
+  }
+
+  function handleDeleteCancel() {
+    if (deleting) return;
+    setDeleteTarget(null);
+    setVerifyDelete(null);
+  }
+
   const kosong = !entriesLoading && entries.length === 0;
+  const detailVisible =
+    selected !== null && form === null && deleteTarget === null && verifyEdit === null;
 
   return (
     <section data-testid="layar-brankas" className="flex w-full flex-col gap-5 py-10">
@@ -71,14 +191,24 @@ export function VaultScreen() {
             Brankas
           </h1>
         </div>
-        <button
-          type="button"
-          data-testid="tombol-kunci"
-          onClick={() => void lock()}
-          className="inline-flex min-h-11 items-center justify-center rounded-[2px] border border-kv-steel bg-kv-graphite px-4 py-2 text-sm font-medium text-kv-amber transition-colors hover:border-kv-fog"
-        >
-          Kunci
-        </button>
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <button
+            type="button"
+            data-testid="tombol-tambah"
+            onClick={() => setForm({ mode: "create" })}
+            className="inline-flex min-h-11 items-center justify-center rounded-[2px] bg-kv-amber px-4 py-2 text-sm font-semibold text-kv-obsidian transition-colors hover:bg-kv-ember"
+          >
+            Tambah entri
+          </button>
+          <button
+            type="button"
+            data-testid="tombol-kunci"
+            onClick={() => void lock()}
+            className="inline-flex min-h-11 items-center justify-center rounded-[2px] border border-kv-steel bg-kv-graphite px-4 py-2 text-sm font-medium text-kv-amber transition-colors hover:border-kv-fog"
+          >
+            Kunci
+          </button>
+        </div>
       </header>
 
       <div className="flex flex-col gap-1.5">
@@ -122,7 +252,7 @@ export function VaultScreen() {
             key={entry.id}
             entry={entry}
             index={index}
-            onOpen={setSelectedId}
+            onOpen={handleOpenEntry}
           />
         ))}
       </ul>
@@ -135,13 +265,51 @@ export function VaultScreen() {
         </p>
       )}
 
-      {selected && (
+      {detailVisible && selected && (
         <div className="fixed inset-0 z-40 flex items-end justify-center overflow-y-auto bg-kv-obsidian/[0.72] px-5 pt-4 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
           <EntryDetail
             entry={selected}
-            onClose={() => setSelectedId(null)}
+            onClose={handleCloseDetail}
+            onEdit={(entry) => setVerifyEdit(entry)}
+            onDelete={(entry) => setDeleteTarget(entry)}
           />
         </div>
+      )}
+
+      {form && (
+        <EntryForm
+          key={form.mode === "edit" ? form.entry.id : "create"}
+          entry={form.mode === "edit" ? form.entry : null}
+          onClose={() => setForm(null)}
+          onSaved={handleSaved}
+        />
+      )}
+
+      {deleteTarget && (
+        <ConfirmDialog
+          title="Hapus entri?"
+          message={`Entri "${deleteTarget.title}" akan dihapus dari brankas.`}
+          confirmLabel="Hapus"
+          busy={deleting}
+          onCancel={handleDeleteCancel}
+          onConfirm={() => void executeDelete(deleteTarget)}
+        />
+      )}
+
+      {verifyEdit && (
+        <VerifySheet
+          entryId={verifyEdit.id}
+          onClose={() => setVerifyEdit(null)}
+          onVerified={handleEditVerified}
+        />
+      )}
+
+      {verifyDelete && (
+        <VerifySheet
+          entryId={verifyDelete.id}
+          onClose={() => setVerifyDelete(null)}
+          onVerified={handleDeleteVerified}
+        />
       )}
     </section>
   );

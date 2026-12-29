@@ -14,6 +14,7 @@ import { SEARCH_DEBOUNCE_MS } from "../lib/constants";
 import type { EntryMeta } from "../lib/types";
 import { useVault } from "../store/useVault";
 import { installApiMock, type ApiMock } from "../test/api.mock";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { EntryCard } from "./EntryCard";
 import { VaultScreen } from "./VaultScreen";
 
@@ -380,11 +381,11 @@ describe("VaultScreen", () => {
     const kembali = within(detail).getByRole("button", { name: "Kembali" });
     expect(kembali).toHaveFocus();
     expect(
-      within(detail).queryByRole("button", { name: "Ubah" }),
-    ).not.toBeInTheDocument();
+      within(detail).getByRole("button", { name: "Ubah" }),
+    ).toBeInTheDocument();
     expect(
-      within(detail).queryByRole("button", { name: "Hapus" }),
-    ).not.toBeInTheDocument();
+      within(detail).getByRole("button", { name: "Hapus" }),
+    ).toBeInTheDocument();
 
     await user.click(kembali);
 
@@ -473,5 +474,381 @@ describe("EntryCard", () => {
     expect(onOpen).not.toHaveBeenCalled();
     expect(mocks.copyUsername).toHaveBeenCalledWith("e1");
     expect(useVault.getState().toast?.message).toBe("Nama pengguna disalin");
+  });
+});
+
+describe("ConfirmDialog", () => {
+  it("menampilkan alertdialog dengan judul dan pesan, fokus awal ke Batal, lalu mengembalikan fokus saat unmount", async () => {
+    const user = userEvent.setup();
+    const onConfirm = vi.fn();
+    const onCancel = vi.fn();
+    const trigger = document.createElement("button");
+    trigger.textContent = "Pemicu";
+    document.body.appendChild(trigger);
+    trigger.focus();
+
+    const { unmount } = render(
+      <ConfirmDialog
+        title="Hapus entri?"
+        message='Entri "Bank" akan dihapus dari brankas.'
+        confirmLabel="Hapus"
+        onConfirm={onConfirm}
+        onCancel={onCancel}
+      />,
+    );
+
+    const dialog = screen.getByRole("alertdialog");
+    expect(dialog).toHaveAttribute("aria-modal", "true");
+    expect(
+      within(dialog).getByRole("heading", { level: 2, name: "Hapus entri?" }),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByText('Entri "Bank" akan dihapus dari brankas.'),
+    ).toBeInTheDocument();
+
+    const batal = within(dialog).getByRole("button", { name: "Batal" });
+    expect(batal).toHaveFocus();
+
+    await user.click(batal);
+    expect(onCancel).toHaveBeenCalledTimes(1);
+
+    const konfirmasi = within(dialog).getByRole("button", { name: "Hapus" });
+    expect(konfirmasi.className).toContain("kv-alert");
+    await user.click(konfirmasi);
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+
+    unmount();
+    expect(document.activeElement).toBe(trigger);
+    trigger.remove();
+  });
+
+  it("menonaktifkan konfirmasi saat sibuk dan mengabaikan Escape saat sibuk", async () => {
+    const onCancel = vi.fn();
+    const { rerender } = render(
+      <ConfirmDialog
+        title="Hapus entri?"
+        message="Pesan"
+        confirmLabel="Hapus"
+        onConfirm={vi.fn()}
+        onCancel={onCancel}
+        busy
+      />,
+    );
+
+    expect(screen.getByRole("button", { name: "Hapus" })).toBeDisabled();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onCancel).not.toHaveBeenCalled();
+
+    rerender(
+      <ConfirmDialog
+        title="Hapus entri?"
+        message="Pesan"
+        confirmLabel="Hapus"
+        onConfirm={vi.fn()}
+        onCancel={onCancel}
+        busy={false}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Hapus" })).toBeEnabled();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("VaultScreen alur tambah, ubah, hapus", () => {
+  async function openFirstCard(user: ReturnType<typeof userEvent.setup>) {
+    const kartu = screen.getAllByTestId("kartu-entri")[0];
+    await user.click(within(kartu).getAllByRole("button")[0]);
+  }
+
+  it("Tambah entri membuka form, simpan memanggil saveEntry id null, menampilkan toast, memilih entri, dan memuat ulang daftar", async () => {
+    const user = userEvent.setup();
+    const metaBaru: EntryMeta = {
+      id: "e3",
+      title: "Baru",
+      username: "sari",
+      hasNotes: false,
+    };
+    mocks.listEntries
+      .mockResolvedValueOnce(ENTRI)
+      .mockResolvedValueOnce([...ENTRI, metaBaru]);
+    mocks.saveEntry.mockResolvedValue(metaBaru);
+    render(<VaultScreen />);
+    await screen.findByText("Bank");
+
+    await user.click(screen.getByTestId("tombol-tambah"));
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(screen.queryByTestId("detail-entri")).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByTestId("input-judul"), {
+      target: { value: "Baru" },
+    });
+    fireEvent.change(screen.getByTestId("input-username"), {
+      target: { value: "sari" },
+    });
+    fireEvent.change(screen.getByTestId("input-password"), {
+      target: { value: "rahasia" },
+    });
+    await user.click(screen.getByTestId("tombol-simpan"));
+
+    await waitFor(() =>
+      expect(mocks.saveEntry).toHaveBeenCalledWith({
+        id: null,
+        title: "Baru",
+        username: "sari",
+        password: "rahasia",
+        notes: "",
+      }),
+    );
+    await waitFor(() =>
+      expect(useVault.getState().toast?.message).toBe("Entri disimpan."),
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
+    const detail = await screen.findByTestId("detail-entri");
+    expect(
+      within(detail).getByRole("heading", { level: 2, name: "Baru" }),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(mocks.listEntries).toHaveBeenCalledTimes(2));
+  });
+
+  it("metadata terbaru hasil simpan tetap tampil walau daftar yang dimuat belum memuatnya", async () => {
+    const user = userEvent.setup();
+    const metaBaru: EntryMeta = {
+      id: "e9",
+      title: "Segar",
+      username: "sari",
+      hasNotes: true,
+    };
+    mocks.listEntries.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
+    mocks.saveEntry.mockResolvedValue(metaBaru);
+    render(<VaultScreen />);
+    await screen.findByTestId("daftar-kosong");
+
+    await user.click(screen.getByTestId("tombol-tambah"));
+    fireEvent.change(screen.getByTestId("input-judul"), {
+      target: { value: "Segar" },
+    });
+    fireEvent.change(screen.getByTestId("input-password"), {
+      target: { value: "rahasia" },
+    });
+    await user.click(screen.getByTestId("tombol-simpan"));
+
+    const detail = await screen.findByTestId("detail-entri");
+    expect(
+      within(detail).getByRole("heading", { level: 2, name: "Segar" }),
+    ).toBeInTheDocument();
+    expect(mocks.listEntries).toHaveBeenCalledTimes(2);
+    expect(useVault.getState().toast?.message).toBe("Entri disimpan.");
+  });
+
+  it("Ubah memverifikasi lebih dulu, batal tidak membuka form, lalu setelah sidik jari form terisi dan simpan mengirim id entri", async () => {
+    const user = userEvent.setup();
+    const entry = ENTRI[1];
+    const metaBaru: EntryMeta = {
+      id: "e2",
+      title: "Surel Baru",
+      username: "budi@contoh.id",
+      hasNotes: true,
+    };
+    mocks.listEntries
+      .mockResolvedValueOnce(ENTRI)
+      .mockResolvedValueOnce([ENTRI[0], metaBaru]);
+    mocks.reveal.mockImplementation((_id, field) =>
+      Promise.resolve(field === "password" ? "rahasia" : "catatan"),
+    );
+    mocks.saveEntry.mockResolvedValue(metaBaru);
+    render(<VaultScreen />);
+    await screen.findByText("Surel");
+
+    const kartu = screen.getAllByTestId("kartu-entri")[1];
+    await user.click(within(kartu).getAllByRole("button")[0]);
+    expect(
+      within(screen.getByTestId("detail-entri")).getByRole("heading", {
+        level: 2,
+        name: "Surel",
+      }),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Ubah" }));
+    const sheet = await screen.findByTestId("lembar-verifikasi");
+    expect(screen.queryByTestId("detail-entri")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("formulir-entri")).not.toBeInTheDocument();
+
+    await user.click(within(sheet).getByRole("button", { name: "Batal" }));
+    await waitFor(() =>
+      expect(screen.queryByTestId("lembar-verifikasi")).not.toBeInTheDocument(),
+    );
+    expect(screen.queryByTestId("formulir-entri")).not.toBeInTheDocument();
+    expect(mocks.reveal).not.toHaveBeenCalled();
+    expect(screen.getByTestId("detail-entri")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Ubah" }));
+    await screen.findByTestId("lembar-verifikasi");
+    await user.click(screen.getByTestId("tombol-gunakan-sidik-jari"));
+
+    await screen.findByRole("dialog");
+    await waitFor(() =>
+      expect(screen.getByTestId("input-password")).toHaveValue("rahasia"),
+    );
+    expect(screen.getByTestId("input-notes")).toHaveValue("catatan");
+    expect(screen.getByTestId("input-judul")).toHaveValue("Surel");
+    expect(screen.getByTestId("input-username")).toHaveValue(
+      "budi@contoh.id",
+    );
+    expect(mocks.verifyBiometric).toHaveBeenCalledWith("e2");
+    expect(mocks.reveal).toHaveBeenCalledWith("e2", "password");
+    expect(mocks.reveal).toHaveBeenCalledWith("e2", "notes");
+    expect(screen.queryByTestId("detail-entri")).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByTestId("input-judul"), {
+      target: { value: "Surel Baru" },
+    });
+    await user.click(screen.getByTestId("tombol-simpan"));
+
+    await waitFor(() =>
+      expect(mocks.saveEntry).toHaveBeenCalledWith({
+        id: "e2",
+        title: "Surel Baru",
+        username: "budi@contoh.id",
+        password: "rahasia",
+        notes: "catatan",
+      }),
+    );
+    await waitFor(() =>
+      expect(useVault.getState().toast?.message).toBe("Entri diperbarui."),
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
+    const detail = await screen.findByTestId("detail-entri");
+    expect(
+      within(detail).getByRole("heading", { level: 2, name: "Surel Baru" }),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(mocks.listEntries).toHaveBeenCalledTimes(2));
+  });
+
+  it("Hapus membuka dialog konfirmasi; Batal menutup tanpa memanggil deleteEntry", async () => {
+    const user = userEvent.setup();
+    mocks.listEntries.mockResolvedValue(ENTRI);
+    render(<VaultScreen />);
+    await screen.findByText("Bank");
+    await openFirstCard(user);
+
+    await user.click(
+      within(screen.getByTestId("detail-entri")).getByRole("button", {
+        name: "Hapus",
+      }),
+    );
+
+    const dialog = screen.getByRole("alertdialog");
+    expect(
+      within(dialog).getByRole("heading", { level: 2, name: "Hapus entri?" }),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByText('Entri "Bank" akan dihapus dari brankas.'),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("detail-entri")).not.toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole("button", { name: "Batal" }));
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(mocks.deleteEntry).not.toHaveBeenCalled();
+    expect(screen.getByTestId("detail-entri")).toBeInTheDocument();
+  });
+
+  it("konfirmasi Hapus memanggil deleteEntry, menutup detail dan dialog, toast, lalu memuat ulang", async () => {
+    const user = userEvent.setup();
+    mocks.listEntries.mockResolvedValue(ENTRI);
+    render(<VaultScreen />);
+    await screen.findByText("Bank");
+    await openFirstCard(user);
+
+    await user.click(
+      within(screen.getByTestId("detail-entri")).getByRole("button", {
+        name: "Hapus",
+      }),
+    );
+    const dialog = screen.getByRole("alertdialog");
+    await user.click(
+      within(dialog).getByRole("button", { name: "Hapus" }),
+    );
+
+    await waitFor(() => expect(mocks.deleteEntry).toHaveBeenCalledWith("e1"));
+    await waitFor(() =>
+      expect(useVault.getState().toast?.message).toBe("Entri dihapus."),
+    );
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("detail-entri")).not.toBeInTheDocument();
+    await waitFor(() => expect(mocks.listEntries).toHaveBeenCalledTimes(2));
+  });
+
+  it("deleteEntry VERIFICATION_REQUIRED membuka VerifySheet lalu mengulang deleteEntry setelah sidik jari", async () => {
+    const user = userEvent.setup();
+    mocks.listEntries.mockResolvedValue(ENTRI);
+    mocks.deleteEntry
+      .mockRejectedValueOnce(
+        new ApiError("VERIFICATION_REQUIRED", "Verifikasi diperlukan."),
+      )
+      .mockResolvedValueOnce(undefined);
+    render(<VaultScreen />);
+    await screen.findByText("Bank");
+    await openFirstCard(user);
+
+    await user.click(
+      within(screen.getByTestId("detail-entri")).getByRole("button", {
+        name: "Hapus",
+      }),
+    );
+    await user.click(
+      within(screen.getByRole("alertdialog")).getByRole("button", {
+        name: "Hapus",
+      }),
+    );
+
+    expect(await screen.findByTestId("lembar-verifikasi")).toBeInTheDocument();
+    await user.click(screen.getByTestId("tombol-gunakan-sidik-jari"));
+
+    await waitFor(() => expect(mocks.deleteEntry).toHaveBeenCalledTimes(2));
+    expect(mocks.verifyBiometric).toHaveBeenCalledWith("e1");
+    await waitFor(() =>
+      expect(useVault.getState().toast?.message).toBe("Entri dihapus."),
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument(),
+    );
+    expect(screen.queryByTestId("detail-entri")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("lembar-verifikasi")).not.toBeInTheDocument();
+    await waitFor(() => expect(mocks.listEntries).toHaveBeenCalledTimes(2));
+  });
+
+  it("deleteEntry dengan galat lain menampilkan toast dan dialog boleh tetap terbuka", async () => {
+    const user = userEvent.setup();
+    mocks.listEntries.mockResolvedValue(ENTRI);
+    mocks.deleteEntry.mockRejectedValue(
+      new ApiError("STORAGE_FAILED", "Gagal menghapus entri."),
+    );
+    render(<VaultScreen />);
+    await screen.findByText("Bank");
+    await openFirstCard(user);
+
+    await user.click(
+      within(screen.getByTestId("detail-entri")).getByRole("button", {
+        name: "Hapus",
+      }),
+    );
+    await user.click(
+      within(screen.getByRole("alertdialog")).getByRole("button", {
+        name: "Hapus",
+      }),
+    );
+
+    await waitFor(() =>
+      expect(useVault.getState().toast?.message).toBe(
+        "Gagal menghapus entri.",
+      ),
+    );
+    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+    expect(mocks.listEntries).toHaveBeenCalledTimes(1);
   });
 });

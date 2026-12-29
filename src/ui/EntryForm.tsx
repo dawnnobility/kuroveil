@@ -1,0 +1,537 @@
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
+import { motion, useReducedMotion } from "motion/react";
+import { api, type ApiError } from "../lib/api";
+import { attemptSecretAction } from "../lib/secretAction";
+import type { EntryInput, EntryMeta } from "../lib/types";
+import { validateEntryInput, type EntryFieldErrors } from "../lib/validation";
+import { useVault } from "../store/useVault";
+import { GeneratorPanel } from "./GeneratorPanel";
+import { VerifySheet } from "./VerifySheet";
+
+const SHEET_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
+
+type FieldName = keyof EntryFieldErrors;
+
+const FIELD_ORDER: FieldName[] = ["title", "username", "password", "notes"];
+
+const ERROR_IDS: Record<FieldName, string> = {
+  title: "galat-judul",
+  username: "galat-username",
+  password: "galat-password",
+  notes: "galat-notes",
+};
+
+export interface EntryFormProps {
+  entry: EntryMeta | null;
+  onClose(): void;
+  onSaved(meta: EntryMeta): void;
+}
+
+interface EntryPayload {
+  title: string;
+  username: string;
+  password: string;
+  notes: string;
+}
+
+export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
+  const reducedMotion = useReducedMotion();
+  const handleLocked = useVault((state) => state.handleLocked);
+
+  const [title, setTitle] = useState(entry ? entry.title : "");
+  const [username, setUsername] = useState(entry ? entry.username : "");
+  const [password, setPassword] = useState("");
+  const [notes, setNotes] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [generatorOpen, setGeneratorOpen] = useState(false);
+  const [loading, setLoading] = useState(entry !== null);
+  const [saving, setSaving] = useState(false);
+  const [errors, setErrors] = useState<EntryFieldErrors>({});
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [verifyOpen, setVerifyOpen] = useState(false);
+
+  const titleFieldId = useId();
+  const usernameFieldId = useId();
+  const passwordFieldId = useId();
+  const notesFieldId = useId();
+  const dialogTitleId = useId();
+
+  const titleRef = useRef<HTMLInputElement>(null);
+  const usernameRef = useRef<HTMLInputElement>(null);
+  const passwordRef = useRef<HTMLInputElement>(null);
+  const notesRef = useRef<HTMLTextAreaElement>(null);
+  const saveRef = useRef<HTMLButtonElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const pendingActionRef = useRef<(() => void) | null>(null);
+  const mountedRef = useRef(true);
+  const savingRef = useRef(false);
+  const generationRef = useRef(0);
+
+  function isCurrent(generation: number) {
+    return mountedRef.current && generationRef.current === generation;
+  }
+
+  useEffect(() => {
+    mountedRef.current = true;
+    const active = document.activeElement;
+    if (active instanceof HTMLElement) {
+      previousFocusRef.current = active;
+    }
+    return () => {
+      mountedRef.current = false;
+      generationRef.current += 1;
+      pendingActionRef.current = null;
+      const previous = previousFocusRef.current;
+      if (previous && previous.isConnected) {
+        previous.focus();
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (entry === null) {
+      titleRef.current?.focus();
+    }
+  }, [entry]);
+
+  useEffect(() => {
+    if (entry !== null && !loading) {
+      saveRef.current?.focus();
+    }
+  }, [entry, loading]);
+
+  useEffect(() => {
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key !== "Escape") return;
+      if (verifyOpen || saving || loading) return;
+      onClose();
+    }
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [verifyOpen, saving, loading, onClose]);
+
+  function handleLockedOrAlert(error: ApiError, onOther: (message: string) => void) {
+    if (error.code === "LOCKED") {
+      handleLocked();
+      return;
+    }
+    onOther(error.message);
+  }
+
+  function requestVerify(action: () => void) {
+    pendingActionRef.current = action;
+    setVerifyOpen(true);
+  }
+
+  function handleVerifyClose() {
+    pendingActionRef.current = null;
+    setVerifyOpen(false);
+  }
+
+  function handleVerified() {
+    if (!mountedRef.current) return;
+    const action = pendingActionRef.current;
+    pendingActionRef.current = null;
+    setVerifyOpen(false);
+    if (action) {
+      action();
+    }
+  }
+
+  async function loadNotes(current: EntryMeta, generation: number) {
+    const result = await attemptSecretAction(() =>
+      api.reveal(current.id, "notes"),
+    );
+    if (!isCurrent(generation)) return;
+    if (result.ok) {
+      setNotes(result.value);
+      setLoading(false);
+      return;
+    }
+    if (result.verificationRequired) {
+      requestVerify(() => {
+        if (isCurrent(generation)) {
+          void loadNotes(current, generation);
+        }
+      });
+      return;
+    }
+    handleLockedOrAlert(result.error, (message) => {
+      setLoading(false);
+      setSubmitError(message);
+    });
+  }
+
+  async function loadPassword(current: EntryMeta, generation: number) {
+    const result = await attemptSecretAction(() =>
+      api.reveal(current.id, "password"),
+    );
+    if (!isCurrent(generation)) return;
+    if (result.ok) {
+      setPassword(result.value);
+      if (current.hasNotes) {
+        await loadNotes(current, generation);
+      } else {
+        setLoading(false);
+      }
+      return;
+    }
+    if (result.verificationRequired) {
+      requestVerify(() => {
+        if (isCurrent(generation)) {
+          void loadPassword(current, generation);
+        }
+      });
+      return;
+    }
+    handleLockedOrAlert(result.error, (message) => {
+      setLoading(false);
+      setSubmitError(message);
+    });
+  }
+
+  useEffect(() => {
+    if (entry === null) return;
+    const generation = generationRef.current;
+    void loadPassword(entry, generation);
+    // Muat sekali saat mount; percobaan ulang setelah verifikasi memakai aksi tertunda.
+  }, [entry]);
+
+  function focusField(field: FieldName) {
+    if (field === "title") titleRef.current?.focus();
+    else if (field === "username") usernameRef.current?.focus();
+    else if (field === "password") passwordRef.current?.focus();
+    else notesRef.current?.focus();
+  }
+
+  function clearFieldError(field: FieldName) {
+    setErrors((prev) => {
+      if (prev[field] === undefined) return prev;
+      return { ...prev, [field]: undefined };
+    });
+  }
+
+  async function runSave(values: EntryPayload, generation: number) {
+    if (savingRef.current) return;
+    savingRef.current = true;
+    setSaving(true);
+    setSubmitError(null);
+    const input: EntryInput = {
+      id: entry?.id ?? null,
+      title: values.title,
+      username: values.username,
+      password: values.password,
+      notes: values.notes,
+    };
+    const result = await attemptSecretAction(() => api.saveEntry(input));
+    if (!isCurrent(generation)) {
+      savingRef.current = false;
+      return;
+    }
+    if (result.ok) {
+      savingRef.current = false;
+      setSaving(false);
+      onSaved(result.value);
+      return;
+    }
+    savingRef.current = false;
+    setSaving(false);
+    if (result.verificationRequired) {
+      requestVerify(() => {
+        if (isCurrent(generation)) {
+          void runSave(values, generation);
+        }
+      });
+      return;
+    }
+    if (result.error.code === "LOCKED") {
+      handleLocked();
+      return;
+    }
+    setSubmitError(result.error.message);
+  }
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (savingRef.current || loading) return;
+    setSubmitError(null);
+    const nextErrors = validateEntryInput({
+      title,
+      username,
+      password,
+      notes,
+    });
+    setErrors(nextErrors);
+    const firstInvalid = FIELD_ORDER.find((field) => nextErrors[field]);
+    if (firstInvalid) {
+      focusField(firstInvalid);
+      return;
+    }
+    const values: EntryPayload = {
+      title: title.trim(),
+      username: username.trim(),
+      password,
+      notes,
+    };
+    await runSave(values, generationRef.current);
+  }
+
+  function errorId(field: FieldName) {
+    return errors[field] ? ERROR_IDS[field] : undefined;
+  }
+
+  function invalid(field: FieldName) {
+    return errors[field] ? "true" : undefined;
+  }
+
+  const initial = reducedMotion ? { opacity: 0 } : { opacity: 0, y: 24 };
+  const animate = reducedMotion ? { opacity: 1 } : { opacity: 1, y: 0 };
+  const transition = reducedMotion
+    ? { duration: 0.26 }
+    : { duration: 0.26, ease: SHEET_EASE };
+
+  return (
+    <>
+      <div className="fixed inset-0 z-40 flex items-end justify-center overflow-y-auto bg-kv-obsidian/[0.72] px-5 pt-4 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
+        <motion.div
+          initial={initial}
+          animate={animate}
+          transition={transition}
+          className="w-full max-w-[440px]"
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby={dialogTitleId}
+            data-testid="formulir-entri"
+            className="flex max-h-[calc(100dvh-2rem)] flex-col gap-4 overflow-y-auto rounded-[2px] border border-kv-steel bg-kv-graphite p-4"
+          >
+            <h2
+              id={dialogTitleId}
+              className="font-display text-2xl leading-tight text-kv-aluminium"
+            >
+              {entry ? "Ubah entri" : "Tambah entri"}
+            </h2>
+
+            {loading ? (
+              <div className="flex flex-col gap-3">
+                <p role="status" className="text-sm text-kv-fog">
+                  Memuat entri…
+                </p>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="inline-flex min-h-11 items-center justify-center rounded-[2px] border border-kv-steel bg-kv-graphite px-4 py-2 text-sm font-medium text-kv-fog transition-colors hover:border-kv-fog hover:text-kv-aluminium"
+                >
+                  Batal
+                </button>
+              </div>
+            ) : (
+              <form
+                onSubmit={(event) => void handleSubmit(event)}
+                noValidate
+                className="flex flex-col gap-4"
+              >
+                {submitError && (
+                  <p role="alert" className="text-sm text-kv-alert">
+                    {submitError}
+                  </p>
+                )}
+
+                <div className="flex flex-col gap-1.5">
+                  <label
+                    htmlFor={titleFieldId}
+                    className="text-sm font-medium text-kv-aluminium"
+                  >
+                    Judul
+                  </label>
+                  <input
+                    ref={titleRef}
+                    id={titleFieldId}
+                    data-testid="input-judul"
+                    type="text"
+                    value={title}
+                    onChange={(event) => {
+                      setTitle(event.target.value);
+                      clearFieldError("title");
+                    }}
+                    aria-invalid={invalid("title")}
+                    aria-describedby={errorId("title")}
+                    autoComplete="off"
+                    className="min-h-11 w-full rounded-[2px] border border-kv-steel bg-kv-obsidian px-3 py-2 text-base text-kv-aluminium"
+                  />
+                  {errors.title && (
+                    <p
+                      role="alert"
+                      id="galat-judul"
+                      className="text-sm text-kv-alert"
+                    >
+                      {errors.title}
+                    </p>
+                  )}
+                </div>
+
+                <div className="flex flex-col gap-1.5">
+                  <label
+                    htmlFor={usernameFieldId}
+                    className="text-sm font-medium text-kv-aluminium"
+                  >
+                    Nama pengguna
+                  </label>
+                  <input
+                    ref={usernameRef}
+                    id={usernameFieldId}
+                    data-testid="input-username"
+                    type="text"
+                    value={username}
+                    onChange={(event) => {
+                      setUsername(event.target.value);
+                      clearFieldError("username");
+                    }}
+                    aria-invalid={invalid("username")}
+                    aria-describedby={errorId("username")}
+                    autoComplete="off"
+                    className="min-h-11 w-full rounded-[2px] border border-kv-steel bg-kv-obsidian px-3 py-2 text-base text-kv-aluminium"
+                  />
+                  {errors.username && (
+                    <p
+                      role="alert"
+                      id="galat-username"
+                      className="text-sm text-kv-alert"
+                    >
+                      {errors.username}
+                    </p>
+                  )}
+                </div>
+
+                <div className="flex flex-col gap-1.5">
+                  <label
+                    htmlFor={passwordFieldId}
+                    className="text-sm font-medium text-kv-aluminium"
+                  >
+                    Kata sandi
+                  </label>
+                  <div className="flex flex-wrap items-stretch gap-2">
+                    <input
+                      ref={passwordRef}
+                      id={passwordFieldId}
+                      data-testid="input-password"
+                      type={showPassword ? "text" : "password"}
+                      value={password}
+                      onChange={(event) => {
+                        setPassword(event.target.value);
+                        clearFieldError("password");
+                      }}
+                      aria-invalid={invalid("password")}
+                      aria-describedby={errorId("password")}
+                      autoComplete="off"
+                      className="min-h-11 min-w-0 flex-1 rounded-[2px] border border-kv-steel bg-kv-obsidian px-3 py-2 font-mono text-base text-kv-aluminium"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((prev) => !prev)}
+                      className="inline-flex min-h-11 items-center justify-center rounded-[2px] border border-kv-steel bg-kv-graphite px-3 py-2 text-sm font-medium text-kv-amber transition-colors hover:border-kv-fog"
+                    >
+                      {showPassword ? "Sembunyikan" : "Tampilkan"}
+                    </button>
+                    <button
+                      type="button"
+                      aria-expanded={generatorOpen}
+                      onClick={() => setGeneratorOpen((prev) => !prev)}
+                      className="inline-flex min-h-11 items-center justify-center rounded-[2px] border border-kv-steel bg-kv-graphite px-3 py-2 text-sm font-medium text-kv-amber transition-colors hover:border-kv-fog"
+                    >
+                      Generator
+                    </button>
+                  </div>
+                  {errors.password && (
+                    <p
+                      role="alert"
+                      id="galat-password"
+                      className="text-sm text-kv-alert"
+                    >
+                      {errors.password}
+                    </p>
+                  )}
+                  {generatorOpen && (
+                    <GeneratorPanel
+                      onUse={(value) => {
+                        setPassword(value);
+                        clearFieldError("password");
+                      }}
+                    />
+                  )}
+                </div>
+
+                <div className="flex flex-col gap-1.5">
+                  <label
+                    htmlFor={notesFieldId}
+                    className="text-sm font-medium text-kv-aluminium"
+                  >
+                    Catatan
+                  </label>
+                  <textarea
+                    ref={notesRef}
+                    id={notesFieldId}
+                    data-testid="input-notes"
+                    rows={5}
+                    value={notes}
+                    onChange={(event) => {
+                      setNotes(event.target.value);
+                      clearFieldError("notes");
+                    }}
+                    aria-invalid={invalid("notes")}
+                    aria-describedby={errorId("notes")}
+                    className="w-full rounded-[2px] border border-kv-steel bg-kv-obsidian px-3 py-2 font-mono text-base text-kv-aluminium"
+                  />
+                  {errors.notes && (
+                    <p
+                      role="alert"
+                      id="galat-notes"
+                      className="text-sm text-kv-alert"
+                    >
+                      {errors.notes}
+                    </p>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    ref={saveRef}
+                    type="submit"
+                    data-testid="tombol-simpan"
+                    disabled={saving}
+                    className="inline-flex min-h-11 items-center justify-center rounded-[2px] bg-kv-amber px-4 py-2 text-sm font-semibold text-kv-obsidian transition-colors hover:bg-kv-ember disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    Simpan entri
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    disabled={saving}
+                    className="inline-flex min-h-11 items-center justify-center rounded-[2px] border border-kv-steel bg-kv-graphite px-4 py-2 text-sm font-medium text-kv-fog transition-colors hover:border-kv-fog hover:text-kv-aluminium disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    Batal
+                  </button>
+                </div>
+              </form>
+            )}
+          </section>
+        </motion.div>
+      </div>
+
+      {verifyOpen && (
+        <VerifySheet
+          entryId={entry?.id ?? ""}
+          onClose={handleVerifyClose}
+          onVerified={handleVerified}
+        />
+      )}
+    </>
+  );
+}
