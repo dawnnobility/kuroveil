@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { BACKUP_SNOOZE_MS } from "../lib/backupReminder";
 import { PASSWORD_DEFAULTS } from "../lib/types";
 import {
   applyPrefs,
   defaultPrefs,
+  isEntryFilter,
   PREFS_STORAGE_KEY,
   sanitizePrefs,
   sanitizePasswordOptions,
@@ -12,6 +14,7 @@ import {
 // Fungsi bantu kecil agar tiap tes mulai dari keadaan bersih.
 function reset() {
   usePrefs.getState().resetPrefs();
+  usePrefs.setState({ lastBackupAt: null, backupSnoozeUntil: null });
   localStorage.clear();
   const root = document.documentElement;
   delete root.dataset.theme;
@@ -45,6 +48,8 @@ describe("usePrefs", () => {
         options: PASSWORD_DEFAULTS,
         words: 6,
       },
+      lastBackupAt: null,
+      backupSnoozeUntil: null,
     });
   });
 
@@ -132,7 +137,151 @@ describe("usePrefs", () => {
         options: { ...PASSWORD_DEFAULTS, digits: false },
         words: 6,
       },
+      lastBackupAt: null,
+      backupSnoozeUntil: null,
     });
+  });
+
+  it("mengembalikan filter tag yang valid dan menolak yang tidak valid", () => {
+    const state = usePrefs.getState();
+    state.setEntryFilter({ tag: "  kerja  " });
+    expect(usePrefs.getState().entryFilter).toEqual({ tag: "kerja" });
+    state.setEntryFilter("favorite");
+    expect(usePrefs.getState().entryFilter).toBe("favorite");
+    state.setEntryFilter({ tag: "   " } as never);
+    state.setEntryFilter({ tag: "x".repeat(25) } as never);
+    state.setEntryFilter("lain" as never);
+    expect(usePrefs.getState().entryFilter).toBe("favorite");
+  });
+
+  it("menyimpan preferensi lama favorite dan filter tag", () => {
+    expect(sanitizePrefs({ entryFilter: "favorite" }).entryFilter).toBe(
+      "favorite",
+    );
+    expect(
+      sanitizePrefs({ entryFilter: { tag: "kerja" } }).entryFilter,
+    ).toEqual({ tag: "kerja" });
+    expect(
+      sanitizePrefs({ entryFilter: { tag: "  kerja  " } }).entryFilter,
+    ).toEqual({ tag: "kerja" });
+  });
+
+  it("mengembalikan filter tidak dikenal atau tidak valid ke all", () => {
+    for (const value of [
+      "unknown",
+      null,
+      42,
+      ["kerja"],
+      {},
+      { tag: "" },
+      { tag: "  " },
+      { tag: 1 },
+      { tag: "x".repeat(25) },
+      { tag: "ke\u0007rja" },
+    ]) {
+      expect(sanitizePrefs({ entryFilter: value }).entryFilter).toBe("all");
+    }
+    expect(
+      sanitizePrefs({ entryFilter: { tag: "x".repeat(24) } }).entryFilter,
+    ).toEqual({ tag: "x".repeat(24) });
+  });
+
+  it("menyimpan cap waktu cadangan dan membersihkan nilai tidak sah", () => {
+    expect(
+      sanitizePrefs({
+        lastBackupAt: 0,
+        backupSnoozeUntil: 1_700_000_000_000,
+      }),
+    ).toMatchObject({
+      lastBackupAt: 0,
+      backupSnoozeUntil: 1_700_000_000_000,
+    });
+    for (const value of [
+      -1,
+      1.5,
+      "1000",
+      null,
+      undefined,
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+    ]) {
+      const prefs = sanitizePrefs({
+        lastBackupAt: value,
+        backupSnoozeUntil: value,
+      });
+      expect(prefs.lastBackupAt).toBeNull();
+      expect(prefs.backupSnoozeUntil).toBeNull();
+    }
+  });
+
+  it("markBackupExported mengisi lastBackupAt dan mengosongkan tunda", () => {
+    usePrefs.getState().snoozeBackupReminder(5_000);
+    expect(usePrefs.getState().backupSnoozeUntil).toBe(5_000 + BACKUP_SNOOZE_MS);
+    usePrefs.getState().markBackupExported(1_000);
+    expect(usePrefs.getState().lastBackupAt).toBe(1_000);
+    expect(usePrefs.getState().backupSnoozeUntil).toBeNull();
+
+    const stored = JSON.parse(localStorage.getItem(PREFS_STORAGE_KEY) ?? "{}");
+    expect(stored.state).toMatchObject({
+      lastBackupAt: 1_000,
+      backupSnoozeUntil: null,
+    });
+  });
+
+  it("snoozeBackupReminder menunda 7 hari dari waktu sekarang", () => {
+    usePrefs.getState().snoozeBackupReminder(123_456);
+    expect(usePrefs.getState().backupSnoozeUntil).toBe(
+      123_456 + 7 * 86_400_000,
+    );
+    const stored = JSON.parse(localStorage.getItem(PREFS_STORAGE_KEY) ?? "{}");
+    expect(stored.state).toMatchObject({
+      lastBackupAt: null,
+      backupSnoozeUntil: 123_456 + 7 * 86_400_000,
+    });
+  });
+
+  it("resetPrefs mempertahankan dua cap waktu cadangan", () => {
+    usePrefs.getState().markBackupExported(2_000);
+    usePrefs.getState().snoozeBackupReminder(3_000);
+    const snoozedUntil = 3_000 + BACKUP_SNOOZE_MS;
+    usePrefs.getState().setTheme("fajar");
+    usePrefs.getState().setEntryFilter({ tag: "kerja" });
+    usePrefs.getState().resetPrefs();
+    const state = usePrefs.getState();
+    expect(state.theme).toBe("malam");
+    expect(state.entryFilter).toBe("all");
+    expect(state.lastBackupAt).toBe(2_000);
+    expect(state.backupSnoozeUntil).toBe(snoozedUntil);
+  });
+});
+
+describe("isEntryFilter", () => {
+  it("menerima all, favorite, dan objek tag valid", () => {
+    expect(isEntryFilter("all")).toBe(true);
+    expect(isEntryFilter("favorite")).toBe(true);
+    expect(isEntryFilter({ tag: "kerja" })).toBe(true);
+    expect(isEntryFilter({ tag: "  kerja  " })).toBe(true);
+    expect(isEntryFilter({ tag: "x".repeat(24) })).toBe(true);
+  });
+
+  it("menolak bentuk lain", () => {
+    for (const value of [
+      "tag",
+      "",
+      null,
+      undefined,
+      1,
+      [],
+      {},
+      { tag: "" },
+      { tag: "   " },
+      { tag: 1 },
+      { tag: "x".repeat(25) },
+      { tag: "ke\u0007rja" },
+      { tag: "a\nb" },
+    ]) {
+      expect(isEntryFilter(value)).toBe(false);
+    }
   });
 });
 
@@ -180,6 +329,8 @@ describe("sanitizePrefs", () => {
         },
         words: 12,
       },
+      lastBackupAt: null,
+      backupSnoozeUntil: null,
     });
 
     expect(

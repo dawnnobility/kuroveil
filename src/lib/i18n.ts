@@ -19,6 +19,7 @@ const id = {
     retry: "Coba lagi",
     loading: "Memuat…",
     or: "atau",
+    close: "Tutup",
   },
   splash: {
     opening: "Membuka Kuroveil",
@@ -80,6 +81,11 @@ const id = {
     deleteMessage: (title: string) =>
       `Entri "${title}" akan dihapus dari brankas.`,
     deleteConfirm: "Hapus",
+    emptyTag: "Belum ada entri dengan tag ini.",
+    tagFilterLabel: "Saring menurut tag",
+    backupReminder: "Sudah saatnya mencadangkan brankas.",
+    backupNow: "Ekspor sekarang",
+    backupLater: "Nanti saja",
   },
   entryCard: {
     favorite: "Favorit",
@@ -145,6 +151,19 @@ const id = {
     totpDigits: "Digit",
     totpPeriod: "Periode",
     totpPeriodValue: "30 detik",
+    kindLegend: "Jenis entri",
+    kindLocked: "Jenis entri tidak bisa diubah saat mengubah entri.",
+    cardLegend: "Data kartu",
+    cardHolder: "Nama pemegang kartu",
+    cardNumber: "Nomor kartu",
+    cardExpiry: "Masa berlaku",
+    cardExpiryPlaceholder: "MM/YY",
+    cardSecurityCode: "Kode keamanan",
+    tagLegend: "Tag",
+    tagPlaceholder: "Tambah tag",
+    otpauthHint: "Tempel tautan otpauth:// atau rahasia Base32.",
+    otpauthParse: "Uraikan tautan",
+    otpauthUnderstand: "Mengerti",
     save: "Simpan entri",
   },
   generator: {
@@ -176,6 +195,35 @@ const id = {
   },
   confirm: {
     eyebrow: "Tindakan permanen",
+  },
+  kinds: {
+    login: "Login",
+    card: "Kartu",
+    note: "Catatan",
+  },
+  tags: {
+    label: "Tag",
+    placeholder: "Tambah tag",
+    add: "Tambah",
+    suggestions: "Saran tag",
+    limit: (max: number) => `Maksimal ${max} tag.`,
+    removeAria: (tag: string) => `Hapus tag ${tag}`,
+  },
+  entry: {
+    cardHolder: "Nama pemegang kartu",
+    cardNumber: "Nomor kartu",
+    cardExpiry: "Masa berlaku",
+    cardSecurityCode: "Kode keamanan",
+    openSite: "Buka situs",
+    passwordHistory: "Riwayat kata sandi",
+    showHistory: "Tampilkan riwayat",
+    hideHistory: "Sembunyikan riwayat",
+    historyEmpty: "Belum ada riwayat kata sandi.",
+    historyLoading: "Memuat riwayat…",
+    copySecret: "Salin rahasia",
+    copySecretAria: (label: string) => `Salin ${label}`,
+    copiedSecret:
+      "Rahasia disalin. Papan klip dikosongkan dalam 20 detik.",
   },
   settings: {
     eyebrow: "Ruang kendali",
@@ -209,6 +257,18 @@ const id = {
     changePassword: "Ganti kata sandi induk",
     backupLegend: "Cadangan",
     backupIntro: "Berkas cadangan terkunci dengan kata sandi induk.",
+    verifyBackup: "Uji cadangan",
+    autofillLegend: "Isi otomatis",
+    autofillIntro: "Hanya untuk entri Login dan tanpa sidik jari.",
+    autofillLoading: "Memeriksa isi otomatis…",
+    autofillActive: "Aktif",
+    autofillInactive: "Belum diaktifkan",
+    autofillUnavailable: "Tidak tersedia",
+    autofillOpenSettings: "Buka pengaturan isi otomatis",
+    importLegend: "Impor",
+    importIntro:
+      "Impor entri Login dari CSV atau JSON Bitwarden. Entri lama tidak ditimpa.",
+    importButton: "Impor dari berkas",
     reset: "Kembalikan bawaan",
     done: "Selesai",
     storedNote: "Preferensi tersimpan di perangkat ini.",
@@ -247,6 +307,23 @@ const id = {
     notes:
       "Catatan maks. 10.000 karakter; hanya baris baru dan tab yang boleh sebagai karakter kontrol.",
     url: "URL maks. 2048 karakter tanpa karakter kontrol.",
+    tag: "Tag maks. 10 buah; tiap tag 1–24 karakter tanpa karakter kontrol.",
+    cardHolder:
+      "Nama pemegang kartu wajib diisi (1–120 karakter) tanpa karakter kontrol.",
+    cardNumber: "Nomor kartu harus 12–19 digit angka.",
+    cardExpiry: "Masa berlaku kartu harus berformat MM/YY yang valid.",
+    cardSecurityCode: "Kode keamanan kartu harus 3–4 digit angka.",
+    noteRequired: "Catatan wajib diisi untuk entri catatan.",
+    IMPORT_READ_FAILED: "Gagal membaca berkas impor.",
+    IMPORT_TOO_LARGE:
+      "Berkas impor terlalu besar; maksimal 4 MiB dan 2.000 baris.",
+    IMPORT_UNSUPPORTED: "Format berkas impor tidak didukung.",
+    IMPORT_EMPTY: "Berkas impor kosong.",
+    IMPORT_SESSION_EXPIRED:
+      "Sesi impor sudah berakhir. Pilih ulang berkas.",
+    SITE_OPEN_FAILED: "Tidak bisa membuka situs.",
+    AUTOFILL_SETTINGS_FAILED:
+      "Tidak bisa membuka pengaturan isi otomatis.",
     totpSecretRequired: "Rahasia 2FA wajib diisi.",
     tooManyAttempts: (seconds: number) =>
       `Terlalu banyak percobaan. Coba lagi dalam ${seconds} detik.`,
@@ -284,6 +361,46 @@ const id = {
     restoreSubmit: "Pulihkan brankas",
     restoring: "Memulihkan…",
     picking: "Membuka berkas…",
+    verifyEyebrow: "Cadangan terenkripsi",
+    verifyTitle: "Uji cadangan",
+    verifyDescription:
+      "Masukkan kata sandi induk berkas cadangan untuk memeriksa isinya tanpa mengubah brankas.",
+    verifyPassword: "Kata sandi induk berkas cadangan",
+    verifySubmit: "Uji cadangan",
+    verifying: "Memeriksa cadangan…",
+    verifyEntries: (count: number) => `${count} entri`,
+    verifySchema: (schema: number) => `Skema ${schema}`,
+    fromSameVault: "Dari brankas ini.",
+    fromOtherVault: "Dari brankas lain.",
+    restoreModeLegend: "Cara memulihkan",
+    restoreModeReplace: "Ganti seluruh brankas",
+    restoreModeReplaceHint:
+      "Seluruh isi brankas dan pengaturan diganti dengan isi cadangan. Buka dengan sidik jari dicabut.",
+    restoreModeMerge: "Gabung dengan brankas ini",
+    restoreModeMergeHint:
+      "Entri baru ditambahkan dan entri yang lebih baru diperbarui. Pengaturan, kunci, dan sidik jari tidak berubah.",
+    mergeResultTitle: "Hasil gabung",
+    mergeAdded: (count: number) => `${count} ditambah`,
+    mergeUpdated: (count: number) => `${count} diperbarui`,
+    mergeUnchanged: (count: number) => `${count} tetap`,
+  },
+  import: {
+    title: "Impor dari berkas",
+    intro:
+      "Periksa isi berkas sebelum diimpor. Entri lama tidak akan ditimpa.",
+    totalRows: "Total baris",
+    importable: "Bisa diimpor",
+    duplicates: "Duplikat",
+    skipped: "Dilewati",
+    totpSkipped: "2FA dilewati",
+    masterPassword: "Kata sandi induk",
+    submit: "Impor",
+    submitting: "Mengimpor…",
+    resultTitle: "Hasil impor",
+    resultImported: (count: number) => `${count} entri diimpor.`,
+    resultSkippedDuplicates: (count: number) =>
+      `${count} duplikat dilewati.`,
+    close: "Tutup",
   },
   health: {
     buttonAria: "Buku periksa brankas",
@@ -303,6 +420,10 @@ const id = {
     empty: "Belum ada entri untuk diperiksa.",
     loading: "Memeriksa brankas…",
     openEntry: (title: string) => `Buka entri ${title}`,
+    no2fa: "Tanpa 2FA",
+    no2faTitle: "Tanpa 2FA",
+    no2faHint: "Entri Login yang belum memakai kode 2FA.",
+    loginOnlyNote: "Kata sandi dan 2FA hanya diperiksa untuk entri Login.",
   },
   toasts: {
     restored: "Brankas dipulihkan dari cadangan.",
@@ -311,6 +432,10 @@ const id = {
     backupExported: (name: string) => `Cadangan disimpan: ${name}`,
     passwordChanged: "Kata sandi induk diperbarui.",
     autoLockSaved: "Kunci otomatis diperbarui.",
+    backupMerged: (added: number, updated: number, unchanged: number) =>
+      `Cadangan digabung: ${added} ditambah, ${updated} diperbarui, ${unchanged} tetap.`,
+    imported: (imported: number, skippedDuplicates: number) =>
+      `${imported} entri diimpor, ${skippedDuplicates} duplikat dilewati.`,
   },
 };
 
@@ -340,6 +465,7 @@ const en: Messages = {
     retry: "Try again",
     loading: "Loading…",
     or: "or",
+    close: "Close",
   },
   splash: {
     opening: "Opening Kuroveil",
@@ -404,6 +530,11 @@ const en: Messages = {
     deleteMessage: (title: string) =>
       `The entry "${title}" will be removed from the vault.`,
     deleteConfirm: "Delete",
+    emptyTag: "No entries with this tag yet.",
+    tagFilterLabel: "Filter by tag",
+    backupReminder: "It is time to back up your vault.",
+    backupNow: "Export now",
+    backupLater: "Later",
   },
   entryCard: {
     favorite: "Favorite",
@@ -469,6 +600,19 @@ const en: Messages = {
     totpDigits: "Digits",
     totpPeriod: "Period",
     totpPeriodValue: "30 seconds",
+    kindLegend: "Entry type",
+    kindLocked: "Entry type cannot be changed while editing.",
+    cardLegend: "Card details",
+    cardHolder: "Cardholder name",
+    cardNumber: "Card number",
+    cardExpiry: "Expiry",
+    cardExpiryPlaceholder: "MM/YY",
+    cardSecurityCode: "Security code",
+    tagLegend: "Tags",
+    tagPlaceholder: "Add tag",
+    otpauthHint: "Paste an otpauth:// link or a Base32 secret.",
+    otpauthParse: "Parse link",
+    otpauthUnderstand: "Got it",
     save: "Save entry",
   },
   generator: {
@@ -500,6 +644,34 @@ const en: Messages = {
   },
   confirm: {
     eyebrow: "Permanent action",
+  },
+  kinds: {
+    login: "Login",
+    card: "Card",
+    note: "Note",
+  },
+  tags: {
+    label: "Tags",
+    placeholder: "Add tag",
+    add: "Add",
+    suggestions: "Tag suggestions",
+    limit: (max: number) => `At most ${max} tags.`,
+    removeAria: (tag: string) => `Remove tag ${tag}`,
+  },
+  entry: {
+    cardHolder: "Cardholder name",
+    cardNumber: "Card number",
+    cardExpiry: "Expiry",
+    cardSecurityCode: "Security code",
+    openSite: "Open site",
+    passwordHistory: "Password history",
+    showHistory: "Show history",
+    hideHistory: "Hide history",
+    historyEmpty: "No password history yet.",
+    historyLoading: "Loading history…",
+    copySecret: "Copy secret",
+    copySecretAria: (label: string) => `Copy ${label}`,
+    copiedSecret: "Secret copied. Clipboard clears in 20 seconds.",
   },
   settings: {
     eyebrow: "Control room",
@@ -535,6 +707,18 @@ const en: Messages = {
     changePassword: "Change master password",
     backupLegend: "Backup",
     backupIntro: "Backup files are locked with the master password.",
+    verifyBackup: "Test backup",
+    autofillLegend: "Autofill",
+    autofillIntro: "Login entries only, without fingerprint.",
+    autofillLoading: "Checking autofill…",
+    autofillActive: "Active",
+    autofillInactive: "Not enabled",
+    autofillUnavailable: "Unavailable",
+    autofillOpenSettings: "Open autofill settings",
+    importLegend: "Import",
+    importIntro:
+      "Import Login entries from CSV or Bitwarden JSON. Existing entries are not overwritten.",
+    importButton: "Import from file",
     reset: "Restore defaults",
     done: "Done",
     storedNote: "Preferences are stored on this device.",
@@ -574,6 +758,23 @@ const en: Messages = {
     notes:
       "Notes must be at most 10,000 characters; only newlines and tabs are allowed as control characters.",
     url: "URL must be at most 2048 characters with no control characters.",
+    tag: "At most 10 tags; each tag must be 1–24 characters with no control characters.",
+    cardHolder:
+      "Cardholder name is required (1–120 characters) with no control characters.",
+    cardNumber: "Card number must be 12–19 digits.",
+    cardExpiry: "Card expiry must be a valid MM/YY date.",
+    cardSecurityCode: "Card security code must be 3–4 digits.",
+    noteRequired: "Notes are required for a note entry.",
+    IMPORT_READ_FAILED: "Failed to read the import file.",
+    IMPORT_TOO_LARGE:
+      "Import file is too large; maximum 4 MiB and 2,000 rows.",
+    IMPORT_UNSUPPORTED: "Import file format is not supported.",
+    IMPORT_EMPTY: "Import file is empty.",
+    IMPORT_SESSION_EXPIRED:
+      "Import session has expired. Choose the file again.",
+    SITE_OPEN_FAILED: "Could not open the site.",
+    AUTOFILL_SETTINGS_FAILED:
+      "Could not open autofill settings.",
     totpSecretRequired: "2FA secret is required.",
     tooManyAttempts: (seconds: number) =>
       `Too many attempts. Try again in ${seconds} ${seconds === 1 ? "second" : "seconds"}.`,
@@ -611,6 +812,48 @@ const en: Messages = {
     restoreSubmit: "Restore vault",
     restoring: "Restoring…",
     picking: "Opening file…",
+    verifyEyebrow: "Encrypted backup",
+    verifyTitle: "Test backup",
+    verifyDescription:
+      "Enter the backup file's master password to check its contents without changing the vault.",
+    verifyPassword: "Backup master password",
+    verifySubmit: "Test backup",
+    verifying: "Checking backup…",
+    verifyEntries: (count: number) =>
+      `${count} ${count === 1 ? "entry" : "entries"}`,
+    verifySchema: (schema: number) => `Schema ${schema}`,
+    fromSameVault: "From this vault.",
+    fromOtherVault: "From another vault.",
+    restoreModeLegend: "How to restore",
+    restoreModeReplace: "Replace entire vault",
+    restoreModeReplaceHint:
+      "The entire vault and settings are replaced with the backup contents. Fingerprint unlock is removed.",
+    restoreModeMerge: "Merge with this vault",
+    restoreModeMergeHint:
+      "New entries are added and newer entries are updated. Settings, key, and fingerprint stay unchanged.",
+    mergeResultTitle: "Merge result",
+    mergeAdded: (count: number) => `${count} added`,
+    mergeUpdated: (count: number) => `${count} updated`,
+    mergeUnchanged: (count: number) => `${count} unchanged`,
+  },
+  import: {
+    title: "Import from file",
+    intro:
+      "Review the file before importing. Existing entries will not be overwritten.",
+    totalRows: "Total rows",
+    importable: "Importable",
+    duplicates: "Duplicates",
+    skipped: "Skipped",
+    totpSkipped: "2FA skipped",
+    masterPassword: "Master password",
+    submit: "Import",
+    submitting: "Importing…",
+    resultTitle: "Import result",
+    resultImported: (count: number) =>
+      `${count} ${count === 1 ? "entry" : "entries"} imported.`,
+    resultSkippedDuplicates: (count: number) =>
+      `${count} ${count === 1 ? "duplicate" : "duplicates"} skipped.`,
+    close: "Close",
   },
   health: {
     buttonAria: "Vault checkup",
@@ -631,6 +874,10 @@ const en: Messages = {
     empty: "No entries to check yet.",
     loading: "Checking the vault…",
     openEntry: (title: string) => `Open entry ${title}`,
+    no2fa: "No 2FA",
+    no2faTitle: "No 2FA",
+    no2faHint: "Login entries without a 2FA code.",
+    loginOnlyNote: "Passwords and 2FA are checked for Login entries only.",
   },
   toasts: {
     restored: "Vault restored from backup.",
@@ -639,6 +886,10 @@ const en: Messages = {
     backupExported: (name: string) => `Backup saved: ${name}`,
     passwordChanged: "Master password updated.",
     autoLockSaved: "Auto-lock updated.",
+    backupMerged: (added: number, updated: number, unchanged: number) =>
+      `Backup merged: ${added} added, ${updated} updated, ${unchanged} unchanged.`,
+    imported: (imported: number, skippedDuplicates: number) =>
+      `${imported} ${imported === 1 ? "entry" : "entries"} imported, ${skippedDuplicates} ${skippedDuplicates === 1 ? "duplicate" : "duplicates"} skipped.`,
   },
 };
 
@@ -711,6 +962,42 @@ const TRANSLATIONS_EN: Record<string, string> = {
     "2FA algorithm must be SHA1, SHA256, or SHA512.",
   "Jumlah digit 2FA harus 6 atau 8.": "2FA digits must be 6 or 8.",
   "Periode 2FA harus 30 detik.": "2FA period must be 30 seconds.",
+  "Gagal membaca berkas impor.": "Failed to read the import file.",
+  "Berkas impor terlalu besar; maksimal 4 MiB dan 2.000 baris.":
+    "Import file is too large; maximum 4 MiB and 2,000 rows.",
+  "Format berkas impor tidak didukung.":
+    "Import file format is not supported.",
+  "Berkas impor kosong.": "Import file is empty.",
+  "Sesi impor sudah berakhir. Pilih ulang berkas.":
+    "Import session has expired. Choose the file again.",
+  "Tidak bisa membuka situs.": "Could not open the site.",
+  "Tidak bisa membuka pengaturan isi otomatis.":
+    "Could not open autofill settings.",
+  "Tag maks. 10 buah; tiap tag 1–24 karakter tanpa karakter kontrol.":
+    "At most 10 tags; each tag must be 1–24 characters with no control characters.",
+  "Nama pemegang kartu wajib diisi (1–120 karakter) tanpa karakter kontrol.":
+    "Cardholder name is required (1–120 characters) with no control characters.",
+  "Nomor kartu harus 12–19 digit angka.":
+    "Card number must be 12–19 digits.",
+  "Masa berlaku kartu harus berformat MM/YY yang valid.":
+    "Card expiry must be a valid MM/YY date.",
+  "Kode keamanan kartu harus 3–4 digit angka.":
+    "Card security code must be 3–4 digits.",
+  "Catatan wajib diisi untuk entri catatan.":
+    "Notes are required for a note entry.",
+  "Field ini tidak dipakai oleh jenis entri tersebut.":
+    "This field is not used by this entry type.",
+  "Rahasia ini tidak tersedia untuk entri tersebut.":
+    "This secret is not available for that entry.",
+  "Jenis entri tidak bisa diubah.": "Entry type cannot be changed.",
+  "URL belum diisi.": "URL is empty.",
+  "URL tidak valid.": "URL is not valid.",
+  "URL hanya boleh http atau https.": "URL must use http or https only.",
+  "Tautan otpauth:// tidak valid.": "Invalid otpauth:// link.",
+  "Hanya tautan otpauth://totp yang didukung.":
+    "Only otpauth://totp links are supported.",
+  "Rahasia disalin. Papan klip dikosongkan dalam 20 detik.":
+    "Secret copied. Clipboard clears in 20 seconds.",
 };
 
 export function getMessages(language: Language): Messages {

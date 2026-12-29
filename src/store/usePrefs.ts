@@ -6,7 +6,9 @@ import {
   PASSPHRASE_WORDS_MIN,
   PASSWORD_LEN_MAX,
   PASSWORD_LEN_MIN,
+  TAG_MAX_CHARS,
 } from "../lib/constants";
+import { snoozeUntil } from "../lib/backupReminder";
 import { LANGUAGES, type Language } from "../lib/i18n";
 import {
   PASSWORD_DEFAULTS,
@@ -44,6 +46,8 @@ export interface PrefsData {
   entryFilter: EntryFilter;
   entrySort: EntrySort;
   generator: GeneratorPrefs;
+  lastBackupAt: number | null;
+  backupSnoozeUntil: number | null;
 }
 
 export interface PrefsState extends PrefsData {
@@ -56,6 +60,8 @@ export interface PrefsState extends PrefsData {
   setGeneratorMode: (mode: GeneratorMode) => void;
   setGeneratorOptions: (options: PasswordOptions) => void;
   setGeneratorWords: (words: number) => void;
+  markBackupExported: (nowMs: number) => void;
+  snoozeBackupReminder: (nowMs: number) => void;
   resetPrefs: () => void;
 }
 
@@ -102,6 +108,31 @@ function asRecord(value: unknown): Record<string, unknown> {
     : {};
 }
 
+const CONTROL_CHAR = /[\u0000-\u001F\u007F-\u009F]/;
+
+export function isEntryFilter(value: unknown): value is EntryFilter {
+  if (value === "all" || value === "favorite") return true;
+  if (typeof value !== "object" || value === null) return false;
+  const tag = (value as { tag?: unknown }).tag;
+  if (typeof tag !== "string") return false;
+  const trimmed = tag.trim();
+  const length = [...trimmed].length;
+  return (
+    length >= 1 && length <= TAG_MAX_CHARS && !CONTROL_CHAR.test(trimmed)
+  );
+}
+
+function sanitizeEntryFilter(value: unknown): EntryFilter {
+  if (!isEntryFilter(value)) return "all";
+  return typeof value === "string" ? value : { tag: value.tag.trim() };
+}
+
+function pickTimestamp(value: unknown): number | null {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0
+    ? value
+    : null;
+}
+
 export function sanitizePasswordOptions(raw: unknown): PasswordOptions {
   const record = asRecord(raw);
   return {
@@ -126,7 +157,7 @@ export function sanitizePrefs(raw: unknown): PrefsData {
     accent: pick(record.accent, ACCENTS, "emas"),
     motion: pick(record.motion, MOTIONS, "system"),
     language: pick(record.language, LANGUAGES, "id"),
-    entryFilter: pick(record.entryFilter, ENTRY_FILTERS, "all"),
+    entryFilter: sanitizeEntryFilter(record.entryFilter),
     entrySort: pick(record.entrySort, ENTRY_SORTS, "titleAsc"),
     generator: {
       mode: pick(generator.mode, GENERATOR_MODES, "password"),
@@ -138,6 +169,8 @@ export function sanitizePrefs(raw: unknown): PrefsData {
         DEFAULT_WORDS,
       ),
     },
+    lastBackupAt: pickTimestamp(record.lastBackupAt),
+    backupSnoozeUntil: pickTimestamp(record.backupSnoozeUntil),
   };
 }
 
@@ -202,7 +235,11 @@ export const usePrefs = create<PrefsState>()(
         if (LANGUAGES.includes(language)) set({ language });
       },
       setEntryFilter: (filter) => {
-        if (ENTRY_FILTERS.includes(filter)) set({ entryFilter: filter });
+        if (!isEntryFilter(filter)) return;
+        set({
+          entryFilter:
+            typeof filter === "string" ? filter : { tag: filter.tag.trim() },
+        });
       },
       setEntrySort: (sort) => {
         if (ENTRY_SORTS.includes(sort)) set({ entrySort: sort });
@@ -233,7 +270,16 @@ export const usePrefs = create<PrefsState>()(
             ),
           },
         })),
-      resetPrefs: () => set(defaultPrefs()),
+      markBackupExported: (nowMs) =>
+        set({ lastBackupAt: nowMs, backupSnoozeUntil: null }),
+      snoozeBackupReminder: (nowMs) =>
+        set({ backupSnoozeUntil: snoozeUntil(nowMs) }),
+      resetPrefs: () =>
+        set((state) => ({
+          ...defaultPrefs(),
+          lastBackupAt: state.lastBackupAt,
+          backupSnoozeUntil: state.backupSnoozeUntil,
+        })),
     }),
     {
       name: PREFS_STORAGE_KEY,
@@ -247,6 +293,8 @@ export const usePrefs = create<PrefsState>()(
         entryFilter: state.entryFilter,
         entrySort: state.entrySort,
         generator: state.generator,
+        lastBackupAt: state.lastBackupAt,
+        backupSnoozeUntil: state.backupSnoozeUntil,
       }),
       merge: (persisted, current) => ({
         ...current,
