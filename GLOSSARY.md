@@ -64,6 +64,6 @@ _Avoid_: Grace period, sesi biometrik
 Fitur opt-in untuk membuka **Brankas** memakai **DEK** yang dibungkus kunci Keystore lewat `biometric_cipher`. Bukan pengganti **Kata sandi induk**; selalu ada fallback kata sandi induk.
 _Avoid_: Login biometrik, passwordless
 
-**Tirai mekanis**:
-Arah visual Kuroveil: bidang gelap berlipat seperti tirai logam, permukaan grafit dan aluminium, satu lampu sinyal amber. Di kode: token `kv-*`, komponen `VeilBackdrop`.
-_Avoid_: Cyberpunk, neon, glassmorphism
+**Selubung Malam**:
+Arah visual Kuroveil: latar polos sesuai tema (beludru hijau gelap di Malam, linen hangat di Fajar), kertas krem bergaris untuk panel, satu aksen permata, dan segel `K` di BrandMark. Di kode: token `@theme` `kv-*`, komponen `BrandMark` dan `LaunchSplash`.
+_Avoid_: Tirai mekanis, beludru bergaris, Cyberpunk, neon, glassmorphism
