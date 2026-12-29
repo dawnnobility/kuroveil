@@ -44,6 +44,38 @@ describe("SettingsPanel", () => {
     expect(screen.getByTestId("pilih-tema-fajar")).not.toBeChecked();
     expect(screen.getByTestId("pilih-aksen-emas")).toBeChecked();
     expect(screen.getByTestId("pilih-gerakan-system")).toBeChecked();
+    expect(screen.getByTestId("pilih-bahasa-id")).toBeChecked();
+    expect(screen.getByTestId("pilih-bahasa-en")).not.toBeChecked();
+  });
+
+  it("mengganti bahasa ke Inggris memperbarui store, teks panel, dan atribut html lang", async () => {
+    const user = userEvent.setup();
+    render(<SettingsPanel onClose={vi.fn()} />);
+
+    await user.click(screen.getByTestId("pilih-bahasa-en"));
+
+    expect(usePrefs.getState().language).toBe("en");
+    expect(document.documentElement.lang).toBe("en");
+    expect(screen.getByTestId("pilih-bahasa-en")).toBeChecked();
+    expect(
+      screen.getByRole("heading", { level: 2, name: "Settings" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Night")).toBeInTheDocument();
+    expect(screen.getByText("Velvet green")).toBeInTheDocument();
+    expect(screen.getByTestId("tombol-selesai-pengaturan")).toHaveTextContent(
+      "Done",
+    );
+
+    await user.click(screen.getByTestId("tombol-reset-pengaturan"));
+
+    expect(usePrefs.getState().language).toBe("id");
+    expect(document.documentElement.lang).toBe("id");
+    expect(
+      screen.getByRole("heading", { level: 2, name: "Pengaturan" }),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("tombol-selesai-pengaturan")).toHaveTextContent(
+      "Selesai",
+    );
   });
 
   it("mengganti tema, aksen, dan gerakan langsung memperbarui store serta atribut html", async () => {

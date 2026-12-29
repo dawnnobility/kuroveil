@@ -37,6 +37,7 @@ describe("usePrefs", () => {
       theme: "malam",
       accent: "emas",
       motion: "system",
+      language: "id",
       generator: {
         mode: "password",
         options: PASSWORD_DEFAULTS,
@@ -45,11 +46,12 @@ describe("usePrefs", () => {
     });
   });
 
-  it("menyimpan tema, aksen, gerakan, dan bawaan generator", () => {
+  it("menyimpan tema, aksen, gerakan, bahasa, dan bawaan generator", () => {
     const state = usePrefs.getState();
     state.setTheme("fajar");
     state.setAccent("nilam");
     state.setMotion("reduced");
+    state.setLanguage("en");
     state.setGeneratorMode("passphrase");
     state.setGeneratorOptions({ ...PASSWORD_DEFAULTS, length: 32, symbols: false });
     state.setGeneratorWords(9);
@@ -58,6 +60,7 @@ describe("usePrefs", () => {
       theme: "fajar",
       accent: "nilam",
       motion: "reduced",
+      language: "en",
       generator: {
         mode: "passphrase",
         options: { ...PASSWORD_DEFAULTS, length: 32, symbols: false },
@@ -70,24 +73,31 @@ describe("usePrefs", () => {
       theme: "fajar",
       accent: "nilam",
       motion: "reduced",
+      language: "en",
     });
+    expect(document.documentElement.lang).toBe("en");
   });
 
   it("menolak nilai aksi yang tidak dikenal dan mempertahankan nilai lama", () => {
     const state = usePrefs.getState();
     state.setTheme("fajar");
     state.setTheme("neon" as never);
+    state.setLanguage("en");
+    state.setLanguage("fr" as never);
     state.setGeneratorWords(8);
     state.setGeneratorWords(100);
     expect(usePrefs.getState().theme).toBe("fajar");
+    expect(usePrefs.getState().language).toBe("en");
     expect(usePrefs.getState().generator.words).toBe(8);
   });
 
   it("resetPrefs mengembalikan semua ke bawaan", () => {
     usePrefs.getState().setTheme("fajar");
+    usePrefs.getState().setLanguage("en");
     usePrefs.getState().setGeneratorWords(10);
     usePrefs.getState().resetPrefs();
     expect(usePrefs.getState()).toMatchObject(defaultPrefs());
+    expect(document.documentElement.lang).toBe("id");
   });
 
   it("rehydrate menyaring data tersimpan yang rusak", async () => {
@@ -98,6 +108,7 @@ describe("usePrefs", () => {
           theme: "neon",
           accent: "ungu",
           motion: "lambat",
+          language: "klingon",
           generator: {
             mode: "acak",
             options: { length: 999, lowercase: "ya", digits: false },
@@ -113,6 +124,7 @@ describe("usePrefs", () => {
       theme: "malam",
       accent: "emas",
       motion: "system",
+      language: "id",
       generator: {
         mode: "password",
         options: { ...PASSWORD_DEFAULTS, digits: false },
@@ -135,6 +147,7 @@ describe("sanitizePrefs", () => {
         theme: "fajar",
         accent: "delima",
         motion: "full",
+        language: "en",
         generator: {
           mode: "passphrase",
           options: {
@@ -151,6 +164,7 @@ describe("sanitizePrefs", () => {
       theme: "fajar",
       accent: "delima",
       motion: "full",
+      language: "en",
       generator: {
         mode: "passphrase",
         options: {
@@ -169,6 +183,8 @@ describe("sanitizePrefs", () => {
         generator: { options: { length: 32, lowercase: "ya" } },
       }).generator.options,
     ).toEqual({ ...PASSWORD_DEFAULTS, length: 32 });
+    expect(sanitizePrefs({ language: "jp" }).language).toBe("id");
+    expect(sanitizePrefs({ language: "en" }).language).toBe("en");
   });
 
   it("membatasi panjang dan jumlah kata ke rentang yang diizinkan atau kembali ke bawaan", () => {
@@ -234,9 +250,11 @@ describe("applyPrefs", () => {
     usePrefs.getState().setTheme("fajar");
     usePrefs.getState().setAccent("delima");
     usePrefs.getState().setMotion("reduced");
+    usePrefs.getState().setLanguage("en");
     const root = document.documentElement;
     expect(root.dataset.theme).toBe("fajar");
     expect(root.dataset.accent).toBe("delima");
     expect(root.dataset.motion).toBe("reduced");
+    expect(root.lang).toBe("en");
   });
 });

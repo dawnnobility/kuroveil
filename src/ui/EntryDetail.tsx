@@ -17,6 +17,7 @@ import { useBackButton } from "../lib/backButton";
 import { REVEAL_VISIBLE_MS } from "../lib/constants";
 import { attemptSecretAction } from "../lib/secretAction";
 import type { EntryMeta, SecretField } from "../lib/types";
+import { useI18n } from "../lib/useI18n";
 import { useMotionReduced } from "../store/usePrefs";
 import { useVault } from "../store/useVault";
 import { VerifySheet } from "./VerifySheet";
@@ -43,6 +44,7 @@ export function EntryDetail({
   onEdit,
   onDelete,
 }: EntryDetailProps) {
+  const { t } = useI18n();
   const reducedMotion = useMotionReduced();
   const showToast = useVault((state) => state.showToast);
   const handleLocked = useVault((state) => state.handleLocked);
@@ -259,9 +261,7 @@ export function EntryDetail({
         return;
       }
       if (result.ok) {
-        showToast(
-          "Kata sandi disalin. Papan klip dikosongkan dalam 20 detik.",
-        );
+        showToast(t.entryDetail.passwordCopied);
         setPasswordCopied(true);
         clearTimer(copyPasswordTimerRef);
         copyPasswordTimerRef.current = window.setTimeout(() => {
@@ -289,7 +289,7 @@ export function EntryDetail({
       if (!isActionCurrent(entryId, generation)) {
         return;
       }
-      showToast("Nama pengguna disalin");
+      showToast(t.entryDetail.usernameCopied);
       setCopied(true);
       clearTimer(copyTimerRef);
       copyTimerRef.current = window.setTimeout(() => {
@@ -320,7 +320,7 @@ export function EntryDetail({
       if (!isActionCurrent(entryId, generation)) {
         return;
       }
-      showToast("URL disalin");
+      showToast(t.entryDetail.urlCopied);
       setUrlCopied(true);
       clearTimer(copyUrlTimerRef);
       copyUrlTimerRef.current = window.setTimeout(() => {
@@ -374,15 +374,15 @@ export function EntryDetail({
               ref={backRef}
               type="button"
               data-testid="tombol-kembali"
-              aria-label="Kembali"
+              aria-label={t.common.back}
               onClick={onClose}
               className="inline-flex min-h-11 items-center gap-2 rounded-[4px] border border-kv-edge bg-kv-obsidian px-3 py-2 text-sm font-medium text-kv-aluminium transition-colors hover:border-kv-fog hover:text-kv-amber"
             >
               <ArrowLeft aria-hidden="true" className="size-4" />
-              Kembali
+              {t.common.back}
             </button>
             <span className="font-mono text-xs uppercase tracking-[0.18em] text-kv-fog">
-              Detail entri
+              {t.entryDetail.heading}
             </span>
           </div>
 
@@ -392,7 +392,7 @@ export function EntryDetail({
             </span>
             <div className="flex min-w-0 flex-col gap-1">
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                <p className="kv-eyebrow">Rahasia tersimpan</p>
+                <p className="kv-eyebrow">{t.entryDetail.eyebrow}</p>
                 {entry.favorite && (
                   <span
                     data-testid="lencana-favorit"
@@ -403,7 +403,7 @@ export function EntryDetail({
                       strokeWidth={1.75}
                       className="size-3 fill-current"
                     />
-                    Favorit
+                    {t.entryDetail.favorite}
                   </span>
                 )}
               </div>
@@ -415,7 +415,7 @@ export function EntryDetail({
 
           <div className="flex flex-col gap-1.5">
             <p className="font-mono text-xs uppercase tracking-[0.18em] text-kv-fog">
-              Nama pengguna
+              {t.entryDetail.username}
             </p>
             <div className="kv-inset flex items-center justify-between gap-3 rounded-[4px] py-1 pl-3 pr-1">
               <p className="min-w-0 break-all font-mono text-sm text-kv-aluminium">
@@ -425,7 +425,7 @@ export function EntryDetail({
                 type="button"
                 data-testid="tombol-salin-username-detail"
                 data-copied={copied ? "true" : "false"}
-                aria-label="Salin nama pengguna"
+                aria-label={t.entryDetail.copyUsernameAria}
                 onClick={() => void handleCopyUsername()}
                 className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-[3px] border border-kv-edge bg-kv-graphite px-3 py-2 text-sm font-medium text-kv-aluminium transition-colors hover:border-kv-fog hover:text-kv-amber"
               >
@@ -438,7 +438,7 @@ export function EntryDetail({
                 ) : (
                   <Copy key="copy" aria-hidden="true" className="size-4" />
                 )}
-                Salin
+                {t.common.copy}
               </button>
             </div>
           </div>
@@ -459,7 +459,7 @@ export function EntryDetail({
                   type="button"
                   data-testid="tombol-salin-url-detail"
                   data-copied={urlCopied ? "true" : "false"}
-                  aria-label="Salin URL"
+                  aria-label={t.entryDetail.copyUrlAria}
                   onClick={() => void handleCopyUrl()}
                   className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-[3px] border border-kv-edge bg-kv-graphite px-3 py-2 text-sm font-medium text-kv-aluminium transition-colors hover:border-kv-fog hover:text-kv-amber"
                 >
@@ -472,14 +472,14 @@ export function EntryDetail({
                   ) : (
                     <Copy key="copy" aria-hidden="true" className="size-4" />
                   )}
-                  Salin
+                  {t.common.copy}
                 </button>
               </div>
             </div>
           )}
 
           <section
-            aria-label="Kata sandi"
+            aria-label={t.entryDetail.password}
             className="kv-inset flex flex-col gap-2.5 rounded-[4px] p-3.5"
           >
             <div className="flex items-center justify-between gap-2">
@@ -489,10 +489,12 @@ export function EntryDetail({
                   strokeWidth={1.75}
                   className="size-4 text-kv-amber"
                 />
-                Kata sandi
+                {t.entryDetail.password}
               </h3>
               <span className="font-mono text-xs uppercase tracking-[0.14em] text-kv-fog">
-                {showPassword ? "Terlihat" : "Tersembunyi"}
+                {showPassword
+                  ? t.entryDetail.visible
+                  : t.entryDetail.hidden}
               </span>
             </div>
             {showPassword ? (
@@ -516,7 +518,7 @@ export function EntryDetail({
                   className="kv-btn kv-btn-secondary min-h-11 px-3"
                 >
                   <EyeOff aria-hidden="true" className="size-4" />
-                  Sembunyikan
+                  {t.common.hide}
                 </button>
               ) : (
                 <button
@@ -526,14 +528,14 @@ export function EntryDetail({
                   className="kv-btn kv-btn-secondary min-h-11 px-3"
                 >
                   <Eye aria-hidden="true" className="size-4" />
-                  Tampilkan
+                  {t.common.show}
                 </button>
               )}
               <button
                 type="button"
                 data-testid="tombol-salin-password"
                 data-copied={passwordCopied ? "true" : "false"}
-                aria-label="Salin kata sandi"
+                aria-label={t.entryDetail.copyPasswordAria}
                 onClick={() => void runCopyPassword()}
                 className="kv-btn kv-btn-quiet min-h-11 px-3"
               >
@@ -546,14 +548,14 @@ export function EntryDetail({
                 ) : (
                   <Copy key="copy" aria-hidden="true" className="size-4" />
                 )}
-                Salin
+                {t.common.copy}
               </button>
             </div>
           </section>
 
           {entry.hasNotes && (
             <section
-              aria-label="Catatan"
+              aria-label={t.entryDetail.notes}
               className="kv-inset flex flex-col gap-2.5 rounded-[4px] p-3.5"
             >
               <div className="flex items-center justify-between gap-2">
@@ -563,10 +565,10 @@ export function EntryDetail({
                     strokeWidth={1.75}
                     className="size-4 text-kv-amber"
                   />
-                  Catatan
+                  {t.entryDetail.notes}
                 </h3>
                 <span className="font-mono text-xs uppercase tracking-[0.14em] text-kv-fog">
-                  {showNotes ? "Terlihat" : "Tersembunyi"}
+                  {showNotes ? t.entryDetail.visible : t.entryDetail.hidden}
                 </span>
               </div>
               {showNotes ? (
@@ -590,7 +592,7 @@ export function EntryDetail({
                     className="kv-btn kv-btn-secondary min-h-11 px-3"
                   >
                     <EyeOff aria-hidden="true" className="size-4" />
-                    Sembunyikan
+                    {t.common.hide}
                   </button>
                 ) : (
                   <button
@@ -600,7 +602,7 @@ export function EntryDetail({
                     className="kv-btn kv-btn-secondary min-h-11 px-3"
                   >
                     <Eye aria-hidden="true" className="size-4" />
-                    Tampilkan
+                    {t.common.show}
                   </button>
                 )}
               </div>
@@ -617,7 +619,7 @@ export function EntryDetail({
                   className="kv-btn kv-btn-secondary min-h-11 flex-1 px-4 sm:flex-none"
                 >
                   <Pencil aria-hidden="true" className="size-4" />
-                  Ubah
+                  {t.common.edit}
                 </button>
               )}
               {onDelete && (
@@ -628,7 +630,7 @@ export function EntryDetail({
                   className="kv-btn kv-btn-danger min-h-11 px-4"
                 >
                   <Trash2 aria-hidden="true" className="size-4" />
-                  Hapus
+                  {t.common.delete}
                 </button>
               )}
             </div>

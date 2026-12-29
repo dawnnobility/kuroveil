@@ -1,6 +1,7 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TOAST_MS } from "../lib/constants";
+import { defaultPrefs, usePrefs } from "../store/usePrefs";
 import { useVault } from "../store/useVault";
 import { Toast } from "./Toast";
 
@@ -16,6 +17,7 @@ function resetStore() {
 
 beforeEach(() => {
   resetStore();
+  usePrefs.setState(defaultPrefs());
 });
 
 afterEach(() => {
@@ -23,6 +25,7 @@ afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
   resetStore();
+  usePrefs.setState(defaultPrefs());
 });
 
 describe("Toast", () => {
@@ -43,6 +46,17 @@ describe("Toast", () => {
     expect(toast).toHaveAttribute("role", "status");
     expect(toast).toHaveAttribute("aria-live", "polite");
     expect(toast).toHaveTextContent("Nama pengguna disalin");
+  });
+
+  it("menampilkan pesan toast dalam bahasa Inggris saat bahasa Inggris dipilih", () => {
+    usePrefs.setState({ language: "en" });
+    render(<Toast />);
+
+    act(() => {
+      useVault.getState().showToast("Nama pengguna disalin");
+    });
+
+    expect(screen.getByTestId("toast")).toHaveTextContent("Username copied");
   });
 
   it("menghilang setelah TOAST_MS", () => {

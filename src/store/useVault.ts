@@ -1,7 +1,9 @@
 import { create } from "zustand";
 import { api, normalizeError } from "../lib/api";
+import { getMessages } from "../lib/i18n";
 import type { EntryMeta, StatusView } from "../lib/types";
 import { trimWhitespace } from "../lib/validation";
+import { usePrefs } from "./usePrefs";
 
 export type VaultPhase = "loading" | "firstRun" | "locked" | "unlocked";
 
@@ -106,7 +108,9 @@ export const useVault = create<VaultState>((set, get) => {
         const result = await api.unlock(password);
         set({ phase: "unlocked", error: null });
         if (result.restoredFromBackup) {
-          get().showToast("Brankas dipulihkan dari cadangan.");
+          get().showToast(
+            getMessages(usePrefs.getState().language).toasts.restored,
+          );
         }
         return true;
       } catch (err) {
@@ -120,7 +124,9 @@ export const useVault = create<VaultState>((set, get) => {
         const result = await api.unlockBiometric();
         set({ phase: "unlocked", biometricUnlock: true, error: null });
         if (result.restoredFromBackup) {
-          get().showToast("Brankas dipulihkan dari cadangan.");
+          get().showToast(
+            getMessages(usePrefs.getState().language).toasts.restored,
+          );
         }
         return true;
       } catch (err) {
@@ -233,10 +239,9 @@ export const useVault = create<VaultState>((set, get) => {
         }
         if (get().phase !== "unlocked") return;
         set({ biometricUnlock: enabled });
+        const toasts = getMessages(usePrefs.getState().language).toasts;
         get().showToast(
-          enabled
-            ? "Buka dengan sidik jari diaktifkan."
-            : "Buka dengan sidik jari dimatikan.",
+          enabled ? toasts.biometricOn : toasts.biometricOff,
         );
       } catch (err) {
         if (get().phase !== "unlocked") return;

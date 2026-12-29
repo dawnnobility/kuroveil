@@ -6,11 +6,14 @@ import {
   LoaderCircle,
   Unlock,
 } from "lucide-react";
+import { translate } from "../lib/i18n";
+import { useI18n } from "../lib/useI18n";
 import { useVault } from "../store/useVault";
 import { BrandBar } from "./BrandBar";
 import { SecurityStrip } from "./SecurityStrip";
 
 export function LockScreen() {
+  const { language, t } = useI18n();
   const unlock = useVault((state) => state.unlock);
   const unlockBiometric = useVault((state) => state.unlockBiometric);
   const biometricUnlock = useVault((state) => state.biometricUnlock);
@@ -48,17 +51,17 @@ export function LockScreen() {
       data-testid="layar-kunci"
       className="flex w-full flex-1 flex-col gap-6 py-4 lg:gap-8 lg:py-6"
     >
-      <BrandBar status="Terkunci" tone="locked" />
+      <BrandBar status={t.common.status.locked} tone="locked" />
 
       <div className="flex flex-1 flex-col justify-center gap-8 lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,440px)] lg:items-center lg:gap-16 xl:gap-24">
         <div className="flex flex-col gap-5">
-          <p className="kv-eyebrow">Brankas pribadi</p>
+          <p className="kv-eyebrow">{t.lock.eyebrow}</p>
           <h1 className="max-w-[12ch] font-display text-[clamp(2.25rem,5.4vw,3.9rem)] leading-[1.04] text-kv-aluminium">
-            Buka <em className="kv-display-em">brankas</em>
+            {t.lock.titleLead}
+            <em className="kv-display-em">{t.lock.titleEm}</em>
           </h1>
           <p className="max-w-md text-base leading-relaxed text-kv-fog">
-            Rahasia tersimpan hanya di perangkat ini. Buka dengan kata sandi
-            induk atau sidik jari.
+            {t.lock.description}
           </p>
           <SecurityStrip className="hidden lg:grid lg:max-w-md" />
         </div>
@@ -87,12 +90,12 @@ export function LockScreen() {
                       className="size-4 text-kv-amber"
                     />
                   )}
-                  Buka dengan sidik jari
+                  {t.lock.biometric}
                 </button>
                 <div className="flex items-center gap-3">
                   <span className="h-px flex-1 bg-kv-line" />
                   <span className="font-mono text-xs uppercase tracking-[0.2em] text-kv-fog">
-                    atau
+                    {t.common.or}
                   </span>
                   <span className="h-px flex-1 bg-kv-line" />
                 </div>
@@ -106,7 +109,7 @@ export function LockScreen() {
             >
               <div className="flex flex-col gap-1.5">
                 <label htmlFor={inputId} className="kv-label">
-                  Kata sandi induk
+                  {t.lock.masterPassword}
                 </label>
                 <div className="relative">
                   <KeyRound
@@ -143,7 +146,7 @@ export function LockScreen() {
                     aria-hidden="true"
                     className="mt-0.5 size-4 shrink-0"
                   />
-                  <span>{error}</span>
+                  <span>{translate(error, language)}</span>
                 </p>
               )}
 
@@ -158,7 +161,7 @@ export function LockScreen() {
                 ) : (
                   <Unlock aria-hidden="true" className="size-4" />
                 )}
-                Buka brankas
+                {t.lock.submit}
               </button>
             </form>
           </div>

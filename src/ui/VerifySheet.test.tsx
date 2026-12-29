@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../lib/api";
+import { defaultPrefs, usePrefs } from "../store/usePrefs";
 import { useVault } from "../store/useVault";
 import { installApiMock, type ApiMock } from "../test/api.mock";
 import { VerifySheet } from "./VerifySheet";
@@ -23,6 +24,7 @@ function resetStore() {
 
 beforeEach(() => {
   resetStore();
+  usePrefs.setState(defaultPrefs());
   mocks = installApiMock();
 });
 
@@ -31,6 +33,7 @@ afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
   resetStore();
+  usePrefs.setState(defaultPrefs());
 });
 
 function renderSheet() {
@@ -72,6 +75,25 @@ describe("VerifySheet", () => {
     expect(
       screen.queryByTestId("input-verifikasi-kata-sandi"),
     ).not.toBeInTheDocument();
+  });
+
+  it("menampilkan teks verifikasi dalam bahasa Inggris", () => {
+    usePrefs.setState({ language: "en" });
+    renderSheet();
+
+    expect(
+      screen.getByRole("heading", {
+        level: 2,
+        name: "Verification required",
+      }),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("tombol-gunakan-sidik-jari")).toHaveTextContent(
+      "Use fingerprint",
+    );
+    expect(
+      screen.getByTestId("tombol-pakai-kata-sandi-induk"),
+    ).toHaveTextContent("Use master password");
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeInTheDocument();
   });
 
   it("memfokuskan tombol Gunakan sidik jari saat mount", () => {

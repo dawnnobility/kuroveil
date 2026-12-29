@@ -9,6 +9,8 @@ import {
 import { motion } from "motion/react";
 import { api, normalizeError } from "../lib/api";
 import { useBackButton } from "../lib/backButton";
+import { translate } from "../lib/i18n";
+import { useI18n } from "../lib/useI18n";
 import { useMotionReduced } from "../store/usePrefs";
 import { useVault } from "../store/useVault";
 
@@ -21,6 +23,7 @@ export interface VerifySheetProps {
 }
 
 export function VerifySheet({ entryId, onClose, onVerified }: VerifySheetProps) {
+  const { language, t } = useI18n();
   const reducedMotion = useMotionReduced();
   const handleLocked = useVault((state) => state.handleLocked);
   const titleId = useId();
@@ -160,15 +163,15 @@ export function VerifySheet({ entryId, onClose, onVerified }: VerifySheetProps) 
               <ShieldCheck className="size-5" strokeWidth={1.75} />
             </span>
             <div className="flex min-w-0 flex-col gap-1">
-              <p className="kv-eyebrow">Proteksi rahasia</p>
+              <p className="kv-eyebrow">{t.verify.eyebrow}</p>
               <h2
                 id={titleId}
                 className="font-display text-xl leading-tight text-kv-aluminium"
               >
-                Verifikasi diperlukan
+                {t.verify.title}
               </h2>
               <p className="text-sm leading-relaxed text-kv-fog">
-                Verifikasi untuk mengakses rahasia entri ini.
+                {t.verify.description}
               </p>
             </div>
           </div>
@@ -182,7 +185,7 @@ export function VerifySheet({ entryId, onClose, onVerified }: VerifySheetProps) 
                 aria-hidden="true"
                 className="mt-0.5 size-4 shrink-0"
               />
-              <span>{error}</span>
+              <span>{translate(error, language)}</span>
             </p>
           )}
 
@@ -200,7 +203,7 @@ export function VerifySheet({ entryId, onClose, onVerified }: VerifySheetProps) 
               ) : (
                 <Fingerprint aria-hidden="true" className="size-4" />
               )}
-              Gunakan sidik jari
+              {t.verify.biometric}
             </button>
 
             <button
@@ -212,7 +215,7 @@ export function VerifySheet({ entryId, onClose, onVerified }: VerifySheetProps) 
               className="kv-btn kv-btn-secondary w-full px-4"
             >
               <KeyRound aria-hidden="true" className="size-4" />
-              Pakai kata sandi induk
+              {t.verify.useMasterPassword}
             </button>
           </div>
 
@@ -224,7 +227,7 @@ export function VerifySheet({ entryId, onClose, onVerified }: VerifySheetProps) 
             >
               <div className="flex flex-col gap-1.5">
                 <label htmlFor={passwordId} className="kv-label">
-                  Kata sandi induk
+                  {t.verify.masterPassword}
                 </label>
                 <div className="relative">
                   <KeyRound
@@ -256,7 +259,7 @@ export function VerifySheet({ entryId, onClose, onVerified }: VerifySheetProps) 
                 ) : (
                   <ShieldCheck aria-hidden="true" className="size-4" />
                 )}
-                Verifikasi
+                {t.verify.submit}
               </button>
             </form>
           )}
@@ -267,7 +270,7 @@ export function VerifySheet({ entryId, onClose, onVerified }: VerifySheetProps) 
             disabled={pending}
             className="kv-btn kv-btn-quiet w-full px-4"
           >
-            Batal
+            {t.common.cancel}
           </button>
         </div>
       </motion.div>

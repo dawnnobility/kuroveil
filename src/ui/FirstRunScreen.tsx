@@ -7,11 +7,14 @@ import {
   ShieldPlus,
 } from "lucide-react";
 import { MASTER_PASSWORD_MAX_LEN, MASTER_PASSWORD_MIN_LEN } from "../lib/constants";
+import { translate } from "../lib/i18n";
+import { useI18n } from "../lib/useI18n";
 import { useVault } from "../store/useVault";
 import { BrandBar } from "./BrandBar";
 import { SecurityStrip } from "./SecurityStrip";
 
 export function FirstRunScreen() {
+  const { language, t } = useI18n();
   const createVault = useVault((state) => state.createVault);
   const error = useVault((state) => state.error);
   const clearError = useVault((state) => state.clearError);
@@ -55,20 +58,20 @@ export function FirstRunScreen() {
       data-testid="layar-buat"
       className="flex w-full flex-1 flex-col gap-6 py-4 lg:gap-8 lg:py-6"
     >
-      <BrandBar status="Persiapan" tone="starting" />
+      <BrandBar status={t.common.status.starting} tone="starting" />
 
       <div className="flex flex-1 flex-col justify-center gap-8 lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,460px)] lg:items-center lg:gap-16 xl:gap-24">
         <div className="flex flex-col gap-5">
-          <p className="kv-eyebrow">Langkah pertama</p>
+          <p className="kv-eyebrow">{t.firstRun.eyebrow}</p>
           <h1 className="max-w-[14ch] font-display text-[clamp(2.1rem,4.6vw,3.3rem)] leading-[1.06] text-kv-aluminium">
-            Buat kata sandi <em className="kv-display-em">induk</em>
+            {t.firstRun.titleLead}
+            <em className="kv-display-em">{t.firstRun.titleEm}</em>
           </h1>
           <p
             id={hintId}
             className="max-w-md text-base leading-relaxed text-kv-fog"
           >
-            Minimal 12 karakter. Kuroveil tidak bisa memulihkan kata sandi
-            induk yang lupa.
+            {t.firstRun.hint}
           </p>
           <SecurityStrip className="hidden lg:grid lg:max-w-md" />
         </div>
@@ -82,7 +85,7 @@ export function FirstRunScreen() {
           >
             <div className="flex flex-col gap-1.5">
               <label htmlFor={passwordId} className="kv-label">
-                Kata sandi induk
+                {t.firstRun.masterPassword}
               </label>
               <div className="relative">
                 <KeyRound
@@ -120,14 +123,14 @@ export function FirstRunScreen() {
                   ))}
                 </div>
                 <span className="font-mono text-xs text-kv-fog">
-                  {length} karakter
+                  {t.firstRun.charCount(length)}
                 </span>
               </div>
             </div>
 
             <div className="flex flex-col gap-1.5">
               <label htmlFor={confirmId} className="kv-label">
-                Ulangi kata sandi induk
+                {t.firstRun.repeatMasterPassword}
               </label>
               <div className="relative">
                 <LockKeyhole
@@ -167,7 +170,7 @@ export function FirstRunScreen() {
                 }}
                 className="mt-1 size-4 shrink-0 accent-kv-amber"
               />
-              Saya mengerti kata sandi induk tidak bisa dipulihkan.
+              {t.firstRun.understand}
             </label>
 
             {error && (
@@ -181,7 +184,7 @@ export function FirstRunScreen() {
                   aria-hidden="true"
                   className="mt-0.5 size-4 shrink-0"
                 />
-                <span>{error}</span>
+                <span>{translate(error, language)}</span>
               </p>
             )}
 
@@ -191,7 +194,7 @@ export function FirstRunScreen() {
                   aria-hidden="true"
                   className="kv-spin size-4 text-kv-amber"
                 />
-                Membuat brankas…
+                {t.firstRun.creating}
               </p>
             )}
 
@@ -206,7 +209,7 @@ export function FirstRunScreen() {
               ) : (
                 <ShieldPlus aria-hidden="true" className="size-4" />
               )}
-              Buat brankas
+              {t.firstRun.submit}
             </button>
           </form>
         </div>

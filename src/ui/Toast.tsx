@@ -1,9 +1,12 @@
 import { useEffect } from "react";
 import { CircleCheck } from "lucide-react";
 import { TOAST_MS } from "../lib/constants";
+import { translate } from "../lib/i18n";
+import { useI18n } from "../lib/useI18n";
 import { useVault } from "../store/useVault";
 
 export function Toast() {
+  const { language } = useI18n();
   const toast = useVault((state) => state.toast);
   const clearToast = useVault((state) => state.clearToast);
 
@@ -27,7 +30,7 @@ export function Toast() {
         strokeWidth={1.75}
         className="size-4 shrink-0 text-kv-amber"
       />
-      <span>{toast.message}</span>
+      <span>{translate(toast.message, language)}</span>
     </div>
   );
 }

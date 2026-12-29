@@ -3,6 +3,7 @@ import {
   Check,
   FileText,
   KeyRound,
+  Languages,
   Moon,
   Palette,
   RotateCcw,
@@ -17,6 +18,8 @@ import {
   PASSWORD_LEN_MAX,
   PASSWORD_LEN_MIN,
 } from "../lib/constants";
+import { LANGUAGES } from "../lib/i18n";
+import { useI18n } from "../lib/useI18n";
 import {
   useMotionReduced,
   usePrefs,
@@ -29,67 +32,45 @@ const SHEET_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
 
 const THEME_OPTIONS: Array<{
   id: ThemePref;
-  label: string;
-  hint: string;
   preview: string;
   icon: typeof Moon;
 }> = [
-  {
-    id: "malam",
-    label: "Malam",
-    hint: "Beludru hijau",
-    preview: "kv-preview-malam",
-    icon: Moon,
-  },
-  {
-    id: "fajar",
-    label: "Fajar",
-    hint: "Linen hangat",
-    preview: "kv-preview-fajar",
-    icon: Sun,
-  },
+  { id: "malam", preview: "kv-preview-malam", icon: Moon },
+  { id: "fajar", preview: "kv-preview-fajar", icon: Sun },
 ];
 
 const ACCENT_OPTIONS: Array<{
   id: AccentPref;
-  label: string;
   swatch: string;
 }> = [
-  { id: "emas", label: "Emas", swatch: "bg-kv-swatch-emas" },
-  { id: "zamrud", label: "Zamrud", swatch: "bg-kv-swatch-zamrud" },
-  { id: "nilam", label: "Nilam", swatch: "bg-kv-swatch-nilam" },
-  { id: "delima", label: "Delima", swatch: "bg-kv-swatch-delima" },
+  { id: "emas", swatch: "bg-kv-swatch-emas" },
+  { id: "zamrud", swatch: "bg-kv-swatch-zamrud" },
+  { id: "nilam", swatch: "bg-kv-swatch-nilam" },
+  { id: "delima", swatch: "bg-kv-swatch-delima" },
 ];
 
-const MOTION_OPTIONS: Array<{ id: MotionPref; label: string; hint: string }> =
-  [
-    { id: "system", label: "Ikuti sistem", hint: "Pakai setelan perangkat" },
-    { id: "full", label: "Penuh", hint: "Animasi dan transisi" },
-    { id: "reduced", label: "Dikurangi", hint: "Minim gerakan" },
-  ];
-
-const TOGGLES: Array<{ key: ToggleKey; label: string }> = [
-  { key: "lowercase", label: "Huruf kecil" },
-  { key: "uppercase", label: "Huruf besar" },
-  { key: "digits", label: "Angka" },
-  { key: "symbols", label: "Simbol" },
-];
+const MOTION_IDS: MotionPref[] = ["system", "full", "reduced"];
 
 type ToggleKey = "lowercase" | "uppercase" | "digits" | "symbols";
+
+const TOGGLE_KEYS: ToggleKey[] = ["lowercase", "uppercase", "digits", "symbols"];
 
 export interface SettingsPanelProps {
   onClose(): void;
 }
 
 export function SettingsPanel({ onClose }: SettingsPanelProps) {
+  const { t } = useI18n();
   const reducedMotion = useMotionReduced();
   const theme = usePrefs((state) => state.theme);
   const accent = usePrefs((state) => state.accent);
   const motionPref = usePrefs((state) => state.motion);
+  const language = usePrefs((state) => state.language);
   const generator = usePrefs((state) => state.generator);
   const setTheme = usePrefs((state) => state.setTheme);
   const setAccent = usePrefs((state) => state.setAccent);
   const setMotion = usePrefs((state) => state.setMotion);
+  const setLanguage = usePrefs((state) => state.setLanguage);
   const setGeneratorMode = usePrefs((state) => state.setGeneratorMode);
   const setGeneratorOptions = usePrefs((state) => state.setGeneratorOptions);
   const setGeneratorWords = usePrefs((state) => state.setGeneratorWords);
@@ -159,8 +140,8 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
     }
   }
 
-  const enabledCount = TOGGLES.filter(
-    ({ key }) => generator.options[key],
+  const enabledCount = TOGGLE_KEYS.filter(
+    (key) => generator.options[key],
   ).length;
 
   function toggleOption(key: ToggleKey) {
@@ -208,19 +189,19 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
                 <Palette className="size-5" strokeWidth={1.75} />
               </span>
               <div className="flex min-w-0 flex-col gap-1">
-                <p className="kv-eyebrow">Ruang kendali</p>
+                <p className="kv-eyebrow">{t.settings.eyebrow}</p>
                 <h2
                   id={titleId}
                   className="font-display text-2xl leading-tight text-kv-aluminium"
                 >
-                  Pengaturan
+                  {t.settings.title}
                 </h2>
               </div>
             </div>
             <button
               ref={closeRef}
               type="button"
-              aria-label="Tutup pengaturan"
+              aria-label={t.settings.close}
               data-testid="tombol-tutup-pengaturan"
               onClick={onClose}
               className="kv-icon-btn"
@@ -230,10 +211,11 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
           </div>
 
           <fieldset className="min-w-0 border-t border-kv-line pt-3">
-            <legend className="kv-label px-1.5">Tema</legend>
+            <legend className="kv-label px-1.5">{t.settings.themeLegend}</legend>
             <div className="mt-1 grid grid-cols-2 gap-2.5">
-              {THEME_OPTIONS.map(({ id, label, hint, preview, icon: Icon }) => {
+              {THEME_OPTIONS.map(({ id, preview, icon: Icon }) => {
                 const selected = theme === id;
+                const { label, hint } = t.settings.themes[id];
                 return (
                   <label
                     key={id}
@@ -276,10 +258,11 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
           </fieldset>
 
           <fieldset className="min-w-0 border-t border-kv-line pt-3">
-            <legend className="kv-label px-1.5">Aksen</legend>
+            <legend className="kv-label px-1.5">{t.settings.accentLegend}</legend>
             <div className="mt-1 grid grid-cols-2 gap-2">
-              {ACCENT_OPTIONS.map(({ id, label, swatch }) => {
+              {ACCENT_OPTIONS.map(({ id, swatch }) => {
                 const selected = accent === id;
+                const label = t.settings.accents[id];
                 return (
                   <label
                     key={id}
@@ -310,10 +293,11 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
           </fieldset>
 
           <fieldset className="min-w-0 border-t border-kv-line pt-3">
-            <legend className="kv-label px-1.5">Gerakan</legend>
+            <legend className="kv-label px-1.5">{t.settings.motionLegend}</legend>
             <div className="mt-1 grid gap-2 sm:grid-cols-3">
-              {MOTION_OPTIONS.map(({ id, label, hint }) => {
+              {MOTION_IDS.map((id) => {
                 const selected = motionPref === id;
+                const { label, hint } = t.settings.motions[id];
                 return (
                   <label
                     key={id}
@@ -345,15 +329,50 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
           </fieldset>
 
           <fieldset className="min-w-0 border-t border-kv-line pt-3">
-            <legend className="kv-label px-1.5">Bawaan generator</legend>
+            <legend className="kv-label px-1.5">{t.settings.languageLegend}</legend>
+            <div className="mt-1 grid grid-cols-2 gap-2">
+              {LANGUAGES.map((id) => {
+                const selected = language === id;
+                return (
+                  <label
+                    key={id}
+                    data-selected={selected}
+                    className="kv-option min-w-0 gap-2 px-2.5 py-2"
+                  >
+                    <input
+                      type="radio"
+                      name="bahasa"
+                      value={id}
+                      checked={selected}
+                      onChange={() => setLanguage(id)}
+                      data-testid={`pilih-bahasa-${id}`}
+                      className="sr-only"
+                    />
+                    <Languages
+                      aria-hidden="true"
+                      strokeWidth={1.75}
+                      className="size-4 shrink-0 text-kv-amber"
+                    />
+                    <span className="min-w-0 flex-1 text-sm font-medium">
+                      {t.settings.languages[id]}
+                    </span>
+                    <span className="kv-radio-dot" aria-hidden="true" />
+                  </label>
+                );
+              })}
+            </div>
+          </fieldset>
+
+          <fieldset className="min-w-0 border-t border-kv-line pt-3">
+            <legend className="kv-label px-1.5">{t.settings.generatorLegend}</legend>
             <div className="mt-1 flex flex-col gap-3">
             <p className="text-sm leading-relaxed text-kv-fog">
-              Dipakai saat generator dibuka di formulir entri.
+              {t.settings.generatorIntro}
             </p>
             <div
               className="flex gap-1 rounded-[4px] border border-kv-steel bg-kv-graphite/70 p-1"
               role="group"
-              aria-label="Mode bawaan generator"
+              aria-label={t.settings.generatorModeAria}
             >
               <button
                 type="button"
@@ -367,7 +386,7 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
                   strokeWidth={1.75}
                   className="size-4 shrink-0"
                 />
-                Kata sandi
+                {t.settings.passwordMode}
               </button>
               <button
                 type="button"
@@ -381,7 +400,7 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
                   strokeWidth={1.75}
                   className="size-4 shrink-0"
                 />
-                Frasa sandi
+                {t.settings.passphraseMode}
               </button>
             </div>
 
@@ -393,7 +412,7 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
                       htmlFor={lengthId}
                       className="text-sm font-medium text-kv-aluminium"
                     >
-                      Panjang sandi
+                      {t.settings.passwordLength}
                     </label>
                     <span className="rounded-[3px] border border-kv-steel bg-kv-obsidian px-2 py-0.5 font-mono text-xs tabular-nums text-kv-aluminium">
                       {generator.options.length}
@@ -416,7 +435,7 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
                   />
                 </div>
                 <div className="grid grid-cols-2 gap-2">
-                  {TOGGLES.map(({ key, label }) => {
+                  {TOGGLE_KEYS.map((key) => {
                     const lockedOn =
                       generator.options[key] && enabledCount <= 1;
                     return (
@@ -432,7 +451,7 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
                           data-testid={`bawaan-${key}`}
                           className="size-4 shrink-0 accent-kv-amber"
                         />
-                        {label}
+                        {t.generator.toggles[key]}
                       </label>
                     );
                   })}
@@ -444,7 +463,7 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
                   htmlFor={wordsId}
                   className="text-sm font-medium text-kv-aluminium"
                 >
-                  Jumlah kata
+                  {t.settings.wordCount}
                 </label>
                 <input
                   id={wordsId}
@@ -467,8 +486,14 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
                   }`}
                 >
                   {wordsValid
-                    ? `Antara ${PASSPHRASE_WORDS_MIN} dan ${PASSPHRASE_WORDS_MAX} kata.`
-                    : `Masukkan angka ${PASSPHRASE_WORDS_MIN}–${PASSPHRASE_WORDS_MAX}.`}
+                    ? t.settings.wordsValid(
+                        PASSPHRASE_WORDS_MIN,
+                        PASSPHRASE_WORDS_MAX,
+                      )
+                    : t.settings.wordsInvalid(
+                        PASSPHRASE_WORDS_MIN,
+                        PASSPHRASE_WORDS_MAX,
+                      )}
                 </p>
               </div>
             )}
@@ -484,7 +509,7 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
                 className="kv-btn kv-btn-quiet min-h-11 px-3"
               >
                 <RotateCcw aria-hidden="true" className="size-4" />
-                Kembalikan bawaan
+                {t.settings.reset}
               </button>
               <button
                 type="button"
@@ -493,11 +518,11 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
                 className="kv-btn kv-btn-primary ml-auto min-h-11 px-4"
               >
                 <Check aria-hidden="true" className="size-4" />
-                Selesai
+                {t.settings.done}
               </button>
             </div>
             <p className="text-xs text-kv-fog">
-              Preferensi tersimpan di perangkat ini.
+              {t.settings.storedNote}
             </p>
           </div>
         </section>

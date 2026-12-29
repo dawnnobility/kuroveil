@@ -7,6 +7,7 @@ import {
   PASSWORD_LEN_MAX,
   PASSWORD_LEN_MIN,
 } from "../lib/constants";
+import { LANGUAGES, type Language } from "../lib/i18n";
 import { PASSWORD_DEFAULTS, type PasswordOptions } from "../lib/types";
 
 export const THEMES = ["malam", "fajar"] as const;
@@ -31,6 +32,7 @@ export interface PrefsData {
   theme: ThemePref;
   accent: AccentPref;
   motion: MotionPref;
+  language: Language;
   generator: GeneratorPrefs;
 }
 
@@ -38,6 +40,7 @@ export interface PrefsState extends PrefsData {
   setTheme: (theme: ThemePref) => void;
   setAccent: (accent: AccentPref) => void;
   setMotion: (motion: MotionPref) => void;
+  setLanguage: (language: Language) => void;
   setGeneratorMode: (mode: GeneratorMode) => void;
   setGeneratorOptions: (options: PasswordOptions) => void;
   setGeneratorWords: (words: number) => void;
@@ -110,6 +113,7 @@ export function sanitizePrefs(raw: unknown): PrefsData {
     theme: pick(record.theme, THEMES, "malam"),
     accent: pick(record.accent, ACCENTS, "emas"),
     motion: pick(record.motion, MOTIONS, "system"),
+    language: pick(record.language, LANGUAGES, "id"),
     generator: {
       mode: pick(generator.mode, GENERATOR_MODES, "password"),
       options: sanitizePasswordOptions(generator.options),
@@ -147,7 +151,9 @@ export function resolveMotion(
 }
 
 export function applyPrefs(
-  prefs: Pick<PrefsData, "theme" | "accent" | "motion">,
+  prefs: Pick<PrefsData, "theme" | "accent" | "motion"> & {
+    language?: Language;
+  },
   systemReduced: boolean = systemPrefersReducedMotion(),
 ): void {
   if (typeof document === "undefined") return;
@@ -158,6 +164,7 @@ export function applyPrefs(
   root.dataset.motion = resolveMotion(prefs.motion, systemReduced)
     ? "reduced"
     : "full";
+  root.lang = pick(prefs.language, LANGUAGES, "id");
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) {
     meta.setAttribute("content", THEME_COLORS[theme]);
@@ -176,6 +183,9 @@ export const usePrefs = create<PrefsState>()(
       },
       setMotion: (motion) => {
         if (MOTIONS.includes(motion)) set({ motion });
+      },
+      setLanguage: (language) => {
+        if (LANGUAGES.includes(language)) set({ language });
       },
       setGeneratorMode: (mode) => {
         if (GENERATOR_MODES.includes(mode)) {
@@ -213,6 +223,7 @@ export const usePrefs = create<PrefsState>()(
         theme: state.theme,
         accent: state.accent,
         motion: state.motion,
+        language: state.language,
         generator: state.generator,
       }),
       merge: (persisted, current) => ({

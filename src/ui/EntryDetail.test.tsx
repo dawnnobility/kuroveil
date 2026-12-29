@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../lib/api";
 import { REVEAL_VISIBLE_MS } from "../lib/constants";
 import type { EntryMeta } from "../lib/types";
+import { defaultPrefs, usePrefs } from "../store/usePrefs";
 import { useVault } from "../store/useVault";
 import { installApiMock, type ApiMock } from "../test/api.mock";
 import { EntryDetail } from "./EntryDetail";
@@ -64,6 +65,7 @@ let mocks: ApiMock;
 
 beforeEach(() => {
   resetStore();
+  usePrefs.setState(defaultPrefs());
   mocks = installApiMock();
 });
 
@@ -72,6 +74,7 @@ afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
   resetStore();
+  usePrefs.setState(defaultPrefs());
   restoreDocumentVisibility();
 });
 
@@ -89,6 +92,28 @@ async function dispatchVisibility(state: DocumentVisibilityState) {
 }
 
 describe("EntryDetail", () => {
+  it("menampilkan label detail dalam bahasa Inggris", () => {
+    usePrefs.setState({ language: "en" });
+    render(
+      <EntryDetail
+        entry={ENTRY}
+        onClose={vi.fn()}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole("button", { name: "Back" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("region", { name: "Password" }),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("tombol-salin-password")).toHaveTextContent(
+      "Copy",
+    );
+    expect(screen.getByTestId("tombol-ubah")).toHaveTextContent("Edit");
+    expect(screen.getByTestId("tombol-hapus")).toHaveTextContent("Delete");
+  });
+
   it("menampilkan judul, nama pengguna mono, kata sandi tersamar, dan tanpa nilai rahasia di DOM", () => {
     render(<EntryDetail entry={ENTRY} onClose={vi.fn()} />);
 

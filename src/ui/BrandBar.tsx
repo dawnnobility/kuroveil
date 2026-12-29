@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Settings } from "lucide-react";
+import { useI18n } from "../lib/useI18n";
 import { BrandMark } from "./BrandMark";
 import { SettingsPanel } from "./SettingsPanel";
 
@@ -18,6 +19,7 @@ const DOT: Record<BrandTone, string> = {
 };
 
 export function BrandBar({ status, tone, className = "" }: BrandBarProps) {
+  const { t } = useI18n();
   const [settingsOpen, setSettingsOpen] = useState(false);
 
   return (
@@ -32,7 +34,7 @@ export function BrandBar({ status, tone, className = "" }: BrandBarProps) {
               Kuroveil
             </span>
             <span className="mt-1 hidden font-mono text-[0.625rem] uppercase tracking-[0.22em] text-kv-fog sm:block">
-              Brankas rahasia
+              {t.common.tagline}
             </span>
           </span>
         </div>
@@ -47,7 +49,7 @@ export function BrandBar({ status, tone, className = "" }: BrandBarProps) {
           <button
             type="button"
             data-testid="tombol-pengaturan"
-            aria-label="Pengaturan"
+            aria-label={t.settings.title}
             aria-haspopup="dialog"
             aria-expanded={settingsOpen}
             onClick={() => setSettingsOpen(true)}

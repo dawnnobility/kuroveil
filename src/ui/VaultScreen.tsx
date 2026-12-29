@@ -12,8 +12,10 @@ import {
 } from "lucide-react";
 import { api } from "../lib/api";
 import { SEARCH_DEBOUNCE_MS } from "../lib/constants";
+import { translate } from "../lib/i18n";
 import { attemptSecretAction } from "../lib/secretAction";
 import type { EntryMeta } from "../lib/types";
+import { useI18n } from "../lib/useI18n";
 import { trimWhitespace } from "../lib/validation";
 import { useVault } from "../store/useVault";
 import { BrandBar } from "./BrandBar";
@@ -30,6 +32,7 @@ type FormState =
   | null;
 
 export function VaultScreen() {
+  const { language, t } = useI18n();
   const entries = useVault((state) => state.entries);
   const entriesLoading = useVault((state) => state.entriesLoading);
   const query = useVault((state) => state.query);
@@ -163,7 +166,7 @@ export function VaultScreen() {
     setForm(null);
     setSelectedFallback(meta);
     setSelectedId(meta.id);
-    showToast(wasEdit ? "Entri diperbarui." : "Entri disimpan.");
+    showToast(wasEdit ? t.vault.toastUpdated : t.vault.toastSaved);
     void reloadEntries();
   }
 
@@ -176,7 +179,7 @@ export function VaultScreen() {
     if (!mountedRef.current) return;
     setDeleting(false);
     if (result.ok) {
-      showToast("Entri dihapus.");
+      showToast(t.vault.toastDeleted);
       setSelectedFallback(null);
       setSelectedId(null);
       setDeleteTarget(null);
@@ -212,8 +215,8 @@ export function VaultScreen() {
   const kosong = !entriesLoading && entries.length === 0;
   const hasQuery = trimWhitespace(query) !== "";
   const countLabel = hasQuery
-    ? `${entries.length} hasil`
-    : `${entries.length} entri`;
+    ? t.vault.resultCount(entries.length)
+    : t.vault.entryCount(entries.length);
   const detailVisible =
     selected !== null && form === null && deleteTarget === null && verifyEdit === null;
 
@@ -222,14 +225,14 @@ export function VaultScreen() {
       data-testid="layar-brankas"
       className="flex w-full flex-1 flex-col gap-5 py-4 lg:gap-6 lg:py-6"
     >
-      <BrandBar status="Terbuka" tone="open" />
+      <BrandBar status={t.common.status.open} tone="open" />
 
       <div className="grid gap-7 lg:flex-1 lg:grid-cols-[minmax(0,330px)_minmax(0,1fr)] lg:gap-10 xl:grid-cols-[minmax(0,360px)_minmax(0,1fr)] xl:gap-14">
         <div className="flex flex-col gap-5 lg:sticky lg:top-6 lg:self-start">
           <div className="flex flex-col gap-2.5">
-            <p className="kv-eyebrow">Brankas pribadi</p>
+            <p className="kv-eyebrow">{t.vault.eyebrow}</p>
             <h1 className="font-display text-[clamp(2.25rem,4.2vw,3rem)] leading-[1.04] text-kv-aluminium">
-              Brankas
+              {t.vault.title}
             </h1>
             <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-kv-fog">
               {!entriesLoading && (
@@ -243,7 +246,7 @@ export function VaultScreen() {
                 </span>
               )}
               <span className="hidden sm:inline">
-                Kata sandi tidak tampil tanpa verifikasi.
+                {t.vault.passwordHint}
               </span>
             </p>
           </div>
@@ -256,7 +259,7 @@ export function VaultScreen() {
               className="kv-btn kv-btn-primary min-w-0 flex-1 px-4 sm:flex-none"
             >
               <Plus aria-hidden="true" className="size-4" />
-              Tambah entri
+              {t.vault.addEntry}
             </button>
             <button
               type="button"
@@ -265,13 +268,13 @@ export function VaultScreen() {
               className="kv-btn kv-btn-secondary px-4"
             >
               <Lock aria-hidden="true" className="size-4" />
-              Kunci
+              {t.vault.lock}
             </button>
           </div>
 
           <div className="flex flex-col gap-1.5">
             <label htmlFor={searchId} className="kv-label">
-              Cari judul, nama pengguna, atau URL
+              {t.vault.searchLabel}
             </label>
             <div className="relative">
               <Search
@@ -314,7 +317,7 @@ export function VaultScreen() {
             >
               <Fingerprint className="size-4" strokeWidth={1.75} />
             </span>
-            <span className="min-w-0 flex-1">Buka dengan sidik jari</span>
+            <span className="min-w-0 flex-1">{t.vault.biometricToggle}</span>
             <span
               aria-hidden="true"
               className={`flex h-6 w-11 shrink-0 items-center rounded-full border p-0.5 transition-colors duration-150 ${
@@ -347,13 +350,13 @@ export function VaultScreen() {
                 aria-hidden="true"
                 className="mt-0.5 size-4 shrink-0"
               />
-              <span>{error}</span>
+              <span>{translate(error, language)}</span>
             </p>
           )}
 
           <div className="flex items-center justify-between gap-3 border-b border-kv-line pb-2.5">
             <h2 className="font-mono text-xs font-medium uppercase tracking-[0.2em] text-kv-fog">
-              Daftar entri
+              {t.vault.listHeading}
             </h2>
             {!entriesLoading && (
               <span className="font-mono text-xs tabular-nums text-kv-fog">
@@ -371,7 +374,7 @@ export function VaultScreen() {
                 aria-hidden="true"
                 className="kv-spin size-4 text-kv-amber"
               />
-              Memuat…
+              {t.common.loading}
             </p>
           )}
 
@@ -410,9 +413,7 @@ export function VaultScreen() {
                 data-testid="daftar-kosong"
                 className="max-w-xs text-sm leading-relaxed text-kv-fog"
               >
-                {hasQuery
-                  ? "Tidak ada entri yang cocok."
-                  : "Belum ada entri. Tambahkan akun pertama."}
+                {hasQuery ? t.vault.emptySearch : t.vault.emptyVault}
               </p>
             </div>
           )}
@@ -441,9 +442,9 @@ export function VaultScreen() {
 
       {deleteTarget && verifyDelete === null && (
         <ConfirmDialog
-          title="Hapus entri?"
-          message={`Entri "${deleteTarget.title}" akan dihapus dari brankas.`}
-          confirmLabel="Hapus"
+          title={t.vault.deleteTitle}
+          message={t.vault.deleteMessage(deleteTarget.title)}
+          confirmLabel={t.vault.deleteConfirm}
           busy={deleting}
           onCancel={handleDeleteCancel}
           onConfirm={() => void executeDelete(deleteTarget)}

@@ -2,6 +2,7 @@ import { useEffect, useId, useRef } from "react";
 import { LoaderCircle, TriangleAlert } from "lucide-react";
 import { motion } from "motion/react";
 import { useBackButton } from "../lib/backButton";
+import { useI18n } from "../lib/useI18n";
 import { useMotionReduced } from "../store/usePrefs";
 
 const SHEET_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
@@ -23,6 +24,7 @@ export function ConfirmDialog({
   onCancel,
   busy = false,
 }: ConfirmDialogProps) {
+  const { t } = useI18n();
   const reducedMotion = useMotionReduced();
   const titleId = useId();
   const messageId = useId();
@@ -87,7 +89,7 @@ export function ConfirmDialog({
               <TriangleAlert className="size-5" strokeWidth={1.75} />
             </span>
             <div className="flex min-w-0 flex-col gap-1.5">
-              <p className="kv-eyebrow text-kv-alert">Tindakan permanen</p>
+              <p className="kv-eyebrow text-kv-alert">{t.confirm.eyebrow}</p>
               <h2
                 id={titleId}
                 className="font-display text-xl leading-tight text-kv-aluminium"
@@ -125,7 +127,7 @@ export function ConfirmDialog({
               }}
               className="kv-btn kv-btn-secondary w-full px-4"
             >
-              Batal
+              {t.common.cancel}
             </button>
           </div>
         </div>

@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../lib/api";
 import { SEARCH_DEBOUNCE_MS } from "../lib/constants";
 import type { EntryMeta } from "../lib/types";
+import { defaultPrefs, usePrefs } from "../store/usePrefs";
 import { useVault } from "../store/useVault";
 import { installApiMock, type ApiMock } from "../test/api.mock";
 import { ConfirmDialog } from "./ConfirmDialog";
@@ -53,6 +54,7 @@ let mocks: ApiMock;
 
 beforeEach(() => {
   resetStore();
+  usePrefs.setState(defaultPrefs());
   mocks = installApiMock();
 });
 
@@ -61,6 +63,7 @@ afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
   resetStore();
+  usePrefs.setState(defaultPrefs());
 });
 
 describe("VaultScreen", () => {
@@ -81,6 +84,22 @@ describe("VaultScreen", () => {
     expect(screen.getByText("budi@contoh.id")).toBeInTheDocument();
     expect(screen.getByText("budi@contoh.id")).toHaveClass("font-mono");
     expect(screen.getAllByLabelText("Ada catatan")).toHaveLength(1);
+  });
+
+  it("menampilkan teks brankas dalam bahasa Inggris", async () => {
+    usePrefs.setState({ language: "en" });
+    mocks.listEntries.mockResolvedValue(ENTRI);
+    render(<VaultScreen />);
+
+    expect(
+      screen.getByRole("heading", { level: 1, name: "Vault" }),
+    ).toBeInTheDocument();
+    expect(await screen.findByText("2 entries")).toBeInTheDocument();
+    expect(screen.getByTestId("tombol-tambah")).toHaveTextContent("Add entry");
+    expect(screen.getByTestId("tombol-kunci")).toHaveTextContent("Lock");
+    expect(
+      screen.getByLabelText("Search titles, usernames, or URLs"),
+    ).toBeInTheDocument();
   });
 
   it("menampilkan galat sesi sebagai alert lalu menghilang setelah checkSession sukses", async () => {

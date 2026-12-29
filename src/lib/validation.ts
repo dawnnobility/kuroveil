@@ -5,6 +5,7 @@ import {
   URL_MAX_LEN,
   USERNAME_MAX_LEN,
 } from "./constants";
+import { getMessages, type Language } from "./i18n";
 import type { EntryInput } from "./types";
 
 export type EntryFieldErrors = {
@@ -18,15 +19,6 @@ export type EntryFieldErrors = {
 // Cermin validasi UI untuk galat instan per field. Validasi Rust di
 // crates/vault-core tetap penentu akhir; pesan dan aturan di sini mengikuti
 // model.rs.
-const TITLE_ERROR =
-  "Judul wajib diisi (1–120 karakter) tanpa karakter kontrol.";
-const USERNAME_ERROR =
-  "Nama pengguna maks. 200 karakter tanpa karakter kontrol.";
-const PASSWORD_ERROR =
-  "Kata sandi wajib diisi (1–512 karakter) tanpa karakter kontrol.";
-const NOTES_ERROR =
-  "Catatan maks. 10.000 karakter; hanya baris baru dan tab yang boleh sebagai karakter kontrol.";
-const URL_ERROR = "URL maks. 2048 karakter tanpa karakter kontrol.";
 
 // Sama dengan char::is_control di Rust (kategori Unicode Cc).
 const CONTROL_CHAR = /[\u0000-\u001F\u007F-\u009F]/;
@@ -43,8 +35,10 @@ export function trimWhitespace(value: string): string {
 
 export function validateEntryInput(
   input: Pick<EntryInput, "title" | "username" | "password" | "notes" | "url">,
+  language: Language = "id",
 ): EntryFieldErrors {
   const errors: EntryFieldErrors = {};
+  const messages = getMessages(language).errors;
 
   const title = trimWhitespace(input.title);
   const titleLength = codePointLength(title);
@@ -53,13 +47,13 @@ export function validateEntryInput(
     titleLength > TITLE_MAX_LEN ||
     CONTROL_CHAR.test(title)
   ) {
-    errors.title = TITLE_ERROR;
+    errors.title = messages.title;
   }
 
   const username = trimWhitespace(input.username);
   const usernameLength = codePointLength(username);
   if (usernameLength > USERNAME_MAX_LEN || CONTROL_CHAR.test(username)) {
-    errors.username = USERNAME_ERROR;
+    errors.username = messages.username;
   }
 
   const passwordLength = codePointLength(input.password);
@@ -68,12 +62,12 @@ export function validateEntryInput(
     passwordLength > PASSWORD_MAX_LEN ||
     CONTROL_CHAR.test(input.password)
   ) {
-    errors.password = PASSWORD_ERROR;
+    errors.password = messages.password;
   }
 
   const notesLength = codePointLength(input.notes);
   if (notesLength > NOTES_MAX_LEN) {
-    errors.notes = NOTES_ERROR;
+    errors.notes = messages.notes;
   } else {
     for (const char of input.notes) {
       if (
@@ -81,7 +75,7 @@ export function validateEntryInput(
         char !== "\n" &&
         char !== "\t"
       ) {
-        errors.notes = NOTES_ERROR;
+        errors.notes = messages.notes;
         break;
       }
     }
@@ -90,7 +84,7 @@ export function validateEntryInput(
   const url = trimWhitespace(input.url);
   const urlLength = codePointLength(url);
   if (urlLength > URL_MAX_LEN || CONTROL_CHAR.test(url)) {
-    errors.url = URL_ERROR;
+    errors.url = messages.url;
   }
 
   return errors;

@@ -3,6 +3,7 @@ import { Check, Copy, Link2, Star, StickyNote } from "lucide-react";
 import { motion } from "motion/react";
 import { api, normalizeError } from "../lib/api";
 import type { EntryMeta } from "../lib/types";
+import { useI18n } from "../lib/useI18n";
 import { useMotionReduced } from "../store/usePrefs";
 import { useVault } from "../store/useVault";
 
@@ -26,6 +27,7 @@ function urlLabel(url: string): string {
 }
 
 export function EntryCard({ entry, index, onOpen }: EntryCardProps) {
+  const { t } = useI18n();
   const reducedMotion = useMotionReduced();
   const showToast = useVault((state) => state.showToast);
   const handleLocked = useVault((state) => state.handleLocked);
@@ -53,7 +55,11 @@ export function EntryCard({ entry, index, onOpen }: EntryCardProps) {
       if (!mountedRef.current || useVault.getState().phase !== "unlocked") {
         return;
       }
-      showToast(kind === "username" ? "Nama pengguna disalin" : "URL disalin");
+      showToast(
+        kind === "username"
+          ? t.entryCard.usernameCopied
+          : t.entryCard.urlCopied,
+      );
       setCopied(kind);
       if (copyTimer.current !== null) {
         window.clearTimeout(copyTimer.current);
@@ -106,7 +112,7 @@ export function EntryCard({ entry, index, onOpen }: EntryCardProps) {
           {entry.favorite && (
             <Star
               role="img"
-              aria-label="Favorit"
+              aria-label={t.entryCard.favorite}
               strokeWidth={1.75}
               className="size-3.5 shrink-0 fill-current text-kv-amber"
             />
@@ -117,7 +123,7 @@ export function EntryCard({ entry, index, onOpen }: EntryCardProps) {
           {entry.hasNotes && (
             <StickyNote
               role="img"
-              aria-label="Ada catatan"
+              aria-label={t.entryCard.hasNotes}
               strokeWidth={1.75}
               className="size-4 shrink-0 text-kv-amber/80"
             />
@@ -145,7 +151,7 @@ export function EntryCard({ entry, index, onOpen }: EntryCardProps) {
           type="button"
           data-testid="tombol-salin-url"
           data-copied={copied === "url" ? "true" : "false"}
-          aria-label={`Salin URL ${entry.title}`}
+          aria-label={t.entryCard.copyUrlAria(entry.title)}
           onClick={() => void handleCopy("url")}
           className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center border-l border-kv-line px-3 text-kv-fog transition-colors hover:bg-kv-obsidian hover:text-kv-amber"
         >
@@ -164,7 +170,7 @@ export function EntryCard({ entry, index, onOpen }: EntryCardProps) {
         type="button"
         data-testid="tombol-salin-username"
         data-copied={copied === "username" ? "true" : "false"}
-        aria-label={`Salin nama pengguna ${entry.title}`}
+        aria-label={t.entryCard.copyUsernameAria(entry.title)}
         onClick={() => void handleCopy("username")}
         className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center border-l border-kv-line px-3 text-kv-fog transition-colors hover:bg-kv-obsidian hover:text-kv-amber"
       >

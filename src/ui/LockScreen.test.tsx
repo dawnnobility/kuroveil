@@ -2,6 +2,7 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../lib/api";
+import { defaultPrefs, usePrefs } from "../store/usePrefs";
 import { useVault } from "../store/useVault";
 import { installApiMock } from "../test/api.mock";
 import { LockScreen } from "./LockScreen";
@@ -12,12 +13,14 @@ function resetStore() {
 
 beforeEach(() => {
   resetStore();
+  usePrefs.setState(defaultPrefs());
 });
 
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   resetStore();
+  usePrefs.setState(defaultPrefs());
 });
 
 describe("LockScreen", () => {
@@ -37,6 +40,32 @@ describe("LockScreen", () => {
     expect(
       screen.queryByRole("button", { name: "Buka dengan sidik jari" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("menampilkan layar kunci dan galat dalam bahasa Inggris", async () => {
+    usePrefs.setState({ language: "en" });
+    installApiMock({
+      unlock: async () => {
+        throw new ApiError(
+          "INVALID_CREDENTIALS",
+          "Kata sandi induk salah atau berkas rusak.",
+        );
+      },
+    });
+    const user = userEvent.setup();
+    render(<LockScreen />);
+
+    expect(
+      screen.getByRole("heading", { level: 1, name: "Unlock vault" }),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("tombol-buka")).toHaveTextContent("Unlock vault");
+
+    await user.type(screen.getByTestId("input-buka"), "salah");
+    await user.click(screen.getByTestId("tombol-buka"));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Incorrect master password or corrupted file.",
+    );
   });
 
   it("memanggil api.unlock dengan kata sandi saat form dikirim", async () => {

@@ -11,6 +11,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../lib/api";
 import type { EntryMeta } from "../lib/types";
+import { defaultPrefs, usePrefs } from "../store/usePrefs";
 import { useVault } from "../store/useVault";
 import { installApiMock, type ApiMock } from "../test/api.mock";
 import { EntryForm } from "./EntryForm";
@@ -79,6 +80,7 @@ let mocks: ApiMock;
 
 beforeEach(() => {
   resetStore();
+  usePrefs.setState(defaultPrefs());
   mocks = installApiMock();
 });
 
@@ -87,6 +89,7 @@ afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
   resetStore();
+  usePrefs.setState(defaultPrefs());
   restoreDocumentVisibility();
 });
 
@@ -103,6 +106,33 @@ function fillValid() {
 }
 
 describe("EntryForm mode tambah", () => {
+  it("menampilkan formulir, validasi, dan kekuatan sandi dalam bahasa Inggris", async () => {
+    usePrefs.setState({ language: "en" });
+    const user = userEvent.setup();
+    render(<EntryForm entry={null} onClose={vi.fn()} onSaved={vi.fn()} />);
+
+    expect(
+      screen.getByRole("heading", { level: 2, name: "Add entry" }),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText("Title")).toBeInTheDocument();
+    expect(screen.getByLabelText("Username")).toBeInTheDocument();
+
+    await user.click(screen.getByTestId("tombol-simpan"));
+    expect(document.getElementById("galat-judul")).toHaveTextContent(
+      "Title is required (1–120 characters) with no control characters.",
+    );
+    expect(document.getElementById("galat-password")).toHaveTextContent(
+      "Password is required (1–512 characters) with no control characters.",
+    );
+
+    fireEvent.change(screen.getByTestId("input-password"), {
+      target: { value: "abc" },
+    });
+    expect(screen.getByTestId("kekuatan-sandi")).toHaveTextContent(
+      "Strength: Weak",
+    );
+  });
+
   it("siap langsung, memfokuskan Judul, dan tidak memotong panjang dengan maxLength", () => {
     render(<EntryForm entry={null} onClose={vi.fn()} onSaved={vi.fn()} />);
 

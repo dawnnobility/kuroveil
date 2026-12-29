@@ -24,12 +24,14 @@ import {
 import { motion } from "motion/react";
 import { api, type ApiError } from "../lib/api";
 import { useBackButton } from "../lib/backButton";
+import { translate } from "../lib/i18n";
 import {
   passwordStrength,
   type StrengthScore,
 } from "../lib/passwordStrength";
 import { attemptSecretAction } from "../lib/secretAction";
 import type { EntryInput, EntryMeta } from "../lib/types";
+import { useI18n } from "../lib/useI18n";
 import {
   trimWhitespace,
   validateEntryInput,
@@ -90,6 +92,7 @@ interface EntryPayload {
 }
 
 export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
+  const { language, t } = useI18n();
   const reducedMotion = useMotionReduced();
   const handleLocked = useVault((state) => state.handleLocked);
 
@@ -446,13 +449,16 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
       return;
     }
     setSubmitError(null);
-    const nextErrors = validateEntryInput({
-      title,
-      username,
-      password,
-      url,
-      notes,
-    });
+    const nextErrors = validateEntryInput(
+      {
+        title,
+        username,
+        password,
+        url,
+        notes,
+      },
+      language,
+    );
     setErrors(nextErrors);
     const firstInvalid = FIELD_ORDER.find((field) => nextErrors[field]);
     if (firstInvalid) {
@@ -484,7 +490,8 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
     ? { duration: 0.26 }
     : { duration: 0.26, ease: SHEET_EASE };
 
-  const strength = password === "" ? null : passwordStrength(password);
+  const strength =
+    password === "" ? null : passwordStrength(password, language);
 
   const fieldError = (field: FieldName) =>
     errors[field] ? (
@@ -525,13 +532,13 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
               </span>
               <div className="flex min-w-0 flex-col gap-1">
                 <p className="kv-eyebrow">
-                  {entry ? "Perbarui rahasia" : "Entri baru"}
+                  {entry ? t.entryForm.eyebrowEdit : t.entryForm.eyebrowNew}
                 </p>
                 <h2
                   id={dialogTitleId}
                   className="font-display text-2xl leading-tight text-kv-aluminium"
                 >
-                  {entry ? "Ubah entri" : "Tambah entri"}
+                  {entry ? t.entryForm.titleEdit : t.entryForm.titleNew}
                 </h2>
               </div>
             </div>
@@ -546,14 +553,14 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
                     aria-hidden="true"
                     className="kv-spin size-4 shrink-0 text-kv-amber"
                   />
-                  Memuat entri…
+                  {t.entryForm.loading}
                 </p>
                 <button
                   type="button"
                   onClick={handleClose}
                   className="kv-btn kv-btn-quiet w-full px-4"
                 >
-                  Batal
+                  {t.common.cancel}
                 </button>
               </div>
             ) : (
@@ -571,7 +578,7 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
                       aria-hidden="true"
                       className="mt-0.5 size-4 shrink-0"
                     />
-                    <span>{submitError}</span>
+                    <span>{translate(submitError, language)}</span>
                   </p>
                 )}
 
@@ -585,7 +592,7 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
                         aria-hidden="true"
                         className="mt-0.5 size-4 shrink-0"
                       />
-                      <span>{passwordLoadError}</span>
+                      <span>{translate(passwordLoadError, language)}</span>
                     </p>
                     <button
                       ref={retryPasswordRef}
@@ -594,7 +601,7 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
                       className="kv-btn kv-btn-secondary min-h-11 px-3"
                     >
                       <RefreshCw aria-hidden="true" className="size-4" />
-                      Coba lagi
+                      {t.common.retry}
                     </button>
                   </div>
                 )}
@@ -609,7 +616,7 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
                         aria-hidden="true"
                         className="mt-0.5 size-4 shrink-0"
                       />
-                      <span>{notesLoadError}</span>
+                      <span>{translate(notesLoadError, language)}</span>
                     </p>
                     <button
                       ref={retryNotesRef}
@@ -619,14 +626,14 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
                       className="kv-btn kv-btn-secondary min-h-11 px-3"
                     >
                       <RefreshCw aria-hidden="true" className="size-4" />
-                      Coba lagi
+                      {t.common.retry}
                     </button>
                   </div>
                 )}
 
                 <div className="flex flex-col gap-1.5">
                   <label htmlFor={titleFieldId} className="kv-label">
-                    Judul
+                    {t.entryForm.title}
                   </label>
                   <div className="relative">
                     <FileText
@@ -655,7 +662,7 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
 
                 <div className="flex flex-col gap-1.5">
                   <label htmlFor={usernameFieldId} className="kv-label">
-                    Nama pengguna
+                    {t.entryForm.username}
                   </label>
                   <div className="relative">
                     <UserRound
@@ -684,7 +691,7 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
 
                 <div className="flex flex-col gap-1.5">
                   <label htmlFor={passwordFieldId} className="kv-label">
-                    Kata sandi
+                    {t.entryForm.password}
                   </label>
                   <div className="relative">
                     <KeyRound
@@ -733,7 +740,7 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
                         aria-live="polite"
                         className="font-mono text-xs text-kv-fog"
                       >
-                        Kekuatan:{" "}
+                        {t.entryForm.strengthPrefix}
                         <span className="text-kv-aluminium">
                           {strength.label}
                         </span>
@@ -751,7 +758,7 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
                       ) : (
                         <Eye aria-hidden="true" className="size-4" />
                       )}
-                      {showPassword ? "Sembunyikan" : "Tampilkan"}
+                      {showPassword ? t.common.hide : t.common.show}
                     </button>
                     <button
                       type="button"
@@ -760,7 +767,7 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
                       className="kv-btn kv-btn-secondary min-h-11 px-3"
                     >
                       <Wand2 aria-hidden="true" className="size-4" />
-                      Generator
+                      {t.entryForm.generator}
                     </button>
                   </div>
                   {fieldError("password")}
@@ -777,7 +784,9 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
                 <div className="flex flex-col gap-1.5">
                   <label htmlFor={urlFieldId} className="kv-label">
                     URL{" "}
-                    <span className="font-normal text-kv-fog">(opsional)</span>
+                    <span className="font-normal text-kv-fog">
+                      {t.entryForm.optional}
+                    </span>
                   </label>
                   <div className="relative">
                     <Link2
@@ -796,7 +805,7 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
                         setUrl(event.target.value);
                         clearFieldError("url");
                       }}
-                      placeholder="https://contoh.id"
+                      placeholder={t.entryForm.urlPlaceholder}
                       aria-invalid={invalid("url")}
                       aria-describedby={errorId("url")}
                       autoComplete="url"
@@ -825,13 +834,13 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
                     }`}
                   />
                   <span className="min-w-0 flex-1">
-                    Tandai sebagai favorit
+                    {t.entryForm.favorite}
                   </span>
                 </label>
 
                 <div className="flex flex-col gap-1.5">
                   <label htmlFor={notesFieldId} className="kv-label">
-                    Catatan
+                    {t.entryForm.notes}
                   </label>
                   <div className="relative">
                     <StickyNote
@@ -878,7 +887,7 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
                     ) : (
                       <Check aria-hidden="true" className="size-4" />
                     )}
-                    Simpan entri
+                    {t.entryForm.save}
                   </button>
                   <button
                     type="button"
@@ -886,7 +895,7 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
                     disabled={saving}
                     className="kv-btn kv-btn-quiet min-h-11 px-4"
                   >
-                    Batal
+                    {t.common.cancel}
                   </button>
                 </div>
               </form>

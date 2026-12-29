@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useI18n } from "../lib/useI18n";
 import { BrandMark } from "./BrandMark";
 
 /** Lama minimal segel digambar sebelum lapisan splash memudar. */
@@ -12,6 +13,7 @@ export interface LaunchSplashProps {
 }
 
 export function LaunchSplash({ ready, reducedMotion }: LaunchSplashProps) {
+  const { t } = useI18n();
   const [leaving, setLeaving] = useState(false);
   const [done, setDone] = useState(false);
 
@@ -38,7 +40,7 @@ export function LaunchSplash({ ready, reducedMotion }: LaunchSplashProps) {
       data-testid="splash-layar"
       data-leaving={leaving ? "true" : "false"}
       role="status"
-      aria-label="Membuka Kuroveil"
+      aria-label={t.splash.opening}
       className="kv-splash fixed inset-0 z-[70] flex flex-col items-center justify-center gap-6"
     >
       <BrandMark draw={!reducedMotion} className="size-32" />
@@ -47,7 +49,7 @@ export function LaunchSplash({ ready, reducedMotion }: LaunchSplashProps) {
           Kuroveil
         </p>
         <p className="font-mono text-[0.625rem] uppercase tracking-[0.22em] text-kv-fog">
-          Brankas rahasia
+          {t.common.tagline}
         </p>
       </div>
     </div>

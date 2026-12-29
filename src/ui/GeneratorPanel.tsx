@@ -14,7 +14,9 @@ import {
   PASSWORD_LEN_MAX,
   PASSWORD_LEN_MIN,
 } from "../lib/constants";
+import { translate } from "../lib/i18n";
 import type { PasswordOptions } from "../lib/types";
+import { useI18n } from "../lib/useI18n";
 import { usePrefs, type GeneratorMode } from "../store/usePrefs";
 import { useVault } from "../store/useVault";
 
@@ -24,14 +26,10 @@ export interface GeneratorPanelProps {
 
 type ToggleKey = "lowercase" | "uppercase" | "digits" | "symbols";
 
-const TOGGLES: Array<{ key: ToggleKey; label: string }> = [
-  { key: "lowercase", label: "Huruf kecil" },
-  { key: "uppercase", label: "Huruf besar" },
-  { key: "digits", label: "Angka" },
-  { key: "symbols", label: "Simbol" },
-];
+const TOGGLE_KEYS: ToggleKey[] = ["lowercase", "uppercase", "digits", "symbols"];
 
 export function GeneratorPanel({ onUse }: GeneratorPanelProps) {
+  const { language, t } = useI18n();
   const showToast = useVault((state) => state.showToast);
   const handleLocked = useVault((state) => state.handleLocked);
   const setGeneratorMode = usePrefs((state) => state.setGeneratorMode);
@@ -114,7 +112,7 @@ export function GeneratorPanel({ onUse }: GeneratorPanelProps) {
     void runGenerate();
   }, [mode, options, wordsText]);
 
-  const enabledCount = TOGGLES.filter(({ key }) => options[key]).length;
+  const enabledCount = TOGGLE_KEYS.filter((key) => options[key]).length;
 
   function updateMode(next: GeneratorMode) {
     setMode(next);
@@ -149,7 +147,7 @@ export function GeneratorPanel({ onUse }: GeneratorPanelProps) {
     try {
       await api.copyGenerated(result);
       if (!mountedRef.current) return;
-      showToast("Teks disalin. Papan klip dikosongkan dalam 20 detik.");
+      showToast(t.generator.copied);
     } catch (err) {
       if (!mountedRef.current) return;
       const normalized = normalizeError(err);
@@ -176,7 +174,7 @@ export function GeneratorPanel({ onUse }: GeneratorPanelProps) {
       <div
         className="flex gap-1 rounded-[4px] border border-kv-steel bg-kv-graphite/70 p-1"
         role="group"
-        aria-label="Jenis generator"
+        aria-label={t.generator.ariaLabel}
       >
         <button
           type="button"
@@ -189,7 +187,7 @@ export function GeneratorPanel({ onUse }: GeneratorPanelProps) {
             strokeWidth={1.75}
             className="size-4 shrink-0"
           />
-          Kata sandi
+          {t.generator.password}
         </button>
         <button
           type="button"
@@ -202,7 +200,7 @@ export function GeneratorPanel({ onUse }: GeneratorPanelProps) {
             strokeWidth={1.75}
             className="size-4 shrink-0"
           />
-          Frasa sandi
+          {t.generator.passphrase}
         </button>
       </div>
 
@@ -214,7 +212,7 @@ export function GeneratorPanel({ onUse }: GeneratorPanelProps) {
                 htmlFor={lengthId}
                 className="text-sm font-medium text-kv-aluminium"
               >
-                Panjang
+                {t.generator.length}
               </label>
               <span className="rounded-[3px] border border-kv-steel bg-kv-obsidian px-2 py-0.5 font-mono text-xs tabular-nums text-kv-aluminium">
                 {options.length}
@@ -237,7 +235,7 @@ export function GeneratorPanel({ onUse }: GeneratorPanelProps) {
             />
           </div>
           <div className="grid grid-cols-2 gap-2">
-            {TOGGLES.map(({ key, label }) => {
+            {TOGGLE_KEYS.map((key) => {
               const lockedOn = options[key] && enabledCount <= 1;
               return (
                 <label
@@ -251,7 +249,7 @@ export function GeneratorPanel({ onUse }: GeneratorPanelProps) {
                     onChange={() => toggleOption(key)}
                     className="size-4 shrink-0 accent-kv-amber"
                   />
-                  {label}
+                  {t.generator.toggles[key]}
                 </label>
               );
             })}
@@ -263,7 +261,7 @@ export function GeneratorPanel({ onUse }: GeneratorPanelProps) {
             htmlFor={wordsId}
             className="text-sm font-medium text-kv-aluminium"
           >
-            Jumlah kata
+            {t.generator.words}
           </label>
           <input
             id={wordsId}
@@ -285,13 +283,13 @@ export function GeneratorPanel({ onUse }: GeneratorPanelProps) {
           className="flex items-start gap-2 text-sm text-kv-alert"
         >
           <CircleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
-          <span>{error}</span>
+          <span>{translate(error, language)}</span>
         </p>
       )}
 
       <div className="flex flex-col gap-1.5">
         <span className="font-mono text-xs uppercase tracking-[0.16em] text-kv-fog">
-          Hasil
+          {t.generator.result}
         </span>
         <output
           data-testid="hasil-generator"
@@ -308,7 +306,7 @@ export function GeneratorPanel({ onUse }: GeneratorPanelProps) {
           className="kv-btn kv-btn-secondary min-h-11 px-3"
         >
           <Dices aria-hidden="true" className="size-4" />
-          Acak ulang
+          {t.generator.regenerate}
         </button>
         <button
           type="button"
@@ -317,7 +315,7 @@ export function GeneratorPanel({ onUse }: GeneratorPanelProps) {
           className="kv-btn kv-btn-quiet min-h-11 px-3"
         >
           <Copy aria-hidden="true" className="size-4" />
-          Salin
+          {t.generator.copy}
         </button>
         <button
           type="button"
@@ -326,7 +324,7 @@ export function GeneratorPanel({ onUse }: GeneratorPanelProps) {
           className="kv-btn kv-btn-primary min-h-11 ml-auto px-4"
         >
           <Check aria-hidden="true" className="size-4" />
-          Pakai
+          {t.generator.use}
         </button>
       </div>
     </section>
