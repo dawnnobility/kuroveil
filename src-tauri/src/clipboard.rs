@@ -18,6 +18,10 @@ impl ClipboardWriter for PluginClipboard {
         self.app.clipboard().write_secret(text).map_err(|_| ())
     }
 
+    fn read_text(&self) -> Result<String, ()> {
+        self.app.clipboard().read_text().map_err(|_| ())
+    }
+
     fn clear(&self) {
         let _ = self.app.clipboard().clear();
     }

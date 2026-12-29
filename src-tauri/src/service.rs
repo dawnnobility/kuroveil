@@ -15,7 +15,7 @@ use vault_core::model::{
 use vault_core::{
     PasswordOptions, Session, VaultError, generate_passphrase, generate_password,
 };
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::clock::Clock;
 use crate::error::CommandError;
@@ -33,6 +33,7 @@ pub trait BiometricGate: Send + Sync {
 
 pub trait ClipboardWriter: Send + Sync {
     fn write_secret(&self, text: &str) -> Result<(), ()>;
+    fn read_text(&self) -> Result<String, ()>;
     fn clear(&self);
 }
 
@@ -74,6 +75,7 @@ pub struct VaultService {
     clock: Arc<dyn Clock>,
     biometric: Arc<dyn BiometricGate>,
     clipboard: Arc<dyn ClipboardWriter>,
+    clipboard_value: Mutex<Option<Zeroizing<String>>>,
     kdf: KdfChoice,
     session: Mutex<Session>,
     kdf_cost: Mutex<Option<KdfCost>>,
@@ -92,6 +94,7 @@ impl VaultService {
             clock,
             biometric,
             clipboard,
+            clipboard_value: Mutex::new(None),
             kdf,
             session: Mutex::new(Session::new()),
             kdf_cost: Mutex::new(None),
@@ -201,7 +204,7 @@ impl VaultService {
             session.lock(now)
         };
         if leased {
-            self.clipboard.clear();
+            self.clear_clipboard_if_owned();
         }
         Ok(())
     }
@@ -306,9 +309,7 @@ impl VaultService {
         let username = session
             .username(entry_id, now)
             .map_err(CommandError::from_vault)?;
-        self.clipboard
-            .write_secret(&username)
-            .map_err(|_| CommandError::clipboard_failed())?;
+        self.write_clipboard(&username)?;
         session.note_clipboard_write(now);
         Ok(())
     }
@@ -320,9 +321,7 @@ impl VaultService {
         let secret = session
             .password_for_copy(entry_id, now)
             .map_err(CommandError::from_vault)?;
-        self.clipboard
-            .write_secret(secret.expose_secret())
-            .map_err(|_| CommandError::clipboard_failed())?;
+        self.write_clipboard(secret.expose_secret())?;
         session.note_clipboard_write(now);
         Ok(())
     }
@@ -339,9 +338,7 @@ impl VaultService {
                 "Entri ini belum memiliki URL.".into(),
             )));
         }
-        self.clipboard
-            .write_secret(&url)
-            .map_err(|_| CommandError::clipboard_failed())?;
+        self.write_clipboard(&url)?;
         session.note_clipboard_write(now);
         Ok(())
     }
@@ -383,9 +380,7 @@ impl VaultService {
                 "Teks yang disalin kosong atau terlalu panjang.".into(),
             )));
         }
-        self.clipboard
-            .write_secret(text)
-            .map_err(|_| CommandError::clipboard_failed())?;
+        self.write_clipboard(text)?;
         session.note_clipboard_write(now);
         Ok(())
     }
@@ -571,7 +566,7 @@ impl VaultService {
         let mut session = self.lock_session();
         if let Some(outcome) = session.on_background(now) {
             if outcome.clipboard_lease_was_active {
-                self.clipboard.clear();
+                self.clear_clipboard_if_owned();
             }
         }
     }
@@ -581,7 +576,7 @@ impl VaultService {
         let mut session = self.lock_session();
         if let Some(outcome) = session.on_foreground(now) {
             if outcome.clipboard_lease_was_active {
-                self.clipboard.clear();
+                self.clear_clipboard_if_owned();
             }
         }
     }
@@ -591,15 +586,46 @@ impl VaultService {
         let mut session = self.lock_session();
         self.enforce(&mut session, now);
         if session.take_due_clipboard_clear(now) {
-            self.clipboard.clear();
+            self.clear_clipboard_if_owned();
         }
     }
 
     fn enforce(&self, session: &mut Session, now: u64) {
         if let Some(outcome) = session.enforce_lock(now) {
             if outcome.clipboard_lease_was_active {
-                self.clipboard.clear();
+                self.clear_clipboard_if_owned();
             }
+        }
+    }
+
+    fn write_clipboard(&self, text: &str) -> Result<(), CommandError> {
+        self.clipboard
+            .write_secret(text)
+            .map_err(|_| CommandError::clipboard_failed())?;
+        *self
+            .clipboard_value
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = Some(Zeroizing::new(text.to_string()));
+        Ok(())
+    }
+
+    fn clear_clipboard_if_owned(&self) {
+        let expected = self
+            .clipboard_value
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .take();
+        let Some(expected) = expected else {
+            return;
+        };
+        match self.clipboard.read_text() {
+            Ok(current) => {
+                let current = Zeroizing::new(current);
+                if current.as_str() == expected.as_str() {
+                    self.clipboard.clear();
+                }
+            }
+            Err(()) => self.clipboard.clear(),
         }
     }
 
@@ -803,7 +829,9 @@ mod tests {
     struct FakeClipboard {
         writes: Mutex<Vec<String>>,
         clears: Mutex<Vec<()>>,
+        current: Mutex<Option<String>>,
         fail_writes: AtomicBool,
+        fail_reads: AtomicBool,
     }
 
     impl FakeClipboard {
@@ -815,8 +843,20 @@ mod tests {
             lock(&self.clears).len()
         }
 
+        fn current(&self) -> Option<String> {
+            lock(&self.current).clone()
+        }
+
+        fn set_current(&self, text: &str) {
+            *lock(&self.current) = Some(text.to_string());
+        }
+
         fn set_fail_writes(&self, fail: bool) {
             self.fail_writes.store(fail, Ordering::SeqCst);
+        }
+
+        fn set_fail_reads(&self, fail: bool) {
+            self.fail_reads.store(fail, Ordering::SeqCst);
         }
     }
 
@@ -826,11 +866,20 @@ mod tests {
                 return Err(());
             }
             lock(&self.writes).push(text.to_string());
+            *lock(&self.current) = Some(text.to_string());
             Ok(())
+        }
+
+        fn read_text(&self) -> Result<String, ()> {
+            if self.fail_reads.load(Ordering::SeqCst) {
+                return Err(());
+            }
+            Ok(lock(&self.current).clone().unwrap_or_default())
         }
 
         fn clear(&self) {
             lock(&self.clears).push(());
+            *lock(&self.current) = None;
         }
     }
 
@@ -1730,7 +1779,7 @@ mod tests {
     fn lock_membersihkan_papan_klip_hanya_bila_sewa_aktif() {
         let h = Harness::new();
         h.create();
-        lock(&h.service.session).note_clipboard_write(0);
+        h.service.copy_generated("rahasia").unwrap();
         h.service.lock().unwrap();
         assert_eq!(h.clip.clears(), 1);
         h.service.lock().unwrap();
@@ -1741,7 +1790,7 @@ mod tests {
     fn on_foreground_setelah_latar_30_detik_mengunci_dan_membersihkan_papan_klip() {
         let h = Harness::new();
         h.create();
-        lock(&h.service.session).note_clipboard_write(0);
+        h.service.copy_generated("rahasia").unwrap();
         h.service.on_background();
         assert_eq!(h.clip.clears(), 0);
         h.clock.set(30_000);
@@ -1754,7 +1803,7 @@ mod tests {
     fn housekeeping_saat_diam_mengunci_dan_membersihkan_papan_klip() {
         let h = Harness::new();
         h.create();
-        lock(&h.service.session).note_clipboard_write(0);
+        h.service.copy_generated("rahasia").unwrap();
         h.clock.set(120_000);
         h.service.housekeeping();
         assert_eq!(h.clip.clears(), 1);
@@ -2239,6 +2288,49 @@ mod tests {
         h.service.housekeeping();
         assert_eq!(h.clip.clears(), 1);
         assert!(!h.service.status().unlocked);
+    }
+
+    #[test]
+    fn housekeeping_tidak_menghapus_papan_klip_yang_sudah_diganti_pengguna() {
+        let h = Harness::new();
+        h.create();
+        h.service.copy_generated("rahasia").unwrap();
+        h.clip.set_current("teks lain");
+
+        h.clock.set(20_000);
+        h.service.housekeeping();
+
+        assert_eq!(h.clip.clears(), 0);
+        assert_eq!(h.clip.current().as_deref(), Some("teks lain"));
+        assert!(h.service.status().unlocked);
+    }
+
+    #[test]
+    fn lock_tidak_menghapus_papan_klip_yang_sudah_diganti_pengguna() {
+        let h = Harness::new();
+        h.create();
+        h.service.copy_generated("rahasia").unwrap();
+        h.clip.set_current("teks lain");
+
+        h.service.lock().unwrap();
+
+        assert_eq!(h.clip.clears(), 0);
+        assert_eq!(h.clip.current().as_deref(), Some("teks lain"));
+        assert!(!h.service.status().unlocked);
+    }
+
+    #[test]
+    fn housekeeping_tetap_membersihkan_bila_papan_klip_tidak_bisa_dibaca() {
+        let h = Harness::new();
+        h.create();
+        h.service.copy_generated("rahasia").unwrap();
+        h.clip.set_fail_reads(true);
+
+        h.clock.set(20_000);
+        h.service.housekeeping();
+
+        assert_eq!(h.clip.clears(), 1);
+        assert_eq!(h.clip.current(), None);
     }
 
     #[test]
