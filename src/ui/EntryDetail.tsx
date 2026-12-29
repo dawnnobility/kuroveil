@@ -49,6 +49,7 @@ export function EntryDetail({
   const copyTimerRef = useRef<number | null>(null);
   const currentEntryIdRef = useRef(entry.id);
   const mountedRef = useRef(true);
+  const generationRef = useRef(0);
   currentEntryIdRef.current = entry.id;
 
   function clearTimer(ref: { current: number | null }) {
@@ -86,6 +87,7 @@ export function EntryDetail({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      pendingActionRef.current = null;
     };
   }, []);
 
@@ -99,6 +101,8 @@ export function EntryDetail({
     clearTimer(notesTimerRef);
     clearTimer(copyTimerRef);
     return () => {
+      generationRef.current += 1;
+      pendingActionRef.current = null;
       clearTimer(passwordTimerRef);
       clearTimer(notesTimerRef);
       clearTimer(copyTimerRef);
@@ -108,6 +112,7 @@ export function EntryDetail({
   useEffect(() => {
     function handleVisibilityChange() {
       if (document.visibilityState === "hidden") {
+        generationRef.current += 1;
         hideField("password");
         hideField("notes");
         pendingActionRef.current = null;
@@ -152,7 +157,18 @@ export function EntryDetail({
     setVerifyOpen(false);
   }
 
+  function isActionCurrent(entryId: string, generation: number) {
+    return (
+      mountedRef.current &&
+      generationRef.current === generation &&
+      currentEntryIdRef.current === entryId
+    );
+  }
+
   function handleVerified() {
+    if (!mountedRef.current) {
+      return;
+    }
     const action = pendingActionRef.current;
     pendingActionRef.current = null;
     setVerifyOpen(false);
@@ -163,13 +179,14 @@ export function EntryDetail({
 
   async function runReveal(field: SecretField) {
     const entryId = entry.id;
+    const generation = generationRef.current;
     const result = await attemptSecretAction(() =>
       api.reveal(entryId, field),
     );
+    if (!isActionCurrent(entryId, generation)) {
+      return;
+    }
     if (result.ok) {
-      if (!mountedRef.current || currentEntryIdRef.current !== entryId) {
-        return;
-      }
       const revealed = { entryId, value: result.value };
       if (field === "password") {
         setPasswordReveal(revealed);
@@ -180,13 +197,7 @@ export function EntryDetail({
       return;
     }
     if (result.verificationRequired) {
-      if (!mountedRef.current || currentEntryIdRef.current !== entryId) {
-        return;
-      }
       requestVerification(() => runReveal(field));
-      return;
-    }
-    if (!mountedRef.current || currentEntryIdRef.current !== entryId) {
       return;
     }
     handleSecretError(result.error);
@@ -194,24 +205,19 @@ export function EntryDetail({
 
   async function runCopyPassword() {
     const entryId = entry.id;
+    const generation = generationRef.current;
     const result = await attemptSecretAction(() => api.copyPassword(entryId));
+    if (!isActionCurrent(entryId, generation)) {
+      return;
+    }
     if (result.ok) {
-      if (!mountedRef.current || currentEntryIdRef.current !== entryId) {
-        return;
-      }
       showToast(
         "Kata sandi disalin. Papan klip dikosongkan dalam 20 detik.",
       );
       return;
     }
     if (result.verificationRequired) {
-      if (!mountedRef.current || currentEntryIdRef.current !== entryId) {
-        return;
-      }
       requestVerification(() => runCopyPassword());
-      return;
-    }
-    if (!mountedRef.current || currentEntryIdRef.current !== entryId) {
       return;
     }
     handleSecretError(result.error);
@@ -219,9 +225,10 @@ export function EntryDetail({
 
   async function handleCopyUsername() {
     const entryId = entry.id;
+    const generation = generationRef.current;
     try {
       await api.copyUsername(entryId);
-      if (!mountedRef.current || currentEntryIdRef.current !== entryId) {
+      if (!isActionCurrent(entryId, generation)) {
         return;
       }
       showToast("Nama pengguna disalin");
@@ -232,7 +239,7 @@ export function EntryDetail({
         setCopied(false);
       }, COPY_FEEDBACK_MS);
     } catch (err) {
-      if (!mountedRef.current || currentEntryIdRef.current !== entryId) {
+      if (!isActionCurrent(entryId, generation)) {
         return;
       }
       const normalized = normalizeError(err);
@@ -269,7 +276,7 @@ export function EntryDetail({
       >
         <section
           data-testid="detail-entri"
-          className="flex flex-col gap-4 rounded-[2px] border border-kv-steel bg-kv-graphite p-4"
+          className="flex max-h-[calc(100dvh-2rem)] flex-col gap-4 overflow-y-auto rounded-[2px] border border-kv-steel bg-kv-graphite p-4"
         >
           <div className="flex items-center">
             <button

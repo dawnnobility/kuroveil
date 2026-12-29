@@ -21,14 +21,17 @@ export function VerifySheet({ entryId, onClose, onVerified }: VerifySheetProps) 
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const biometricRef = useRef<HTMLButtonElement>(null);
   const passwordInputRef = useRef<HTMLInputElement>(null);
+  const mountedRef = useRef(true);
 
   useEffect(() => {
+    mountedRef.current = true;
     const active = document.activeElement;
     if (active instanceof HTMLElement) {
       previousFocusRef.current = active;
     }
     biometricRef.current?.focus();
     return () => {
+      mountedRef.current = false;
       const previous = previousFocusRef.current;
       if (previous && previous.isConnected) {
         previous.focus();
@@ -58,9 +61,15 @@ export function VerifySheet({ entryId, onClose, onVerified }: VerifySheetProps) 
     setPending(true);
     try {
       await api.verifyBiometric(entryId);
+      if (!mountedRef.current) {
+        return;
+      }
       setPending(false);
       onVerified();
     } catch (err) {
+      if (!mountedRef.current) {
+        return;
+      }
       setPending(false);
       setError(normalizeError(err).message);
     }
@@ -73,9 +82,15 @@ export function VerifySheet({ entryId, onClose, onVerified }: VerifySheetProps) 
     setPending(true);
     try {
       await api.verifyMasterPassword(entryId, password);
+      if (!mountedRef.current) {
+        return;
+      }
       setPending(false);
       onVerified();
     } catch (err) {
+      if (!mountedRef.current) {
+        return;
+      }
       setPending(false);
       setError(normalizeError(err).message);
     }

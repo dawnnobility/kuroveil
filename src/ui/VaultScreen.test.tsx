@@ -427,6 +427,27 @@ describe("VaultScreen", () => {
     expect(screen.queryByTestId("detail-entri")).not.toBeInTheDocument();
     expect(screen.getByTestId("daftar-entri")).toBeInTheDocument();
   });
+
+  it("mengosongkan pilihan detail saat entri hilang agar tidak terbuka lagi bila entri kembali", async () => {
+    mocks.listEntries.mockResolvedValue(ENTRI);
+    const user = userEvent.setup();
+    render(<VaultScreen />);
+    await screen.findByText("Bank");
+
+    const kartu = screen.getAllByTestId("kartu-entri")[0];
+    await user.click(within(kartu).getAllByRole("button")[0]);
+    expect(screen.getByTestId("detail-entri")).toBeInTheDocument();
+
+    act(() => {
+      useVault.setState({ entries: [ENTRI[1]] });
+    });
+    expect(screen.queryByTestId("detail-entri")).not.toBeInTheDocument();
+
+    act(() => {
+      useVault.setState({ entries: ENTRI });
+    });
+    expect(screen.queryByTestId("detail-entri")).not.toBeInTheDocument();
+  });
 });
 
 describe("EntryCard", () => {

@@ -28,6 +28,12 @@ export function VaultScreen() {
   }, [reloadEntries]);
 
   useEffect(() => {
+    if (selectedId !== null && selected === null) {
+      setSelectedId(null);
+    }
+  }, [selectedId, selected]);
+
+  useEffect(() => {
     if (debounceTimer.current === null) {
       setInputValue(query);
     }
@@ -130,7 +136,7 @@ export function VaultScreen() {
       )}
 
       {selected && (
-        <div className="fixed inset-0 z-40 flex items-end justify-center bg-kv-obsidian/[0.72] px-5 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
+        <div className="fixed inset-0 z-40 flex items-end justify-center overflow-y-auto bg-kv-obsidian/[0.72] px-5 pt-4 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
           <EntryDetail
             entry={selected}
             onClose={() => setSelectedId(null)}

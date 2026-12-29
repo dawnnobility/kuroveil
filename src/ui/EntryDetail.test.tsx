@@ -429,6 +429,99 @@ describe("EntryDetail", () => {
     );
   });
 
+  it("tidak menjalankan aksi salin tertunda setelah detail ditutup saat verifikasi menggantung", async () => {
+    let resolveVerification!: () => void;
+    mocks.verifyBiometric.mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveVerification = resolve;
+        }),
+    );
+    mocks.copyPassword
+      .mockRejectedValueOnce(
+        new ApiError(
+          "VERIFICATION_REQUIRED",
+          "Verifikasi sidik jari diperlukan.",
+        ),
+      )
+      .mockResolvedValue(undefined);
+    const user = userEvent.setup();
+    const { unmount } = render(
+      <EntryDetail entry={ENTRY} onClose={vi.fn()} />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Salin kata sandi" }));
+    await screen.findByTestId("lembar-verifikasi");
+
+    fireEvent.click(screen.getByTestId("tombol-gunakan-sidik-jari"));
+    await waitFor(() =>
+      expect(mocks.verifyBiometric).toHaveBeenCalledWith("e1"),
+    );
+
+    unmount();
+
+    await act(async () => {
+      resolveVerification();
+      await Promise.resolve();
+    });
+
+    expect(mocks.copyPassword).toHaveBeenCalledTimes(1);
+    expect(useVault.getState().toast).toBeNull();
+  });
+
+  it("membatasi tinggi detail dan menyediakan scroll untuk catatan panjang", async () => {
+    const longNotes = "catatan ".repeat(1250);
+    mocks.reveal.mockResolvedValue(longNotes);
+    const user = userEvent.setup();
+    render(
+      <EntryDetail entry={{ ...ENTRY, hasNotes: true }} onClose={vi.fn()} />,
+    );
+
+    const detail = screen.getByTestId("detail-entri");
+    expect(detail).toHaveClass("max-h-[calc(100dvh-2rem)]");
+    expect(detail).toHaveClass("overflow-y-auto");
+    expect(
+      screen.getByRole("button", { name: "Kembali" }),
+    ).toBeInTheDocument();
+
+    const notesRegion = screen.getByRole("region", { name: "Catatan" });
+    await user.click(
+      within(notesRegion).getByRole("button", { name: "Tampilkan" }),
+    );
+
+    const output = await screen.findByTestId("nilai-catatan");
+    expect(output.textContent).toBe(longNotes);
+    expect(output.textContent).toHaveLength(10_000);
+    expect(output).toHaveClass("whitespace-pre-wrap", "break-all");
+  });
+
+  it("membatalkan reveal yang sedang berjalan saat dokumen tersembunyi", async () => {
+    let resolveReveal!: (value: string) => void;
+    mocks.reveal.mockImplementation(
+      () =>
+        new Promise<string>((resolve) => {
+          resolveReveal = resolve;
+        }),
+    );
+    const user = userEvent.setup();
+    render(<EntryDetail entry={ENTRY} onClose={vi.fn()} />);
+
+    await user.click(screen.getByRole("button", { name: "Tampilkan" }));
+    await waitFor(() =>
+      expect(mocks.reveal).toHaveBeenCalledWith("e1", "password"),
+    );
+
+    await dispatchVisibility("hidden");
+
+    await act(async () => {
+      resolveReveal("rahasia123");
+      await Promise.resolve();
+    });
+
+    expect(screen.queryByTestId("nilai-password")).not.toBeInTheDocument();
+    expect(screen.getByText(MASK)).toBeInTheDocument();
+  });
+
   it("menutup lembar verifikasi tanpa mengulang aksi saat Batal dan membatalkan aksi tertunda", async () => {
     mocks.copyPassword.mockImplementationOnce(async () => {
       throw new ApiError(

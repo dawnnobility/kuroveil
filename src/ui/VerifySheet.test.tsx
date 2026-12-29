@@ -256,6 +256,31 @@ describe("VerifySheet", () => {
     expect(onVerified).toHaveBeenCalledTimes(1);
   });
 
+  it("tidak memanggil onVerified saat verifikasi selesai setelah unmount", async () => {
+    let resolveBiometric!: () => void;
+    mocks.verifyBiometric.mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveBiometric = resolve;
+        }),
+    );
+    const { onVerified, unmount } = renderSheet();
+
+    fireEvent.click(screen.getByTestId("tombol-gunakan-sidik-jari"));
+    await waitFor(() =>
+      expect(mocks.verifyBiometric).toHaveBeenCalledTimes(1),
+    );
+
+    unmount();
+
+    await act(async () => {
+      resolveBiometric();
+      await Promise.resolve();
+    });
+
+    expect(onVerified).not.toHaveBeenCalled();
+  });
+
   it("memanggil onClose saat Batal diklik tanpa memanggil onVerified", async () => {
     const user = userEvent.setup();
     const { onClose, onVerified } = renderSheet();
