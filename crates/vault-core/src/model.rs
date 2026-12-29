@@ -4,9 +4,11 @@ use serde::{Deserialize, Serialize};
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use crate::constants::{
-    BACKGROUND_GRACE_CHOICES_MS, BACKGROUND_GRACE_MS, IDLE_LOCK_CHOICES_MS, IDLE_LOCK_MS,
-    NOTES_MAX_CHARS, PASSWORD_MAX_CHARS, SCHEMA_VERSION, TITLE_MAX_CHARS, URL_MAX_CHARS,
-    USERNAME_MAX_CHARS,
+    BACKGROUND_GRACE_CHOICES_MS, BACKGROUND_GRACE_MS, CARD_EXPIRY_CHARS, CARD_HOLDER_MAX_CHARS,
+    CARD_NUMBER_MAX_DIGITS, CARD_NUMBER_MIN_DIGITS, CARD_SECURITY_CODE_MAX_DIGITS,
+    CARD_SECURITY_CODE_MIN_DIGITS, IDLE_LOCK_CHOICES_MS, IDLE_LOCK_MS, NOTES_MAX_CHARS,
+    PASSWORD_HISTORY_MAX_ITEMS, PASSWORD_MAX_CHARS, SCHEMA_VERSION, TAG_MAX_CHARS, TAG_MAX_COUNT,
+    TITLE_MAX_CHARS, URL_MAX_CHARS, USERNAME_MAX_CHARS,
 };
 use crate::error::VaultError;
 use crate::key::{random_hex, RandomSource};
@@ -17,7 +19,57 @@ const USERNAME_ERROR: &str = "Nama pengguna maks. 200 karakter tanpa karakter ko
 const PASSWORD_ERROR: &str = "Kata sandi wajib diisi (1–512 karakter) tanpa karakter kontrol.";
 const NOTES_ERROR: &str = "Catatan maks. 10.000 karakter; hanya baris baru dan tab yang boleh sebagai karakter kontrol.";
 const URL_ERROR: &str = "URL maks. 2048 karakter tanpa karakter kontrol.";
+const TAG_ERROR: &str =
+    "Tag maks. 10 buah; tiap tag 1–24 karakter tanpa karakter kontrol.";
+const CARD_HOLDER_ERROR: &str =
+    "Nama pemegang kartu wajib diisi (1–120 karakter) tanpa karakter kontrol.";
+const CARD_NUMBER_ERROR: &str = "Nomor kartu harus 12–19 digit angka.";
+const CARD_EXPIRY_ERROR: &str = "Masa berlaku kartu harus berformat MM/YY yang valid.";
+const CARD_SECURITY_CODE_ERROR: &str = "Kode keamanan kartu harus 3–4 digit angka.";
+const NOTE_REQUIRED_ERROR: &str = "Catatan wajib diisi untuk entri catatan.";
+const FIELD_UNUSED_ERROR: &str = "Field ini tidak dipakai oleh jenis entri tersebut.";
+const KIND_CHANGE_ERROR: &str = "Jenis entri tidak bisa diubah.";
 const ID_MAX_ATTEMPTS: usize = 32;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum EntryKind {
+    #[default]
+    Login,
+    Card,
+    Note,
+}
+
+impl Zeroize for EntryKind {
+    fn zeroize(&mut self) {}
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CardFields {
+    pub holder: String,
+    pub number: String,
+    pub expiry: String,
+    pub security_code: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PasswordHistoryItem {
+    pub password: String,
+    pub replaced_at: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SecretField {
+    Password,
+    Notes,
+    CardNumber,
+    CardExpiry,
+    CardSecurityCode,
+    CardHolder,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -94,6 +146,8 @@ impl VaultSettings {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Entry {
     pub id: String,
+    #[serde(default)]
+    pub kind: EntryKind,
     pub title: String,
     pub username: String,
     pub password: String,
@@ -110,6 +164,12 @@ pub struct Entry {
     pub password_changed_at: Option<u64>,
     #[serde(default)]
     pub totp: Option<TotpConfig>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub card: Option<CardFields>,
+    #[serde(default)]
+    pub password_history: Vec<PasswordHistoryItem>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
@@ -125,12 +185,16 @@ pub struct Vault {
 #[serde(rename_all = "camelCase")]
 pub struct EntryMeta {
     pub id: String,
+    pub kind: EntryKind,
     pub title: String,
     pub username: String,
     pub has_notes: bool,
     pub url: String,
     pub favorite: bool,
     pub has_totp: bool,
+    pub tags: Vec<String>,
+    pub history_count: usize,
+    pub created_at: Option<u64>,
     pub updated_at: Option<u64>,
 }
 
@@ -138,6 +202,8 @@ pub struct EntryMeta {
 #[serde(rename_all = "camelCase")]
 pub struct EntryInput {
     pub id: Option<String>,
+    #[serde(default)]
+    pub kind: EntryKind,
     pub title: String,
     pub username: String,
     pub password: String,
@@ -148,14 +214,19 @@ pub struct EntryInput {
     pub favorite: bool,
     #[serde(default)]
     pub totp: TotpChange,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub card: Option<CardFields>,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum EntryFilter {
     #[default]
     All,
     Favorite,
+    Tag(String),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -171,15 +242,198 @@ impl Entry {
     fn meta(&self) -> EntryMeta {
         EntryMeta {
             id: self.id.clone(),
+            kind: self.kind,
             title: self.title.clone(),
             username: self.username.clone(),
             has_notes: !self.notes.is_empty(),
             url: self.url.clone(),
             favorite: self.favorite,
             has_totp: self.totp.is_some(),
+            tags: self.tags.clone(),
+            history_count: if self.kind == EntryKind::Login {
+                self.password_history.len()
+            } else {
+                0
+            },
+            created_at: self.created_at,
             updated_at: self.updated_at,
         }
     }
+}
+
+fn invalid(message: &str) -> VaultError {
+    VaultError::InvalidEntry(message.to_string())
+}
+
+fn validate_tags(raw: &[String]) -> Result<Vec<String>, VaultError> {
+    let mut tags: Vec<String> = Vec::new();
+    for item in raw {
+        let trimmed = item.trim();
+        let count = trimmed.chars().count();
+        if !(1..=TAG_MAX_CHARS).contains(&count) || trimmed.chars().any(char::is_control) {
+            return Err(invalid(TAG_ERROR));
+        }
+        let key = trimmed.to_lowercase();
+        if !tags.iter().any(|existing| existing.to_lowercase() == key) {
+            tags.push(trimmed.to_string());
+        }
+    }
+    if tags.len() > TAG_MAX_COUNT {
+        return Err(invalid(TAG_ERROR));
+    }
+    Ok(tags)
+}
+
+fn validate_card(card: Option<CardFields>) -> Result<CardFields, VaultError> {
+    let card = card.ok_or_else(|| invalid(CARD_HOLDER_ERROR))?;
+    let holder = card.holder.trim();
+    let holder_len = holder.chars().count();
+    if !(1..=CARD_HOLDER_MAX_CHARS).contains(&holder_len) || holder.chars().any(char::is_control)
+    {
+        return Err(invalid(CARD_HOLDER_ERROR));
+    }
+
+    let number: String = card
+        .number
+        .chars()
+        .filter(|c| *c != ' ' && *c != '-')
+        .collect();
+    if !(CARD_NUMBER_MIN_DIGITS..=CARD_NUMBER_MAX_DIGITS).contains(&number.len())
+        || !number.bytes().all(|b| b.is_ascii_digit())
+    {
+        return Err(invalid(CARD_NUMBER_ERROR));
+    }
+
+    let expiry = card.expiry.trim();
+    let expiry_chars: Vec<char> = expiry.chars().collect();
+    let expiry_valid = expiry_chars.len() == CARD_EXPIRY_CHARS
+        && expiry_chars[2] == '/'
+        && expiry_chars
+            .iter()
+            .enumerate()
+            .all(|(i, c)| i == 2 || c.is_ascii_digit());
+    if !expiry_valid {
+        return Err(invalid(CARD_EXPIRY_ERROR));
+    }
+    let month = (expiry_chars[0] as u32 - '0' as u32) * 10 + (expiry_chars[1] as u32 - '0' as u32);
+    if !(1..=12).contains(&month) {
+        return Err(invalid(CARD_EXPIRY_ERROR));
+    }
+
+    let security_code = card.security_code.trim();
+    let security_len = security_code.chars().count();
+    if !(CARD_SECURITY_CODE_MIN_DIGITS..=CARD_SECURITY_CODE_MAX_DIGITS).contains(&security_len)
+        || !security_code.bytes().all(|b| b.is_ascii_digit())
+    {
+        return Err(invalid(CARD_SECURITY_CODE_ERROR));
+    }
+
+    Ok(CardFields {
+        holder: holder.to_string(),
+        number,
+        expiry: expiry.to_string(),
+        security_code: security_code.to_string(),
+    })
+}
+
+struct ValidatedEntry {
+    kind: EntryKind,
+    title: String,
+    username: String,
+    password: String,
+    notes: String,
+    url: String,
+    favorite: bool,
+    tags: Vec<String>,
+    card: Option<CardFields>,
+    totp: TotpChange,
+}
+
+fn validate_entry(input: EntryInput) -> Result<ValidatedEntry, VaultError> {
+    let EntryInput {
+        id: _,
+        kind,
+        title,
+        username,
+        password,
+        notes,
+        url,
+        favorite,
+        totp,
+        tags,
+        card,
+    } = input;
+    let title = validate_title(&title)?;
+    let tags = validate_tags(&tags)?;
+    let totp_is_set = matches!(totp, TotpChange::Set(_));
+
+    let (username, password, notes, url, card, totp, kind) = match kind {
+        EntryKind::Login => {
+            if card.is_some() {
+                return Err(invalid(FIELD_UNUSED_ERROR));
+            }
+            let username = validate_username(&username)?;
+            validate_password(&password)?;
+            validate_notes(&notes)?;
+            let url = validate_url(&url)?;
+            (username, password, notes, url, None, totp, kind)
+        }
+        EntryKind::Card => {
+            if !username.trim().is_empty() || !password.is_empty() || !url.trim().is_empty() {
+                return Err(invalid(FIELD_UNUSED_ERROR));
+            }
+            if totp_is_set {
+                return Err(invalid(FIELD_UNUSED_ERROR));
+            }
+            validate_notes(&notes)?;
+            let card = validate_card(card)?;
+            (
+                String::new(),
+                String::new(),
+                notes,
+                String::new(),
+                Some(card),
+                TotpChange::Remove,
+                kind,
+            )
+        }
+        EntryKind::Note => {
+            if !username.trim().is_empty()
+                || !password.is_empty()
+                || !url.trim().is_empty()
+                || card.is_some()
+                || totp_is_set
+            {
+                return Err(invalid(FIELD_UNUSED_ERROR));
+            }
+            validate_notes(&notes)?;
+            if notes.trim().is_empty() {
+                return Err(invalid(NOTE_REQUIRED_ERROR));
+            }
+            (
+                String::new(),
+                String::new(),
+                notes,
+                String::new(),
+                None,
+                TotpChange::Remove,
+                kind,
+            )
+        }
+    };
+
+    Ok(ValidatedEntry {
+        kind,
+        title,
+        username,
+        password,
+        notes,
+        url,
+        favorite,
+        tags,
+        card,
+        totp,
+    })
 }
 
 fn validate_title(raw: &str) -> Result<String, VaultError> {
@@ -242,16 +496,17 @@ impl Vault {
     }
 
     pub fn sorted_meta(&self) -> Vec<EntryMeta> {
-        self.sorted_meta_by(EntryFilter::All, EntrySort::TitleAsc)
+        self.sorted_meta_by(&EntryFilter::All, EntrySort::TitleAsc)
     }
 
-    pub fn sorted_meta_by(&self, filter: EntryFilter, sort: EntrySort) -> Vec<EntryMeta> {
+    pub fn sorted_meta_by(&self, filter: &EntryFilter, sort: EntrySort) -> Vec<EntryMeta> {
         let mut metas: Vec<EntryMeta> = self
             .entries
             .iter()
             .filter(|entry| match filter {
                 EntryFilter::All => true,
                 EntryFilter::Favorite => entry.favorite,
+                EntryFilter::Tag(_) => false,
             })
             .map(Entry::meta)
             .collect();
@@ -289,21 +544,8 @@ impl Vault {
         now_ms: u64,
         rng: &mut dyn RandomSource,
     ) -> Result<EntryMeta, VaultError> {
-        let EntryInput {
-            id,
-            title,
-            username,
-            password,
-            notes,
-            url,
-            favorite,
-            totp,
-        } = input;
-        let title = validate_title(&title)?;
-        let username = validate_username(&username)?;
-        validate_password(&password)?;
-        validate_notes(&notes)?;
-        let url = validate_url(&url)?;
+        let id = input.id.clone();
+        let fields = validate_entry(input)?;
 
         if let Some(id) = id {
             let index = self
@@ -311,37 +553,62 @@ impl Vault {
                 .iter()
                 .position(|entry| entry.id == id)
                 .ok_or(VaultError::EntryNotFound)?;
-            let totp_config = match totp {
+            if self.entries[index].kind != fields.kind {
+                return Err(invalid(KIND_CHANGE_ERROR));
+            }
+            let totp_config = match fields.totp {
                 TotpChange::Keep => self.entries[index].totp.clone(),
                 TotpChange::Remove => None,
                 TotpChange::Set(ref input) => Some(normalize_config(input)?),
             };
             let entry = &mut self.entries[index];
-            let password_changed = entry.password != password;
+            let password_changed =
+                fields.kind == EntryKind::Login && entry.password != fields.password;
             entry.title.zeroize();
             entry.username.zeroize();
-            entry.password.zeroize();
             entry.notes.zeroize();
             entry.url.zeroize();
             entry.favorite.zeroize();
-            entry.title = title;
-            entry.username = username;
-            entry.password = password;
-            entry.notes = notes;
-            entry.url = url;
-            entry.favorite = favorite;
+            entry.tags.zeroize();
+            let old_password = std::mem::replace(&mut entry.password, fields.password);
+            if fields.kind == EntryKind::Login && password_changed {
+                entry.password_history.insert(
+                    0,
+                    PasswordHistoryItem {
+                        password: old_password,
+                        replaced_at: now_ms,
+                    },
+                );
+                entry.password_history.truncate(PASSWORD_HISTORY_MAX_ITEMS);
+                entry.password_changed_at = Some(now_ms);
+            } else {
+                let mut discarded = old_password;
+                discarded.zeroize();
+            }
+            if fields.kind != EntryKind::Login {
+                entry.password_history.clear();
+                entry.password_changed_at = None;
+            }
+            if let Some(mut old_card) = entry.card.take() {
+                old_card.zeroize();
+            }
+            entry.kind = fields.kind;
+            entry.title = fields.title;
+            entry.username = fields.username;
+            entry.notes = fields.notes;
+            entry.url = fields.url;
+            entry.favorite = fields.favorite;
+            entry.tags = fields.tags;
+            entry.card = fields.card;
             entry.totp = totp_config;
             entry.updated_at = Some(now_ms);
             if entry.created_at.is_none() {
                 entry.created_at = Some(now_ms);
             }
-            if password_changed {
-                entry.password_changed_at = Some(now_ms);
-            }
             return Ok(entry.meta());
         }
 
-        let totp_config = match totp {
+        let totp_config = match fields.totp {
             TotpChange::Keep | TotpChange::Remove => None,
             TotpChange::Set(ref input) => Some(normalize_config(input)?),
         };
@@ -357,16 +624,24 @@ impl Vault {
 
         let entry = Entry {
             id,
-            title,
-            username,
-            password,
-            notes,
-            url,
-            favorite,
+            kind: fields.kind,
+            title: fields.title,
+            username: fields.username,
+            password: fields.password,
+            notes: fields.notes,
+            url: fields.url,
+            favorite: fields.favorite,
             created_at: Some(now_ms),
             updated_at: Some(now_ms),
-            password_changed_at: Some(now_ms),
+            password_changed_at: if fields.kind == EntryKind::Login {
+                Some(now_ms)
+            } else {
+                None
+            },
             totp: totp_config,
+            tags: fields.tags,
+            card: fields.card,
+            password_history: Vec::new(),
         };
         let meta = entry.meta();
         self.entries.push(entry);
@@ -406,8 +681,8 @@ mod tests {
     use zeroize::{Zeroize, ZeroizeOnDrop};
 
     use super::{
-        Entry, EntryFilter, EntryInput, EntryMeta, EntrySort, TotpChange, TotpInput, Vault,
-        VaultSettings,
+        CardFields, Entry, EntryFilter, EntryInput, EntryKind, EntryMeta, EntrySort, SecretField,
+        TotpChange, TotpInput, Vault, VaultSettings,
     };
     use crate::constants::{
         NOTES_MAX_CHARS, PASSWORD_MAX_CHARS, SCHEMA_VERSION, TITLE_MAX_CHARS, URL_MAX_CHARS,
@@ -443,6 +718,7 @@ mod tests {
     ) -> EntryInput {
         EntryInput {
             id: id.map(str::to_string),
+            kind: EntryKind::Login,
             title: title.to_string(),
             username: username.to_string(),
             password: password.to_string(),
@@ -450,6 +726,8 @@ mod tests {
             url: url.to_string(),
             favorite,
             totp: TotpChange::Keep,
+            tags: Vec::new(),
+            card: None,
         }
     }
 
@@ -472,6 +750,7 @@ mod tests {
     ) -> Entry {
         Entry {
             id: id.to_string(),
+            kind: EntryKind::Login,
             title: title.to_string(),
             username: username.to_string(),
             password: password.to_string(),
@@ -482,6 +761,9 @@ mod tests {
             updated_at: None,
             password_changed_at: None,
             totp: None,
+            tags: Vec::new(),
+            card: None,
+            password_history: Vec::new(),
         }
     }
 
@@ -497,7 +779,7 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&vault).unwrap(),
             json!({
-                "schema": 2,
+                "schema": 3,
                 "entries": [],
                 "settings": {"idleLockMs": 120000, "backgroundGraceMs": 30000}
             })
@@ -888,12 +1170,16 @@ mod tests {
     fn entry_meta_has_notes_dan_entry_input_bersunyi_camel_case() {
         let meta = EntryMeta {
             id: "0".repeat(32),
+            kind: EntryKind::Login,
             title: "Bank".to_string(),
             username: "budi".to_string(),
             has_notes: true,
             url: "https://bank.example".to_string(),
             favorite: true,
             has_totp: false,
+            tags: vec!["kerja".to_string()],
+            history_count: 0,
+            created_at: None,
             updated_at: Some(1_000),
         };
         let value = serde_json::to_value(&meta).unwrap();
@@ -901,12 +1187,16 @@ mod tests {
             value,
             json!({
                 "id": "0".repeat(32),
+                "kind": "login",
                 "title": "Bank",
                 "username": "budi",
                 "hasNotes": true,
                 "url": "https://bank.example",
                 "favorite": true,
                 "hasTotp": false,
+                "tags": ["kerja"],
+                "historyCount": 0,
+                "createdAt": null,
                 "updatedAt": 1_000
             })
         );
@@ -916,13 +1206,16 @@ mod tests {
 
         let input_value = json!({
             "id": null,
+            "kind": "login",
             "title": "Bank",
             "username": "budi",
             "password": "rahasia",
             "notes": "",
             "url": "https://bank.example",
             "favorite": true,
-            "totp": {"action": "keep"}
+            "totp": {"action": "keep"},
+            "tags": [],
+            "card": null
         });
         let parsed: EntryInput = serde_json::from_value(input_value.clone()).unwrap();
         assert_eq!(parsed.id, None);
@@ -969,12 +1262,16 @@ mod tests {
         assert_eq!(
             keys,
             [
+                "card",
                 "createdAt",
                 "favorite",
                 "id",
+                "kind",
                 "notes",
                 "password",
                 "passwordChangedAt",
+                "passwordHistory",
+                "tags",
                 "title",
                 "totp",
                 "updatedAt",
@@ -1276,9 +1573,545 @@ mod tests {
         let ids = |metas: Vec<EntryMeta>| -> Vec<String> {
             metas.into_iter().map(|meta| meta.id).collect()
         };
-        assert_eq!(ids(vault.sorted_meta_by(EntryFilter::All, EntrySort::TitleAsc)), ["b", "a", "c"]);
-        assert_eq!(ids(vault.sorted_meta_by(EntryFilter::All, EntrySort::TitleDesc)), ["b", "c", "a"]);
-        assert_eq!(ids(vault.sorted_meta_by(EntryFilter::All, EntrySort::UpdatedDesc)), ["c", "a", "b"]);
-        assert_eq!(ids(vault.sorted_meta_by(EntryFilter::Favorite, EntrySort::TitleAsc)), ["b"]);
+        assert_eq!(ids(vault.sorted_meta_by(&EntryFilter::All, EntrySort::TitleAsc)), ["b", "a", "c"]);
+        assert_eq!(ids(vault.sorted_meta_by(&EntryFilter::All, EntrySort::TitleDesc)), ["b", "c", "a"]);
+        assert_eq!(ids(vault.sorted_meta_by(&EntryFilter::All, EntrySort::UpdatedDesc)), ["c", "a", "b"]);
+        assert_eq!(ids(vault.sorted_meta_by(&EntryFilter::Favorite, EntrySort::TitleAsc)), ["b"]);
+    }
+
+    const TAG_ERR: &str = "Tag maks. 10 buah; tiap tag 1–24 karakter tanpa karakter kontrol.";
+    const HOLDER_ERR: &str =
+        "Nama pemegang kartu wajib diisi (1–120 karakter) tanpa karakter kontrol.";
+    const NUMBER_ERR: &str = "Nomor kartu harus 12–19 digit angka.";
+    const EXPIRY_ERR: &str = "Masa berlaku kartu harus berformat MM/YY yang valid.";
+    const SECURITY_ERR: &str = "Kode keamanan kartu harus 3–4 digit angka.";
+    const NOTE_REQUIRED_ERR: &str = "Catatan wajib diisi untuk entri catatan.";
+    const FIELD_ERR: &str = "Field ini tidak dipakai oleh jenis entri tersebut.";
+    const KIND_CHANGE_ERR: &str = "Jenis entri tidak bisa diubah.";
+
+    fn base_kind(kind: EntryKind, title: &str) -> EntryInput {
+        EntryInput {
+            id: None,
+            kind,
+            title: title.to_string(),
+            username: String::new(),
+            password: String::new(),
+            notes: String::new(),
+            url: String::new(),
+            favorite: false,
+            totp: TotpChange::Keep,
+            tags: Vec::new(),
+            card: None,
+        }
+    }
+
+    fn login_baru(title: &str, password: &str) -> EntryInput {
+        let mut input = base_kind(EntryKind::Login, title);
+        input.password = password.to_string();
+        input
+    }
+
+    fn kartu_baru(holder: &str, number: &str, expiry: &str, security_code: &str) -> EntryInput {
+        let mut input = base_kind(EntryKind::Card, "Kartu");
+        input.card = Some(CardFields {
+            holder: holder.to_string(),
+            number: number.to_string(),
+            expiry: expiry.to_string(),
+            security_code: security_code.to_string(),
+        });
+        input
+    }
+
+    fn totp_contoh() -> TotpInput {
+        TotpInput {
+            secret: "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ".to_string(),
+            algorithm: "SHA1".to_string(),
+            digits: 6,
+            period: 30,
+        }
+    }
+
+    #[test]
+    fn skema_tiga_dan_konstanta_baru_tersedia() {
+        assert_eq!(SCHEMA_VERSION, 3);
+        assert_eq!(Vault::empty().schema, 3);
+        assert_eq!(crate::constants::TAG_MAX_COUNT, 10);
+        assert_eq!(crate::constants::TAG_MAX_CHARS, 24);
+        assert_eq!(crate::constants::PASSWORD_HISTORY_MAX_ITEMS, 5);
+        assert_eq!(crate::constants::IMPORT_MAX_BYTES, 4 * 1024 * 1024);
+        assert_eq!(crate::constants::IMPORT_MAX_ROWS, 2_000);
+        assert_eq!(crate::constants::OTPAUTH_MAX_CHARS, 4_096);
+    }
+
+    #[test]
+    fn tag_dirapikan_didedup_case_insensitive_dan_dibatasi() {
+        let mut vault = Vault::empty();
+        let mut input = login_baru("Bank", "rahasia123456");
+        input.tags = vec![
+            "  Kerja ".to_string(),
+            "kerja".to_string(),
+            "KERJA".to_string(),
+            "Pribadi".to_string(),
+            "pribadi".to_string(),
+        ];
+        let meta = vault.upsert(input, 1_000, &mut id_rng(1)).unwrap();
+        assert_eq!(meta.tags, vec!["Kerja", "Pribadi"]);
+        assert_eq!(
+            vault.entry(&meta.id).unwrap().tags,
+            vec!["Kerja".to_string(), "Pribadi".to_string()]
+        );
+
+        let sepuluh: Vec<String> = (0..10).map(|i| format!("t{i}")).collect();
+        let mut dup = sepuluh.clone();
+        dup.push("T0".to_string());
+        let mut input_dup = login_baru("Sepuluh", "rahasia123456");
+        input_dup.tags = dup;
+        let meta_dup = vault.upsert(input_dup, 1_000, &mut id_rng(2)).unwrap();
+        assert_eq!(meta_dup.tags.len(), 10);
+
+        let sebelas: Vec<String> = (0..11).map(|i| format!("t{i}")).collect();
+        let mut input_sebelas = login_baru("Sebelas", "rahasia123456");
+        input_sebelas.tags = sebelas;
+        invalid(
+            vault.upsert(input_sebelas, 1_000, &mut FakeRng::zeros()),
+            TAG_ERR,
+        );
+
+        let mut input_spasi = login_baru("Spasi", "rahasia123456");
+        input_spasi.tags = vec![
+            "a".to_string(),
+            "  ".to_string(),
+        ];
+        invalid(
+            vault.upsert(input_spasi, 1_000, &mut FakeRng::zeros()),
+            TAG_ERR,
+        );
+
+        for bad in [
+            "x".repeat(25),
+            "a\u{0007}b".to_string(),
+            "a\nb".to_string(),
+            "a\tb".to_string(),
+        ] {
+            let mut input_bad = login_baru("Rusak", "rahasia123456");
+            input_bad.tags = vec![bad.clone()];
+            invalid(
+                vault.upsert(input_bad, 1_000, &mut FakeRng::zeros()),
+                TAG_ERR,
+            );
+        }
+
+        let mut input_pas = login_baru("Pas", "rahasia123456");
+        input_pas.tags = vec!["x".repeat(24)];
+        assert!(vault.upsert(input_pas, 1_000, &mut id_rng(3)).is_ok());
+    }
+
+    #[test]
+    fn kartu_dinormalkan_dan_divalidasi() {
+        let mut vault = Vault::empty();
+        let meta = vault
+            .upsert(
+                kartu_baru("  Budi Santoso ", "4111 1111-1111 1111", " 01/30 ", " 123 "),
+                1_000,
+                &mut id_rng(1),
+            )
+            .unwrap();
+        assert_eq!(meta.kind, EntryKind::Card);
+        assert_eq!(meta.username, "");
+        assert!(!meta.has_notes);
+        assert!(!meta.favorite);
+        assert_eq!(meta.tags, Vec::<String>::new());
+        assert_eq!(meta.history_count, 0);
+        assert_eq!(meta.created_at, Some(1_000));
+        assert_eq!(meta.updated_at, Some(1_000));
+        let saved = vault.entry(&meta.id).unwrap();
+        assert_eq!(
+            saved.card,
+            Some(CardFields {
+                holder: "Budi Santoso".to_string(),
+                number: "4111111111111111".to_string(),
+                expiry: "01/30".to_string(),
+                security_code: "123".to_string(),
+            })
+        );
+        assert_eq!(saved.password, "");
+        assert_eq!(saved.username, "");
+        assert_eq!(saved.url, "");
+        assert!(saved.totp.is_none());
+        assert!(saved.password_history.is_empty());
+        assert_eq!(saved.password_changed_at, None);
+        assert_eq!(saved.notes, "");
+
+        let mut kartu_catatan = kartu_baru("Budi", &"1".repeat(12), "12/30", &"1".repeat(4));
+        kartu_catatan.notes = "catatan kartu".to_string();
+        let meta_catatan = vault
+            .upsert(kartu_catatan, 1_000, &mut id_rng(2))
+            .unwrap();
+        assert!(meta_catatan.has_notes);
+        assert_eq!(
+            vault.entry(&meta_catatan.id).unwrap().card.as_ref().unwrap().number,
+            "1".repeat(12)
+        );
+
+        for bad in [
+            "41111111111",
+            "41111111111111111111",
+            "411111111111a",
+            "4111 1111 111",
+            "４１１１１１１１１１１１１１",
+        ] {
+            invalid(
+                vault.upsert(kartu_baru("Budi", bad, "01/30", "123"), 1_000, &mut FakeRng::zeros()),
+                NUMBER_ERR,
+            );
+        }
+        for bad in ["13/30", "00/30", "1/30", "12/3", "12-30", "ab/yy", "01/300"] {
+            invalid(
+                vault.upsert(kartu_baru("Budi", "4111111111111111", bad, "123"), 1_000, &mut FakeRng::zeros()),
+                EXPIRY_ERR,
+            );
+        }
+        for bad in ["12", "12345", "12a", "١٢٣"] {
+            invalid(
+                vault.upsert(
+                    kartu_baru("Budi", "4111111111111111", "01/30", bad),
+                    1_000,
+                    &mut FakeRng::zeros(),
+                ),
+                SECURITY_ERR,
+            );
+        }
+        for bad in ["", "   ", &"n".repeat(121), "Budi\nSantoso", "Budi\u{0007}"] {
+            invalid(
+                vault.upsert(
+                    kartu_baru(bad, "4111111111111111", "01/30", "123"),
+                    1_000,
+                    &mut FakeRng::zeros(),
+                ),
+                HOLDER_ERR,
+            );
+        }
+
+        let mut tanpa_kartu = base_kind(EntryKind::Card, "Kartu");
+        tanpa_kartu.notes = "tanpa field kartu".to_string();
+        invalid(
+            vault.upsert(tanpa_kartu, 1_000, &mut FakeRng::zeros()),
+            HOLDER_ERR,
+        );
+    }
+
+    #[test]
+    fn catatan_wajib_untuk_entri_catatan() {
+        let mut vault = Vault::empty();
+        let mut input = base_kind(EntryKind::Note, "Catatan Rumah");
+        input.notes = "pintu belakang: 1234".to_string();
+        input.tags = vec!["rumah".to_string()];
+        let meta = vault.upsert(input, 1_000, &mut id_rng(1)).unwrap();
+        assert_eq!(meta.kind, EntryKind::Note);
+        assert!(meta.has_notes);
+        assert_eq!(meta.tags, vec!["rumah"]);
+        assert_eq!(meta.tags.len(), 1);
+        let saved = vault.entry(&meta.id).unwrap();
+        assert_eq!(saved.notes, "pintu belakang: 1234");
+        assert_eq!(saved.password_changed_at, None);
+        assert!(saved.password_history.is_empty());
+        assert!(saved.card.is_none());
+        assert!(saved.totp.is_none());
+        assert_eq!(saved.username, "");
+        assert_eq!(saved.password, "");
+        assert_eq!(saved.url, "");
+
+        let mut kosong = base_kind(EntryKind::Note, "Kosong");
+        invalid(
+            vault.upsert(kosong.clone(), 1_000, &mut FakeRng::zeros()),
+            NOTE_REQUIRED_ERR,
+        );
+        kosong.notes = "   \n\t ".to_string();
+        invalid(
+            vault.upsert(kosong, 1_000, &mut FakeRng::zeros()),
+            NOTE_REQUIRED_ERR,
+        );
+    }
+
+    #[test]
+    fn field_terlarang_per_jenis_ditolak() {
+        let mut vault = Vault::empty();
+
+        let valid_card = Some(CardFields {
+            holder: "Budi".to_string(),
+            number: "4111111111111111".to_string(),
+            expiry: "01/30".to_string(),
+            security_code: "123".to_string(),
+        });
+
+        let mut login_card = login_baru("Login", "rahasia123456");
+        login_card.card = valid_card.clone();
+        invalid(
+            vault.upsert(login_card, 1_000, &mut FakeRng::zeros()),
+            FIELD_ERR,
+        );
+
+        for (label, mutate) in [
+            ("username", (|i: &mut EntryInput| i.username = "budi".into()) as fn(&mut EntryInput)),
+            ("password", |i: &mut EntryInput| i.password = "rahasia".into()),
+            ("url", |i: &mut EntryInput| i.url = "https://contoh.id".into()),
+            ("totp", |i: &mut EntryInput| i.totp = TotpChange::Set(totp_contoh())),
+        ] {
+            for mut input in [
+                kartu_baru("Budi", "4111111111111111", "01/30", "123"),
+                {
+                    let mut note = base_kind(EntryKind::Note, "Catatan");
+                    note.notes = "isi".into();
+                    note
+                },
+            ] {
+                mutate(&mut input);
+                invalid(
+                    vault.upsert(input, 1_000, &mut FakeRng::zeros()),
+                    FIELD_ERR,
+                );
+                let _ = label;
+            }
+        }
+
+        let mut note_dengan_kartu = base_kind(EntryKind::Note, "Catatan");
+        note_dengan_kartu.notes = "isi".into();
+        note_dengan_kartu.card = valid_card;
+        invalid(
+            vault.upsert(note_dengan_kartu, 1_000, &mut FakeRng::zeros()),
+            FIELD_ERR,
+        );
+    }
+
+    #[test]
+    fn ganti_jenis_saat_update_ditolak_dan_vault_tidak_berubah() {
+        let mut vault = Vault::empty();
+        let login = vault
+            .upsert(login_baru("Bank", "rahasia123456"), 1_000, &mut id_rng(1))
+            .unwrap();
+        let before = vault.clone();
+        let mut ganti = kartu_baru("Budi", "4111111111111111", "01/30", "123");
+        ganti.id = Some(login.id.clone());
+        assert_eq!(
+            vault.upsert(ganti, 2_000, &mut FakeRng::zeros()),
+            Err(VaultError::InvalidEntry(KIND_CHANGE_ERR.to_string()))
+        );
+        assert_eq!(vault, before);
+
+        let kartu = vault
+            .upsert(kartu_baru("Budi", "4111111111111111", "01/30", "123"), 2_000, &mut id_rng(2))
+            .unwrap();
+        let before = vault.clone();
+        let mut ganti_login = login_baru("Kartu", "rahasia123456");
+        ganti_login.id = Some(kartu.id.clone());
+        assert_eq!(
+            vault.upsert(ganti_login, 3_000, &mut FakeRng::zeros()),
+            Err(VaultError::InvalidEntry(KIND_CHANGE_ERR.to_string()))
+        );
+        assert_eq!(vault, before);
+    }
+
+    #[test]
+    fn riwayat_kata_sandi_login_terbaru_di_depan_dan_maksimal_lima() {
+        let mut vault = Vault::empty();
+        let created = vault
+            .upsert(login_baru("Bank", "sandi-0"), 1_000, &mut id_rng(1))
+            .unwrap();
+        assert_eq!(created.history_count, 0);
+        assert_eq!(
+            vault.entry(&created.id).unwrap().password_changed_at,
+            Some(1_000)
+        );
+
+        let mut same = login_baru("Bank", "sandi-0");
+        same.id = Some(created.id.clone());
+        same.notes = "tanpa ganti sandi".to_string();
+        vault.upsert(same, 1_500, &mut FakeRng::zeros()).unwrap();
+        let saved = vault.entry(&created.id).unwrap();
+        assert!(saved.password_history.is_empty());
+        assert_eq!(saved.password_changed_at, Some(1_000));
+        assert_eq!(saved.updated_at, Some(1_500));
+
+        for i in 1..=7u64 {
+            let mut change = login_baru("Bank", &format!("sandi-{i}"));
+            change.id = Some(created.id.clone());
+            vault
+                .upsert(change, 2_000 + i * 1_000, &mut FakeRng::zeros())
+                .unwrap();
+        }
+        let saved = vault.entry(&created.id).unwrap();
+        assert_eq!(saved.password, "sandi-7");
+        assert_eq!(saved.password_changed_at, Some(9_000));
+        assert_eq!(saved.password_history.len(), 5);
+        let expected = [
+            ("sandi-6", 9_000u64),
+            ("sandi-5", 8_000),
+            ("sandi-4", 7_000),
+            ("sandi-3", 6_000),
+            ("sandi-2", 5_000),
+        ];
+        for (item, (password, replaced_at)) in saved.password_history.iter().zip(expected) {
+            assert_eq!(item.password, password);
+            assert_eq!(item.replaced_at, replaced_at);
+        }
+        let meta = vault.sorted_meta()[0].clone();
+        assert_eq!(meta.history_count, 5);
+
+        let mut same = login_baru("Bank", "sandi-7");
+        same.id = Some(created.id.clone());
+        vault.upsert(same, 10_000, &mut FakeRng::zeros()).unwrap();
+        let saved = vault.entry(&created.id).unwrap();
+        assert_eq!(saved.password_history.len(), 5);
+        assert_eq!(saved.password_history[0].password, "sandi-6");
+        assert_eq!(saved.password_changed_at, Some(9_000));
+    }
+
+    #[test]
+    fn non_login_tanpa_riwayat_dan_tanpa_password_changed_at() {
+        let mut vault = Vault::empty();
+        let kartu = vault
+            .upsert(kartu_baru("Budi", "4111111111111111", "01/30", "123"), 1_000, &mut id_rng(1))
+            .unwrap();
+        let mut ubah = kartu_baru("Budi Baru", "4111111111111111", "02/31", "456");
+        ubah.id = Some(kartu.id.clone());
+        ubah.notes = "catatan".into();
+        let meta = vault.upsert(ubah, 2_000, &mut FakeRng::zeros()).unwrap();
+        assert_eq!(meta.created_at, Some(1_000));
+        assert_eq!(meta.updated_at, Some(2_000));
+        assert_eq!(meta.history_count, 0);
+        let saved = vault.entry(&kartu.id).unwrap();
+        assert!(saved.password_history.is_empty());
+        assert_eq!(saved.password_changed_at, None);
+        assert_eq!(saved.card.as_ref().unwrap().holder, "Budi Baru");
+
+        let mut note = base_kind(EntryKind::Note, "Catatan");
+        note.notes = "isi".into();
+        let catatan = vault.upsert(note, 1_000, &mut id_rng(2)).unwrap();
+        let mut note2 = base_kind(EntryKind::Note, "Catatan");
+        note2.id = Some(catatan.id.clone());
+        note2.notes = "isi baru".into();
+        vault.upsert(note2, 2_000, &mut FakeRng::zeros()).unwrap();
+        let saved = vault.entry(&catatan.id).unwrap();
+        assert!(saved.password_history.is_empty());
+        assert_eq!(saved.password_changed_at, None);
+        assert!(saved.card.is_none());
+    }
+
+    #[test]
+    fn serde_filter_secret_field_dan_entry_meta_skema_tiga() {
+        assert_eq!(serde_json::to_value(EntryFilter::All).unwrap(), json!("all"));
+        assert_eq!(serde_json::to_value(EntryFilter::Favorite).unwrap(), json!("favorite"));
+        assert_eq!(
+            serde_json::to_value(EntryFilter::Tag("kerja".into())).unwrap(),
+            json!({"tag": "kerja"})
+        );
+        assert_eq!(serde_json::from_value::<EntryFilter>(json!("all")).unwrap(), EntryFilter::All);
+        assert_eq!(
+            serde_json::from_value::<EntryFilter>(json!("favorite")).unwrap(),
+            EntryFilter::Favorite
+        );
+        assert_eq!(
+            serde_json::from_value::<EntryFilter>(json!({"tag": "kerja"})).unwrap(),
+            EntryFilter::Tag("kerja".into())
+        );
+        assert!(serde_json::from_value::<EntryFilter>(json!("lain")).is_err());
+
+        let fields = [
+            (SecretField::Password, "password"),
+            (SecretField::Notes, "notes"),
+            (SecretField::CardNumber, "cardNumber"),
+            (SecretField::CardExpiry, "cardExpiry"),
+            (SecretField::CardSecurityCode, "cardSecurityCode"),
+            (SecretField::CardHolder, "cardHolder"),
+        ];
+        for (field, name) in fields {
+            assert_eq!(serde_json::to_value(field).unwrap(), json!(name));
+            assert_eq!(serde_json::from_value::<SecretField>(json!(name)).unwrap(), field);
+        }
+
+        let mut vault = Vault::empty();
+        let mut input = login_baru("Bank", "rahasia123456");
+        input.tags = vec!["kerja".into(), "keuangan".into()];
+        let saved = vault.upsert(input, 5_000, &mut id_rng(1)).unwrap();
+        let mut change = login_baru("Bank", "rahasia-baru");
+        change.id = Some(saved.id.clone());
+        change.tags = vec!["kerja".into(), "keuangan".into()];
+        vault.upsert(change, 6_000, &mut FakeRng::zeros()).unwrap();
+        let meta = vault.sorted_meta_by(&EntryFilter::All, EntrySort::TitleAsc).remove(0);
+        let value = serde_json::to_value(&meta).unwrap();
+        let mut keys: Vec<&str> = value.as_object().unwrap().keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        assert_eq!(
+            keys,
+            [
+                "createdAt",
+                "favorite",
+                "hasNotes",
+                "hasTotp",
+                "historyCount",
+                "id",
+                "kind",
+                "tags",
+                "title",
+                "updatedAt",
+                "url",
+                "username"
+            ]
+        );
+        assert_eq!(value["kind"], json!("login"));
+        assert_eq!(value["tags"], json!(["kerja", "keuangan"]));
+        assert_eq!(value["historyCount"], json!(1));
+        assert_eq!(value["createdAt"], json!(5_000));
+        assert_eq!(value["updatedAt"], json!(6_000));
+        assert_eq!(serde_json::from_value::<EntryMeta>(value).unwrap(), meta);
+    }
+
+    #[test]
+    fn entry_json_lama_mendapat_default_skema_tiga_dan_input_tanpa_riwayat() {
+        let old_entry: Entry = serde_json::from_str(
+            r#"{"id":"a","title":"T","username":"u","password":"p","notes":""}"#,
+        )
+        .unwrap();
+        assert_eq!(old_entry.kind, EntryKind::Login);
+        assert!(old_entry.tags.is_empty());
+        assert!(old_entry.card.is_none());
+        assert!(old_entry.password_history.is_empty());
+
+        let old_input: EntryInput = serde_json::from_value(json!({
+            "id": null,
+            "title": "Bank",
+            "username": "budi",
+            "password": "rahasia",
+            "notes": "",
+            "url": "",
+            "favorite": false,
+            "totp": {"action": "keep"}
+        }))
+        .unwrap();
+        assert_eq!(old_input.kind, EntryKind::Login);
+        assert!(old_input.tags.is_empty());
+        assert!(old_input.card.is_none());
+
+        let value = serde_json::to_value(&old_input).unwrap();
+        assert!(value.get("passwordHistory").is_none());
+        assert!(value.get("password_history").is_none());
+        assert_eq!(value["kind"], json!("login"));
+        assert_eq!(value["tags"], json!([]));
+        assert_eq!(value["card"], json!(null));
+
+        let card_input: EntryInput = serde_json::from_value(json!({
+            "id": null,
+            "kind": "card",
+            "title": "Kartu",
+            "username": "",
+            "password": "",
+            "notes": "",
+            "tags": ["bank"],
+            "card": {"holder":"Budi","number":"4111111111111111","expiry":"01/30","securityCode":"123"}
+        }))
+        .unwrap();
+        assert_eq!(card_input.kind, EntryKind::Card);
+        assert_eq!(card_input.card.unwrap().number, "4111111111111111");
+        assert_eq!(serde_json::from_str::<EntryKind>("\"note\"").unwrap(), EntryKind::Note);
     }
 }

@@ -167,7 +167,7 @@ impl Session {
             .vault
             .as_ref()
             .ok_or(VaultError::Locked)?
-            .sorted_meta_by(filter, sort);
+            .sorted_meta_by(&filter, sort);
         self.touch_activity(now_ms);
         Ok(metas)
     }
@@ -182,7 +182,7 @@ impl Session {
         self.require_unlocked(now_ms)?;
         let metas = {
             let vault = self.vault.as_ref().ok_or(VaultError::Locked)?;
-            search_meta(&vault.sorted_meta_by(filter, sort), query)
+            search_meta(&vault.sorted_meta_by(&filter, sort), query)
         };
         self.touch_activity(now_ms);
         Ok(metas)
@@ -647,6 +647,10 @@ mod tests {
                 updated_at: None,
                 password_changed_at: None,
                 totp: None,
+                kind: Default::default(),
+                tags: Vec::new(),
+                card: None,
+                password_history: Vec::new(),
             },
             Entry {
                 id: "a".to_string(),
@@ -660,6 +664,10 @@ mod tests {
                 updated_at: None,
                 password_changed_at: None,
                 totp: None,
+                kind: Default::default(),
+                tags: Vec::new(),
+                card: None,
+                password_history: Vec::new(),
             },
             Entry {
                 id: "c".to_string(),
@@ -673,6 +681,10 @@ mod tests {
                 updated_at: None,
                 password_changed_at: None,
                 totp: None,
+                kind: Default::default(),
+                tags: Vec::new(),
+                card: None,
+                password_history: Vec::new(),
             },
         ]
     }
@@ -717,6 +729,7 @@ mod tests {
     ) -> EntryInput {
         EntryInput {
             id: id.map(str::to_string),
+            kind: Default::default(),
             title: title.to_string(),
             username: username.to_string(),
             password: password.to_string(),
@@ -724,6 +737,8 @@ mod tests {
             url: url.to_string(),
             favorite,
             totp: TotpChange::Keep,
+            tags: Vec::new(),
+            card: None,
         }
     }
 

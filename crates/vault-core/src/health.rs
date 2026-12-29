@@ -123,6 +123,7 @@ mod tests {
     fn entry(id: &str, password: &str, password_changed_at: Option<u64>) -> Entry {
         Entry {
             id: id.to_string(),
+            kind: Default::default(),
             title: format!("Judul {id}"),
             username: String::new(),
             password: password.to_string(),
@@ -133,6 +134,9 @@ mod tests {
             updated_at: None,
             password_changed_at,
             totp: None,
+            tags: Vec::new(),
+            card: None,
+            password_history: Vec::new(),
         }
     }
 

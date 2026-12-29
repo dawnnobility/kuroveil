@@ -97,16 +97,25 @@ impl Envelope {
         Ok((vault, dek))
     }
 
+    /// Seperti `unlock`, tetapi juga mengembalikan skema asli payload di disk.
+    pub fn unlock_with_schema(
+        &self,
+        master_password: &str,
+    ) -> Result<(Vault, Key, u32), VaultError> {
+        validate_kdf_params(&self.kdf)?;
+        let kek = derive_kek(master_password, &self.kdf)?;
+        let dek = unwrap_key(&kek, &self.key_wrap)?;
+        let (vault, schema) = self.open_payload_with_schema(&dek)?;
+        Ok((vault, dek, schema))
+    }
+
     /// Seperti `unlock`, tetapi juga memberi tahu apakah payload lama dimigrasikan.
     pub fn unlock_detailed(
         &self,
         master_password: &str,
     ) -> Result<(Vault, Key, bool), VaultError> {
-        validate_kdf_params(&self.kdf)?;
-        let kek = derive_kek(master_password, &self.kdf)?;
-        let dek = unwrap_key(&kek, &self.key_wrap)?;
-        let (vault, migrated) = self.open_payload_detailed(&dek)?;
-        Ok((vault, dek, migrated))
+        let (vault, dek, schema) = self.unlock_with_schema(master_password)?;
+        Ok((vault, dek, schema != SCHEMA_VERSION))
     }
 
     pub fn unlock_with_dek(&self, dek: &Key) -> Result<Vault, VaultError> {
@@ -116,7 +125,8 @@ impl Envelope {
 
     pub fn unlock_with_dek_detailed(&self, dek: &Key) -> Result<(Vault, bool), VaultError> {
         validate_kdf_params(&self.kdf)?;
-        self.open_payload_detailed(dek)
+        let (vault, schema) = self.open_payload_with_schema(dek)?;
+        Ok((vault, schema != SCHEMA_VERSION))
     }
 
     /// Mengganti pembungkus DEK dengan kata sandi induk baru tanpa menyentuh payload.
@@ -183,16 +193,26 @@ impl Envelope {
         serde_json::to_string(self).map_err(|_| VaultError::Internal)
     }
 
-    fn open_payload_detailed(&self, dek: &Key) -> Result<(Vault, bool), VaultError> {
+    fn open_payload_with_schema(&self, dek: &Key) -> Result<(Vault, u32), VaultError> {
         let mut plaintext = open_bytes(dek, AAD_PAYLOAD, &self.payload)?;
         let parsed = serde_json::from_slice::<Vault>(&plaintext);
         plaintext.zeroize();
         let mut vault = parsed.map_err(|_| VaultError::InvalidCredentials)?;
-        match vault.schema {
-            SCHEMA_VERSION => Ok((vault, false)),
-            LEGACY_SCHEMA_VERSION => {
+        let schema = vault.schema;
+        match schema {
+            SCHEMA_VERSION => Ok((vault, schema)),
+            LEGACY_SCHEMA_VERSION | 2 => {
+                for entry in &mut vault.entries {
+                    entry.kind = crate::model::EntryKind::Login;
+                    entry.tags.zeroize();
+                    entry.tags.clear();
+                    if let Some(mut card) = entry.card.take() {
+                        card.zeroize();
+                    }
+                    entry.password_history.clear();
+                }
                 vault.schema = SCHEMA_VERSION;
-                Ok((vault, true))
+                Ok((vault, schema))
             }
             _ => Err(VaultError::InvalidCredentials),
         }
@@ -231,6 +251,7 @@ mod tests {
     fn entry_input(title: &str) -> EntryInput {
         EntryInput {
             id: None,
+            kind: Default::default(),
             title: title.to_string(),
             username: "budi".to_string(),
             password: "rahasia-entri".to_string(),
@@ -238,6 +259,8 @@ mod tests {
             url: String::new(),
             favorite: false,
             totp: Default::default(),
+            tags: Vec::new(),
+            card: None,
         }
     }
 
@@ -769,7 +792,7 @@ mod tests {
         let (base, dek) = zero_envelope();
         let cases: [&[u8]; 5] = [
             b"bukan json",
-            br#"{"schema":3,"entries":[]}"#,
+            br#"{"schema":4,"entries":[]}"#,
             br#"{"schema":0,"entries":[]}"#,
             br#"{"schema":1,"entries":[],"asing":true}"#,
             br#"{"schema":1,"entries":[{"id":"a","title":"T","username":"u","password":"p","notes":"","hasNotes":false}]}"#,
@@ -794,7 +817,7 @@ mod tests {
             let sealed = seal_bytes(
                 &dek,
                 AAD_PAYLOAD,
-                br#"{"schema":3,"entries":[]}"#,
+                br#"{"schema":4,"entries":[]}"#,
                 &mut FakeRng::new([0x5au8; NONCE_LEN]),
             )
             .unwrap();
@@ -856,5 +879,112 @@ mod tests {
             valid.unlock("frasa induk yang salah"),
             Err(VaultError::InvalidCredentials)
         ));
+    }
+
+    fn envelope_with_payload(plaintext: &[u8]) -> (Envelope, Key) {
+        let (base, dek) = zero_envelope();
+        let sealed = seal_bytes(
+            &dek,
+            AAD_PAYLOAD,
+            plaintext,
+            &mut FakeRng::new([0x5au8; NONCE_LEN]),
+        )
+        .unwrap();
+        (
+            Envelope {
+                payload: sealed,
+                ..base
+            },
+            dek,
+        )
+    }
+
+    #[test]
+    fn skema_satu_dan_dua_dinormalisasi_dan_skema_asing_ditolak() {
+        let legacy_one = br#"{
+            "schema": 1,
+            "entries": [{
+                "id": "a", "title": "Bank Lama", "username": "budi",
+                "password": "rahasia-lama", "notes": "catatan",
+                "url": "https://bank.contoh.id", "favorite": true,
+                "createdAt": 10, "updatedAt": 20, "passwordChangedAt": 10
+            }]
+        }"#;
+        let (env_one, dek_one) = envelope_with_payload(legacy_one);
+        let (vault_one, key_one, schema_one) = env_one.unlock_with_schema(MASTER).unwrap();
+        assert_eq!(schema_one, 1);
+        assert_eq!(key_one.expose(), dek_one.expose());
+        assert_eq!(vault_one.schema, 3);
+        assert_eq!(vault_one.entries.len(), 1);
+        let entry = &vault_one.entries[0];
+        assert_eq!(entry.id, "a");
+        assert_eq!(entry.title, "Bank Lama");
+        assert_eq!(entry.password, "rahasia-lama");
+        assert_eq!(entry.kind, crate::model::EntryKind::Login);
+        assert!(entry.tags.is_empty());
+        assert!(entry.card.is_none());
+        assert!(entry.password_history.is_empty());
+        assert_eq!(entry.password_changed_at, Some(10));
+
+        let legacy_two = br#"{
+            "schema": 2,
+            "entries": [{
+                "id": "b", "title": "Lama Dua", "username": "sari",
+                "password": "rahasia-dua", "notes": "",
+                "kind": "card", "tags": ["kerja"],
+                "card": {"holder":"Sari","number":"4111111111111111","expiry":"01/30","securityCode":"123"},
+                "passwordHistory": [{"password":"lama","replacedAt":5}]
+            }],
+            "settings": {"idleLockMs": 60000, "backgroundGraceMs": 30000}
+        }"#;
+        let (env_two, dek_two) = envelope_with_payload(legacy_two);
+        let (vault_two, key_two, schema_two) = env_two.unlock_with_schema(MASTER).unwrap();
+        assert_eq!(schema_two, 2);
+        assert_eq!(key_two.expose(), dek_two.expose());
+        assert_eq!(vault_two.schema, 3);
+        assert_eq!(vault_two.settings.idle_lock_ms, 60_000);
+        let entry_two = &vault_two.entries[0];
+        assert_eq!(entry_two.kind, crate::model::EntryKind::Login);
+        assert!(entry_two.tags.is_empty());
+        assert!(entry_two.card.is_none());
+        assert!(entry_two.password_history.is_empty());
+        assert_eq!(entry_two.username, "sari");
+        assert_eq!(entry_two.password, "rahasia-dua");
+
+        let (_, _, migrated_one) = env_one.unlock_detailed(MASTER).unwrap();
+        assert!(migrated_one);
+        let (_, _, migrated_two) = env_two.unlock_detailed(MASTER).unwrap();
+        assert!(migrated_two);
+
+        let modern = br#"{
+            "schema": 3,
+            "entries": [{
+                "id": "c", "kind": "card", "title": "Kartu",
+                "username": "", "password": "", "notes": "pin atm",
+                "url": "", "favorite": false,
+                "card": {"holder":"Budi","number":"4111111111111111","expiry":"01/30","securityCode":"123"}
+            }]
+        }"#;
+        let (env_three, _) = envelope_with_payload(modern);
+        let (vault_three, _, schema_three) = env_three.unlock_with_schema(MASTER).unwrap();
+        assert_eq!(schema_three, 3);
+        let card_entry = &vault_three.entries[0];
+        assert_eq!(card_entry.kind, crate::model::EntryKind::Card);
+        assert_eq!(card_entry.card.as_ref().unwrap().holder, "Budi");
+        let (_, _, migrated_three) = env_three.unlock_detailed(MASTER).unwrap();
+        assert!(!migrated_three);
+
+        for bad in [0u32, 4, 99] {
+            let payload = format!(r#"{{"schema":{bad},"entries":[]}}"#);
+            let (env_bad, _) = envelope_with_payload(payload.as_bytes());
+            assert!(matches!(
+                env_bad.unlock_with_schema(MASTER),
+                Err(VaultError::InvalidCredentials)
+            ));
+            assert!(matches!(
+                env_bad.unlock(MASTER),
+                Err(VaultError::InvalidCredentials)
+            ));
+        }
     }
 }

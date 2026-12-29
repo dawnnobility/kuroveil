@@ -17,6 +17,7 @@ pub use error::VaultError;
 pub use generator::{
     PasswordOptions, eff_wordlist, generate_passphrase, generate_password, uniform_index,
 };
+pub use model::{CardFields, EntryKind, PasswordHistoryItem, SecretField};
 pub use session::{LockOutcome, LockReason, Session};
 
 #[cfg(test)]

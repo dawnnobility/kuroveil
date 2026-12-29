@@ -45,12 +45,16 @@ mod tests {
     ) -> EntryMeta {
         EntryMeta {
             id: id.to_string(),
+            kind: Default::default(),
             title: title.to_string(),
             username: username.to_string(),
             has_notes,
             url: url.to_string(),
             favorite,
             has_totp: false,
+            tags: Vec::new(),
+            history_count: 0,
+            created_at: None,
             updated_at: None,
         }
     }
@@ -117,6 +121,7 @@ mod tests {
             .upsert(
                 EntryInput {
                     id: None,
+                    kind: Default::default(),
                     title: "Surel".to_string(),
                     username: "budi".to_string(),
                     password: "rahasia sekali".to_string(),
@@ -124,6 +129,8 @@ mod tests {
                     url: "https://surel.contoh.id/masuk".to_string(),
                     favorite: false,
                     totp: TotpChange::Keep,
+                    tags: Vec::new(),
+                    card: None,
                 },
                 0,
                 &mut FakeRng::new(vec![1u8; 16]),
