@@ -8,8 +8,10 @@ pub mod error;
 pub mod key;
 pub mod model;
 pub mod search;
+pub mod session;
 
 pub use error::VaultError;
+pub use session::{LockOutcome, LockReason, Session};
 
 #[cfg(test)]
 mod tests {

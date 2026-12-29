@@ -1,0 +1,1216 @@
+use std::collections::HashMap;
+
+use secrecy::SecretString;
+
+use crate::constants::{BACKGROUND_GRACE_MS, CLIPBOARD_CLEAR_MS, IDLE_LOCK_MS, REVEAL_GRACE_MS};
+use crate::crypto::{derive_kek, unwrap_key};
+use crate::envelope::Envelope;
+use crate::error::VaultError;
+use crate::key::{Key, RandomSource};
+use crate::model::{EntryInput, EntryMeta, Vault};
+use crate::search::search_meta;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LockReason {
+    Idle,
+    Background,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LockOutcome {
+    pub reason: LockReason,
+    pub clipboard_lease_was_active: bool,
+}
+
+#[derive(Default)]
+pub struct Session {
+    envelope: Option<Envelope>,
+    dek: Option<Key>,
+    vault: Option<Vault>,
+    secret_grants: HashMap<String, u64>,
+    clipboard_expires_at: Option<u64>,
+    background_since: Option<u64>,
+    last_activity_ms: u64,
+}
+
+impl Session {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn is_unlocked(&self) -> bool {
+        self.vault.is_some()
+    }
+
+    pub fn vault_id(&self) -> Option<&str> {
+        self.envelope
+            .as_ref()
+            .map(|envelope| envelope.vault_id.as_str())
+    }
+
+    pub fn unlock(
+        &mut self,
+        envelope: &Envelope,
+        master_password: &str,
+        now_ms: u64,
+    ) -> Result<(), VaultError> {
+        let (vault, dek) = envelope.unlock(master_password)?;
+        self.install(envelope, dek, vault, now_ms);
+        Ok(())
+    }
+
+    pub fn unlock_with_dek(
+        &mut self,
+        envelope: &Envelope,
+        dek: &Key,
+        now_ms: u64,
+    ) -> Result<(), VaultError> {
+        let vault = envelope.unlock_with_dek(dek)?;
+        let stored_dek = Key::from_bytes(*dek.expose());
+        self.install(envelope, stored_dek, vault, now_ms);
+        Ok(())
+    }
+
+    pub fn lock(&mut self, _now_ms: u64) -> bool {
+        self.clear_session()
+    }
+
+    pub fn enforce_lock(&mut self, now_ms: u64) -> Option<LockOutcome> {
+        if !self.is_unlocked() {
+            return None;
+        }
+        if let Some(since) = self.background_since {
+            if now_ms.saturating_sub(since) >= BACKGROUND_GRACE_MS {
+                return Some(self.lock_with(LockReason::Background));
+            }
+            return None;
+        }
+        if now_ms.saturating_sub(self.last_activity_ms) >= IDLE_LOCK_MS {
+            return Some(self.lock_with(LockReason::Idle));
+        }
+        None
+    }
+
+    pub fn on_background(&mut self, now_ms: u64) -> Option<LockOutcome> {
+        if let Some(outcome) = self.enforce_lock(now_ms) {
+            return Some(outcome);
+        }
+        if self.is_unlocked() {
+            self.secret_grants.clear();
+            if self.background_since.is_none() {
+                self.background_since = Some(now_ms);
+            }
+        }
+        None
+    }
+
+    pub fn on_foreground(&mut self, now_ms: u64) -> Option<LockOutcome> {
+        if !self.is_unlocked() {
+            return None;
+        }
+        if let Some(since) = self.background_since {
+            if now_ms.saturating_sub(since) >= BACKGROUND_GRACE_MS {
+                return Some(self.lock_with(LockReason::Background));
+            }
+            self.background_since = None;
+        }
+        None
+    }
+
+    pub fn touch(&mut self, now_ms: u64) {
+        self.enforce_lock(now_ms);
+        self.touch_activity(now_ms);
+    }
+
+    pub fn list_entries(&mut self, now_ms: u64) -> Result<Vec<EntryMeta>, VaultError> {
+        self.require_unlocked(now_ms)?;
+        let metas = self
+            .vault
+            .as_ref()
+            .ok_or(VaultError::Locked)?
+            .sorted_meta();
+        self.touch_activity(now_ms);
+        Ok(metas)
+    }
+
+    pub fn search_entries(
+        &mut self,
+        query: &str,
+        now_ms: u64,
+    ) -> Result<Vec<EntryMeta>, VaultError> {
+        self.require_unlocked(now_ms)?;
+        let metas = {
+            let vault = self.vault.as_ref().ok_or(VaultError::Locked)?;
+            search_meta(&vault.sorted_meta(), query)
+        };
+        self.touch_activity(now_ms);
+        Ok(metas)
+    }
+
+    pub fn grant_secret(&mut self, id: &str, now_ms: u64) -> Result<(), VaultError> {
+        self.require_unlocked(now_ms)?;
+        let exists = self
+            .vault
+            .as_ref()
+            .ok_or(VaultError::Locked)?
+            .entry(id)
+            .is_some();
+        if !exists {
+            return Err(VaultError::EntryNotFound);
+        }
+        let expires_at = now_ms.saturating_add(REVEAL_GRACE_MS);
+        self.secret_grants.insert(id.to_string(), expires_at);
+        self.touch_activity(now_ms);
+        Ok(())
+    }
+
+    pub fn verify_master_password_and_grant(
+        &mut self,
+        id: &str,
+        password: &str,
+        now_ms: u64,
+    ) -> Result<(), VaultError> {
+        self.require_unlocked(now_ms)?;
+        let matches = {
+            let header = self.envelope.as_ref().ok_or(VaultError::Locked)?;
+            let dek = self.dek.as_ref().ok_or(VaultError::Locked)?;
+            let kek = derive_kek(password, &header.kdf)?;
+            let derived = unwrap_key(&kek, &header.key_wrap)
+                .map_err(|_| VaultError::InvalidCredentials)?;
+            derived.expose() == dek.expose()
+        };
+        if !matches {
+            return Err(VaultError::InvalidCredentials);
+        }
+        self.grant_secret(id, now_ms)
+    }
+
+    pub fn reveal_password(
+        &mut self,
+        id: &str,
+        now_ms: u64,
+    ) -> Result<SecretString, VaultError> {
+        self.require_entry_and_secret(id, now_ms)?;
+        let secret = {
+            let entry = self
+                .vault
+                .as_ref()
+                .and_then(|vault| vault.entry(id))
+                .ok_or(VaultError::EntryNotFound)?;
+            SecretString::from(entry.password.clone())
+        };
+        self.touch_activity(now_ms);
+        Ok(secret)
+    }
+
+    pub fn reveal_notes(&mut self, id: &str, now_ms: u64) -> Result<SecretString, VaultError> {
+        self.require_entry_and_secret(id, now_ms)?;
+        let secret = {
+            let entry = self
+                .vault
+                .as_ref()
+                .and_then(|vault| vault.entry(id))
+                .ok_or(VaultError::EntryNotFound)?;
+            SecretString::from(entry.notes.clone())
+        };
+        self.touch_activity(now_ms);
+        Ok(secret)
+    }
+
+    pub fn username(&mut self, id: &str, now_ms: u64) -> Result<String, VaultError> {
+        self.require_unlocked(now_ms)?;
+        let username = self
+            .vault
+            .as_ref()
+            .and_then(|vault| vault.entry(id))
+            .map(|entry| entry.username.clone())
+            .ok_or(VaultError::EntryNotFound)?;
+        self.touch_activity(now_ms);
+        Ok(username)
+    }
+
+    pub fn password_for_copy(
+        &mut self,
+        id: &str,
+        now_ms: u64,
+    ) -> Result<SecretString, VaultError> {
+        self.reveal_password(id, now_ms)
+    }
+
+    pub fn stage_entry(
+        &mut self,
+        input: EntryInput,
+        now_ms: u64,
+        rng: &mut dyn RandomSource,
+    ) -> Result<(Vault, EntryMeta), VaultError> {
+        self.require_unlocked(now_ms)?;
+        if let Some(id) = input.id.as_deref() {
+            let vault = self.vault.as_ref().ok_or(VaultError::Locked)?;
+            if vault.entry(id).is_none() {
+                return Err(VaultError::EntryNotFound);
+            }
+            if !self.has_secret_grant(id, now_ms) {
+                return Err(VaultError::VerificationRequired);
+            }
+        }
+        let mut staged = self
+            .vault
+            .as_ref()
+            .ok_or(VaultError::Locked)?
+            .clone();
+        let meta = staged.upsert(input, rng)?;
+        self.touch_activity(now_ms);
+        Ok((staged, meta))
+    }
+
+    pub fn stage_delete(&mut self, id: &str, now_ms: u64) -> Result<Vault, VaultError> {
+        self.require_unlocked(now_ms)?;
+        {
+            let vault = self.vault.as_ref().ok_or(VaultError::Locked)?;
+            if vault.entry(id).is_none() {
+                return Err(VaultError::EntryNotFound);
+            }
+        }
+        if !self.has_secret_grant(id, now_ms) {
+            return Err(VaultError::VerificationRequired);
+        }
+        let mut staged = self
+            .vault
+            .as_ref()
+            .ok_or(VaultError::Locked)?
+            .clone();
+        staged.remove(id)?;
+        self.touch_activity(now_ms);
+        Ok(staged)
+    }
+
+    pub fn seal_staged(
+        &mut self,
+        vault: &Vault,
+        now_ms: u64,
+        rng: &mut dyn RandomSource,
+    ) -> Result<Envelope, VaultError> {
+        self.require_unlocked(now_ms)?;
+        let sealed = {
+            let header = self.envelope.as_ref().ok_or(VaultError::Locked)?;
+            let dek = self.dek.as_ref().ok_or(VaultError::Locked)?;
+            header.seal_payload(dek, vault, rng)?
+        };
+        self.touch_activity(now_ms);
+        Ok(sealed)
+    }
+
+    pub fn commit_staged(
+        &mut self,
+        vault: Vault,
+        envelope: Envelope,
+        now_ms: u64,
+    ) -> Result<(), VaultError> {
+        self.require_unlocked(now_ms)?;
+        self.vault = Some(vault);
+        self.envelope = Some(envelope);
+        self.touch_activity(now_ms);
+        Ok(())
+    }
+
+    pub fn note_clipboard_write(&mut self, now_ms: u64) {
+        self.enforce_lock(now_ms);
+        if self.is_unlocked() {
+            self.clipboard_expires_at = Some(now_ms.saturating_add(CLIPBOARD_CLEAR_MS));
+            self.touch_activity(now_ms);
+        }
+    }
+
+    pub fn take_due_clipboard_clear(&mut self, now_ms: u64) -> bool {
+        match self.clipboard_expires_at {
+            Some(expires_at) if now_ms >= expires_at => {
+                self.clipboard_expires_at = None;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    pub fn export_dek_base64(&self) -> Result<SecretString, VaultError> {
+        self.dek
+            .as_ref()
+            .map(Key::to_base64)
+            .ok_or(VaultError::Locked)
+    }
+
+    fn install(&mut self, envelope: &Envelope, dek: Key, vault: Vault, now_ms: u64) {
+        self.envelope = Some(envelope.clone());
+        self.dek = Some(dek);
+        self.vault = Some(vault);
+        self.secret_grants.clear();
+        self.clipboard_expires_at = None;
+        self.background_since = None;
+        self.last_activity_ms = now_ms;
+    }
+
+    fn require_unlocked(&mut self, now_ms: u64) -> Result<(), VaultError> {
+        self.enforce_lock(now_ms);
+        if self.is_unlocked() {
+            Ok(())
+        } else {
+            Err(VaultError::Locked)
+        }
+    }
+
+    fn require_entry_and_secret(&mut self, id: &str, now_ms: u64) -> Result<(), VaultError> {
+        self.require_unlocked(now_ms)?;
+        let exists = self
+            .vault
+            .as_ref()
+            .ok_or(VaultError::Locked)?
+            .entry(id)
+            .is_some();
+        if !exists {
+            return Err(VaultError::EntryNotFound);
+        }
+        if !self.has_secret_grant(id, now_ms) {
+            return Err(VaultError::VerificationRequired);
+        }
+        Ok(())
+    }
+
+    fn has_secret_grant(&self, id: &str, now_ms: u64) -> bool {
+        match self.secret_grants.get(id) {
+            Some(&expires_at) => now_ms < expires_at,
+            None => false,
+        }
+    }
+
+    fn touch_activity(&mut self, now_ms: u64) {
+        if self.is_unlocked() && self.background_since.is_none() {
+            self.last_activity_ms = now_ms;
+        }
+    }
+
+    fn lock_with(&mut self, reason: LockReason) -> LockOutcome {
+        let clipboard_lease_was_active = self.clear_session();
+        LockOutcome {
+            reason,
+            clipboard_lease_was_active,
+        }
+    }
+
+    fn clear_session(&mut self) -> bool {
+        let clipboard_lease_was_active = self.clipboard_expires_at.is_some();
+        self.vault = None;
+        self.dek = None;
+        self.envelope = None;
+        self.secret_grants.clear();
+        self.clipboard_expires_at = None;
+        self.background_since = None;
+        self.last_activity_ms = 0;
+        clipboard_lease_was_active
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use secrecy::ExposeSecret;
+
+    use super::{LockOutcome, LockReason, Session};
+    use crate::constants::{
+        BACKGROUND_GRACE_MS, CLIPBOARD_CLEAR_MS, IDLE_LOCK_MS, KDF_FLOOR_M_KIB, KDF_FLOOR_T,
+        KEY_LEN, NONCE_LEN, REVEAL_GRACE_MS, SCHEMA_VERSION,
+    };
+    use crate::crypto::KdfCost;
+    use crate::envelope::Envelope;
+    use crate::error::VaultError;
+    use crate::key::{FakeRng, Key, key_from_base64};
+    use crate::model::{Entry, EntryInput, EntryMeta, Vault};
+
+    const MASTER: &str = "frasa induk yang benar";
+    const WRONG_MASTER: &str = "frasa induk yang salah";
+
+    fn fast_cost() -> KdfCost {
+        KdfCost {
+            m_cost_kib: KDF_FLOOR_M_KIB,
+            t_cost: KDF_FLOOR_T,
+            p_cost: 1,
+        }
+    }
+
+    fn sample_entries() -> Vec<Entry> {
+        vec![
+            Entry {
+                id: "b".to_string(),
+                title: "Surel".to_string(),
+                username: "sari".to_string(),
+                password: "sandi-surel".to_string(),
+                notes: String::new(),
+            },
+            Entry {
+                id: "a".to_string(),
+                title: "Bank".to_string(),
+                username: "budi".to_string(),
+                password: "sandi-bank".to_string(),
+                notes: "catatan-bank".to_string(),
+            },
+            Entry {
+                id: "c".to_string(),
+                title: "alpha".to_string(),
+                username: "citra".to_string(),
+                password: "sandi-alpha".to_string(),
+                notes: "catatan alpha".to_string(),
+            },
+        ]
+    }
+
+    fn envelope_with_entries() -> Envelope {
+        let (base, dek) =
+            Envelope::create(MASTER, fast_cost(), &mut FakeRng::zeros()).unwrap();
+        let vault = Vault {
+            schema: SCHEMA_VERSION,
+            entries: sample_entries(),
+        };
+        base.seal_payload(&dek, &vault, &mut FakeRng::new([0x5au8; NONCE_LEN]))
+            .unwrap()
+    }
+
+    fn unlocked_session(now_ms: u64) -> Session {
+        let envelope = envelope_with_entries();
+        let mut session = Session::new();
+        session.unlock(&envelope, MASTER, now_ms).unwrap();
+        session
+    }
+
+    fn input(
+        id: Option<&str>,
+        title: &str,
+        username: &str,
+        password: &str,
+        notes: &str,
+    ) -> EntryInput {
+        EntryInput {
+            id: id.map(str::to_string),
+            title: title.to_string(),
+            username: username.to_string(),
+            password: password.to_string(),
+            notes: notes.to_string(),
+        }
+    }
+
+    fn ids(metas: &[EntryMeta]) -> Vec<&str> {
+        metas.iter().map(|meta| meta.id.as_str()).collect()
+    }
+
+    fn outcome(reason: LockReason, clipboard_lease_was_active: bool) -> LockOutcome {
+        LockOutcome {
+            reason,
+            clipboard_lease_was_active,
+        }
+    }
+
+    #[test]
+    fn buka_dengan_kata_sandi_benar_dan_salah() {
+        let envelope = envelope_with_entries();
+        let mut session = Session::new();
+        assert!(!session.is_unlocked());
+        assert_eq!(session.vault_id(), None);
+        assert!(matches!(
+            session.unlock(&envelope, WRONG_MASTER, 0),
+            Err(VaultError::InvalidCredentials)
+        ));
+        assert!(!session.is_unlocked());
+        assert_eq!(session.vault_id(), None);
+        assert_eq!(session.list_entries(0), Err(VaultError::Locked));
+
+        session.unlock(&envelope, MASTER, 1_000).unwrap();
+        assert!(session.is_unlocked());
+        assert_eq!(session.vault_id(), Some(envelope.vault_id.as_str()));
+        assert_eq!(ids(&session.list_entries(1_000).unwrap()), ["c", "a", "b"]);
+    }
+
+    #[test]
+    fn buka_dengan_dek_dan_tolak_dek_salah() {
+        let (envelope, dek) =
+            Envelope::create(MASTER, fast_cost(), &mut FakeRng::zeros()).unwrap();
+        let mut session = Session::new();
+        let wrong = Key::from_bytes([0x99u8; KEY_LEN]);
+        assert_eq!(
+            session.unlock_with_dek(&envelope, &wrong, 0).unwrap_err(),
+            VaultError::InvalidCredentials
+        );
+        assert!(!session.is_unlocked());
+
+        session.unlock_with_dek(&envelope, &dek, 500).unwrap();
+        assert!(session.is_unlocked());
+        assert_eq!(session.vault_id(), Some(envelope.vault_id.as_str()));
+        assert_eq!(
+            session.export_dek_base64().unwrap().expose_secret().len(),
+            44
+        );
+        assert_eq!(session.list_entries(500).unwrap(), Vec::<EntryMeta>::new());
+    }
+
+    #[test]
+    fn unlock_gagal_tidak_mengubah_sesi_yang_sudah_terbuka() {
+        let envelope = envelope_with_entries();
+        let mut session = Session::new();
+        session.unlock(&envelope, MASTER, 0).unwrap();
+        assert_eq!(
+            session.unlock(&envelope, WRONG_MASTER, 100).unwrap_err(),
+            VaultError::InvalidCredentials
+        );
+        assert!(session.is_unlocked());
+        assert_eq!(session.vault_id(), Some(envelope.vault_id.as_str()));
+        assert_eq!(ids(&session.list_entries(100).unwrap()), ["c", "a", "b"]);
+    }
+
+    #[test]
+    fn semua_metode_entri_saat_terkunci_mengembalikan_locked() {
+        let mut session = Session::new();
+        let empty = Vault::empty();
+        let envelope = envelope_with_entries();
+        let mut rng = FakeRng::zeros();
+
+        assert!(!session.is_unlocked());
+        assert_eq!(session.vault_id(), None);
+        assert_eq!(session.list_entries(0), Err(VaultError::Locked));
+        assert_eq!(session.search_entries("bank", 0), Err(VaultError::Locked));
+        assert_eq!(session.grant_secret("a", 0), Err(VaultError::Locked));
+        assert_eq!(
+            session.verify_master_password_and_grant("a", MASTER, 0),
+            Err(VaultError::Locked)
+        );
+        assert!(matches!(
+            session.reveal_password("a", 0),
+            Err(VaultError::Locked)
+        ));
+        assert!(matches!(
+            session.reveal_notes("a", 0),
+            Err(VaultError::Locked)
+        ));
+        assert_eq!(session.username("a", 0), Err(VaultError::Locked));
+        assert!(matches!(
+            session.password_for_copy("a", 0),
+            Err(VaultError::Locked)
+        ));
+        assert_eq!(
+            session.stage_entry(
+                input(None, "Baru", "u", "p", ""),
+                0,
+                &mut rng
+            ),
+            Err(VaultError::Locked)
+        );
+        assert_eq!(
+            session.stage_delete("a", 0),
+            Err(VaultError::Locked)
+        );
+        assert_eq!(
+            session.seal_staged(&empty, 0, &mut rng),
+            Err(VaultError::Locked)
+        );
+        assert_eq!(
+            session.commit_staged(Vault::empty(), envelope.clone(), 0),
+            Err(VaultError::Locked)
+        );
+        assert!(matches!(
+            session.export_dek_base64(),
+            Err(VaultError::Locked)
+        ));
+
+        session.touch(1_000);
+        session.note_clipboard_write(1_000);
+        assert!(!session.take_due_clipboard_clear(1_000 + CLIPBOARD_CLEAR_MS));
+        assert!(!session.lock(2_000));
+        assert_eq!(session.enforce_lock(2_000), None);
+        assert_eq!(session.on_foreground(2_000), None);
+        assert_eq!(session.on_background(2_000), None);
+        assert!(!session.is_unlocked());
+    }
+
+    #[test]
+    fn daftar_terurut_dan_cari_hanya_metadata() {
+        let mut session = unlocked_session(0);
+        let all = session.list_entries(1).unwrap();
+        assert_eq!(ids(&all), ["c", "a", "b"]);
+        assert_eq!(all[0].title, "alpha");
+        assert!(all[0].has_notes);
+        assert_eq!(all[1].username, "budi");
+        assert!(all[1].has_notes);
+        assert_eq!(all[2].title, "Surel");
+        assert!(!all[2].has_notes);
+
+        assert_eq!(
+            ids(&session.search_entries("", 2).unwrap()),
+            ["c", "a", "b"]
+        );
+        assert_eq!(ids(&session.search_entries("bank", 3).unwrap()), ["a"]);
+        assert_eq!(ids(&session.search_entries("surel", 4).unwrap()), ["b"]);
+        assert_eq!(ids(&session.search_entries("citra", 5).unwrap()), ["c"]);
+        assert_eq!(
+            session.search_entries("sandi", 6).unwrap(),
+            Vec::<EntryMeta>::new()
+        );
+        assert_eq!(
+            session.search_entries("catatan", 7).unwrap(),
+            Vec::<EntryMeta>::new()
+        );
+    }
+
+    #[test]
+    fn izin_rahasia_60_detik_tetap_tanpa_perpanjangan() {
+        assert_eq!(REVEAL_GRACE_MS, 60_000);
+        let mut session = unlocked_session(0);
+        session.grant_secret("a", 1_000).unwrap();
+
+        assert_eq!(
+            session.reveal_password("a", 30_000).unwrap().expose_secret(),
+            "sandi-bank"
+        );
+        assert_eq!(
+            session.reveal_notes("a", 30_000).unwrap().expose_secret(),
+            "catatan-bank"
+        );
+        assert_eq!(
+            session.password_for_copy("a", 30_000).unwrap().expose_secret(),
+            "sandi-bank"
+        );
+        assert_eq!(
+            session.reveal_password("a", 60_999).unwrap().expose_secret(),
+            "sandi-bank"
+        );
+        assert!(matches!(
+            session.reveal_password("a", 61_000),
+            Err(VaultError::VerificationRequired)
+        ));
+        assert!(matches!(
+            session.reveal_notes("a", 61_000),
+            Err(VaultError::VerificationRequired)
+        ));
+        assert!(matches!(
+            session.password_for_copy("a", 61_000),
+            Err(VaultError::VerificationRequired)
+        ));
+        assert_eq!(session.username("a", 61_000).unwrap(), "budi");
+    }
+
+    #[test]
+    fn izin_per_entri_tidak_membuka_entri_lain() {
+        let mut session = unlocked_session(0);
+        session.grant_secret("b", 0).unwrap();
+        assert!(matches!(
+            session.reveal_password("a", 1_000),
+            Err(VaultError::VerificationRequired)
+        ));
+        assert_eq!(
+            session.reveal_password("b", 1_000).unwrap().expose_secret(),
+            "sandi-surel"
+        );
+        assert_eq!(
+            session.reveal_notes("b", 1_000).unwrap().expose_secret(),
+            ""
+        );
+        assert_eq!(
+            session.grant_secret("tidak-ada", 2_000),
+            Err(VaultError::EntryNotFound)
+        );
+        assert!(matches!(
+            session.reveal_password("a", 2_000),
+            Err(VaultError::VerificationRequired)
+        ));
+    }
+
+    #[test]
+    fn username_tanpa_izin_dan_password_for_copy_butuh_izin() {
+        let mut session = unlocked_session(0);
+        assert_eq!(session.username("a", 1_000).unwrap(), "budi");
+        assert!(matches!(
+            session.password_for_copy("a", 1_000),
+            Err(VaultError::VerificationRequired)
+        ));
+        assert!(matches!(
+            session.reveal_password("a", 1_000),
+            Err(VaultError::VerificationRequired)
+        ));
+        assert!(matches!(
+            session.reveal_notes("a", 1_000),
+            Err(VaultError::VerificationRequired)
+        ));
+        assert_eq!(
+            session.username("tidak-ada", 1_000),
+            Err(VaultError::EntryNotFound)
+        );
+        assert_eq!(
+            session.grant_secret("tidak-ada", 1_000),
+            Err(VaultError::EntryNotFound)
+        );
+
+        session.grant_secret("a", 1_000).unwrap();
+        assert_eq!(
+            session.password_for_copy("a", 2_000).unwrap().expose_secret(),
+            "sandi-bank"
+        );
+    }
+
+    #[test]
+    fn reveal_entri_tak_ada_mengembalikan_entry_not_found() {
+        let mut session = unlocked_session(0);
+        assert!(matches!(
+            session.reveal_password("tidak-ada", 1_000),
+            Err(VaultError::EntryNotFound)
+        ));
+        assert!(matches!(
+            session.reveal_notes("tidak-ada", 1_000),
+            Err(VaultError::EntryNotFound)
+        ));
+        assert!(matches!(
+            session.password_for_copy("tidak-ada", 1_000),
+            Err(VaultError::EntryNotFound)
+        ));
+        assert!(matches!(
+            session.reveal_password("a", 1_000),
+            Err(VaultError::VerificationRequired)
+        ));
+    }
+
+    #[test]
+    fn verifikasi_kata_sandi_induk_salah_ditolak_tanpa_izin() {
+        let mut session = unlocked_session(0);
+        assert_eq!(
+            session.verify_master_password_and_grant("a", WRONG_MASTER, 1_000),
+            Err(VaultError::InvalidCredentials)
+        );
+        assert_eq!(
+            session.verify_master_password_and_grant("tidak-ada", WRONG_MASTER, 1_000),
+            Err(VaultError::InvalidCredentials)
+        );
+        assert!(matches!(
+            session.reveal_password("a", 2_000),
+            Err(VaultError::VerificationRequired)
+        ));
+        // Kegagalan tidak menggeser aktivitas terakhir.
+        assert_eq!(session.enforce_lock(119_999), None);
+        assert_eq!(
+            session.enforce_lock(120_000),
+            Some(outcome(LockReason::Idle, false))
+        );
+    }
+
+    #[test]
+    fn verifikasi_kata_sandi_induk_benar_memberi_izin_60_detik() {
+        let mut session = unlocked_session(0);
+        assert_eq!(
+            session.verify_master_password_and_grant("tidak-ada", MASTER, 1_000),
+            Err(VaultError::EntryNotFound)
+        );
+        assert!(matches!(
+            session.reveal_password("a", 2_000),
+            Err(VaultError::VerificationRequired)
+        ));
+
+        session
+            .verify_master_password_and_grant("a", MASTER, 3_000)
+            .unwrap();
+        assert_eq!(
+            session.reveal_password("a", 62_999).unwrap().expose_secret(),
+            "sandi-bank"
+        );
+        assert!(matches!(
+            session.reveal_password("a", 63_000),
+            Err(VaultError::VerificationRequired)
+        ));
+    }
+
+    #[test]
+    fn kunci_diam_pada_tepat_120_detik() {
+        assert_eq!(IDLE_LOCK_MS, 120_000);
+        let mut session = unlocked_session(0);
+        assert_eq!(session.enforce_lock(119_999), None);
+        assert_eq!(
+            session.enforce_lock(120_000),
+            Some(outcome(LockReason::Idle, false))
+        );
+        assert_eq!(session.list_entries(120_000), Err(VaultError::Locked));
+        assert!(!session.is_unlocked());
+        assert_eq!(session.vault_id(), None);
+        assert!(matches!(
+            session.export_dek_base64(),
+            Err(VaultError::Locked)
+        ));
+    }
+
+    #[test]
+    fn metode_sukses_menggeser_batas_diam() {
+        let mut session = unlocked_session(0);
+        assert!(session.list_entries(119_999).is_ok());
+        assert_eq!(session.enforce_lock(239_998), None);
+        assert_eq!(
+            session.enforce_lock(239_999),
+            Some(outcome(LockReason::Idle, false))
+        );
+    }
+
+    #[test]
+    fn touch_menggeser_batas_diam() {
+        let mut session = unlocked_session(0);
+        session.touch(100_000);
+        assert_eq!(session.enforce_lock(219_999), None);
+        assert_eq!(
+            session.enforce_lock(220_000),
+            Some(outcome(LockReason::Idle, false))
+        );
+    }
+
+    #[test]
+    fn latar_menghapus_izin_dan_kembali_sebelum_30_detik_tetap_terbuka() {
+        assert_eq!(BACKGROUND_GRACE_MS, 30_000);
+        let mut session = unlocked_session(0);
+        session.grant_secret("a", 1_000).unwrap();
+        assert_eq!(session.on_background(10_000), None);
+        assert!(matches!(
+            session.reveal_password("a", 20_000),
+            Err(VaultError::VerificationRequired)
+        ));
+        assert_eq!(session.enforce_lock(39_999), None);
+        assert_eq!(session.on_foreground(39_999), None);
+        assert!(session.is_unlocked());
+        assert!(matches!(
+            session.reveal_password("a", 39_999),
+            Err(VaultError::VerificationRequired)
+        ));
+    }
+
+    #[test]
+    fn latar_tepat_30_detik_mengunci_saat_kembali() {
+        let mut session = unlocked_session(0);
+        assert_eq!(session.on_background(10_000), None);
+        assert_eq!(
+            session.on_foreground(40_000),
+            Some(outcome(LockReason::Background, false))
+        );
+        assert!(!session.is_unlocked());
+        assert_eq!(session.list_entries(40_000), Err(VaultError::Locked));
+        assert_eq!(session.on_foreground(41_000), None);
+    }
+
+    #[test]
+    fn on_background_tidak_mereset_timer_latar() {
+        let mut session = unlocked_session(0);
+        assert_eq!(session.on_background(10_000), None);
+        assert_eq!(session.on_background(20_000), None);
+        assert_eq!(
+            session.on_foreground(40_000),
+            Some(outcome(LockReason::Background, false))
+        );
+        assert!(!session.is_unlocked());
+    }
+
+    #[test]
+    fn on_foreground_membawa_status_sewa_papan_klip() {
+        let mut session = unlocked_session(0);
+        session.note_clipboard_write(5_000);
+        assert_eq!(session.on_background(10_000), None);
+        assert_eq!(
+            session.on_foreground(40_000),
+            Some(outcome(LockReason::Background, true))
+        );
+        assert!(!session.take_due_clipboard_clear(40_000));
+    }
+
+    #[test]
+    fn on_background_saat_diam_sudah_lewat_mengembalikan_idle() {
+        let mut session = unlocked_session(0);
+        assert_eq!(
+            session.on_background(120_000),
+            Some(outcome(LockReason::Idle, false))
+        );
+        assert!(!session.is_unlocked());
+
+        let mut with_lease = unlocked_session(0);
+        with_lease.note_clipboard_write(1_000);
+        assert_eq!(
+            with_lease.on_background(121_000),
+            Some(outcome(LockReason::Idle, true))
+        );
+        assert!(!with_lease.is_unlocked());
+        assert!(!with_lease.take_due_clipboard_clear(121_000));
+    }
+
+    #[test]
+    fn jam_mundur_tidak_mengunci() {
+        let mut session = unlocked_session(1_000_000);
+        assert_eq!(session.enforce_lock(500_000), None);
+        assert!(session.is_unlocked());
+        assert_eq!(session.enforce_lock(999_999), None);
+        assert!(session.is_unlocked());
+    }
+
+    #[test]
+    fn sewa_papan_klip_20_detik_dan_penggeseran_kedaluwarsa() {
+        assert_eq!(CLIPBOARD_CLEAR_MS, 20_000);
+        let mut session = unlocked_session(0);
+        session.note_clipboard_write(1_000);
+        assert!(!session.take_due_clipboard_clear(20_999));
+        assert!(session.take_due_clipboard_clear(21_000));
+        assert!(!session.take_due_clipboard_clear(21_001));
+
+        let mut shifted = unlocked_session(0);
+        shifted.note_clipboard_write(1_000);
+        shifted.note_clipboard_write(5_000);
+        assert!(!shifted.take_due_clipboard_clear(24_999));
+        assert!(shifted.take_due_clipboard_clear(25_000));
+        assert!(!shifted.take_due_clipboard_clear(25_000));
+    }
+
+    #[test]
+    fn note_papan_klip_memperbarui_aktivitas_dan_kunci_idle_membawa_sewa() {
+        let mut session = unlocked_session(0);
+        session.note_clipboard_write(100_000);
+        assert_eq!(session.enforce_lock(219_999), None);
+        assert_eq!(
+            session.enforce_lock(220_000),
+            Some(outcome(LockReason::Idle, true))
+        );
+        assert!(!session.take_due_clipboard_clear(220_000));
+        assert!(matches!(
+            session.export_dek_base64(),
+            Err(VaultError::Locked)
+        ));
+    }
+
+    #[test]
+    fn note_papan_klip_di_latar_tidak_menggeser_aktivitas() {
+        let mut session = unlocked_session(0);
+        assert_eq!(session.on_background(10_000), None);
+        session.note_clipboard_write(20_000);
+        assert_eq!(session.on_foreground(30_000), None);
+        assert_eq!(
+            session.enforce_lock(120_000),
+            Some(outcome(LockReason::Idle, true))
+        );
+    }
+
+    #[test]
+    fn lock_mengembalikan_status_sewa_dan_membuang_sesi() {
+        let mut session = unlocked_session(0);
+        session.note_clipboard_write(1_000);
+        assert!(session.lock(2_000));
+        assert!(!session.is_unlocked());
+        assert!(!session.take_due_clipboard_clear(u64::MAX));
+        assert!(!session.lock(3_000));
+
+        let mut session = unlocked_session(0);
+        session.note_clipboard_write(1_000);
+        assert!(session.take_due_clipboard_clear(21_000));
+        assert!(!session.lock(22_000));
+
+        let mut session = unlocked_session(0);
+        assert!(!session.lock(0));
+    }
+
+    #[test]
+    fn export_dek_base64_cocok_dengan_dek_envelope_lalu_locked_setelah_lock() {
+        let (envelope, dek) =
+            Envelope::create(MASTER, fast_cost(), &mut FakeRng::zeros()).unwrap();
+        let mut session = Session::new();
+        assert!(matches!(
+            session.export_dek_base64(),
+            Err(VaultError::Locked)
+        ));
+        session.unlock(&envelope, MASTER, 0).unwrap();
+
+        let exported = session.export_dek_base64().unwrap();
+        assert_eq!(exported.expose_secret().len(), 44);
+        assert!(exported.expose_secret().is_ascii());
+        let decoded = key_from_base64(exported.expose_secret()).unwrap();
+        assert_eq!(decoded.expose(), dek.expose());
+        let expected = dek.to_base64();
+        assert_eq!(exported.expose_secret(), expected.expose_secret());
+
+        assert!(!session.lock(1_000));
+        assert!(matches!(
+            session.export_dek_base64(),
+            Err(VaultError::Locked)
+        ));
+        assert_eq!(session.list_entries(1_000), Err(VaultError::Locked));
+    }
+
+    #[test]
+    fn unlock_ulang_mereset_izin_sewa_dan_timer_latar() {
+        let envelope = envelope_with_entries();
+        let mut session = Session::new();
+        session.unlock(&envelope, MASTER, 0).unwrap();
+        session.grant_secret("a", 1_000).unwrap();
+        session.note_clipboard_write(2_000);
+        assert_eq!(session.on_background(10_000), None);
+
+        session.unlock(&envelope, MASTER, 20_000).unwrap();
+        assert!(session.is_unlocked());
+        assert!(matches!(
+            session.reveal_password("a", 20_001),
+            Err(VaultError::VerificationRequired)
+        ));
+        assert_eq!(session.enforce_lock(49_999), None);
+        assert!(session.is_unlocked());
+        assert!(!session.take_due_clipboard_clear(100_000));
+        assert_eq!(
+            session.enforce_lock(140_000),
+            Some(outcome(LockReason::Idle, false))
+        );
+    }
+
+    #[test]
+    fn stage_entry_id_baru_tanpa_izin() {
+        let mut session = unlocked_session(0);
+        let mut rng = FakeRng::new(vec![0x11u8; 16]);
+        let (staged, meta) = session
+            .stage_entry(
+                input(None, "  Baru  ", " anu ", "sandi-baru", "catatan"),
+                1_000,
+                &mut rng,
+            )
+            .unwrap();
+        assert_eq!(meta.id, "11".repeat(16));
+        assert_eq!(meta.title, "Baru");
+        assert_eq!(meta.username, "anu");
+        assert!(meta.has_notes);
+        assert_eq!(staged.entry(&meta.id).unwrap().title, "Baru");
+        assert_eq!(staged.entries.len(), 4);
+        assert_eq!(staged.entry("a").unwrap().title, "Bank");
+        assert_eq!(ids(&session.list_entries(1_000).unwrap()), ["c", "a", "b"]);
+    }
+
+    #[test]
+    fn stage_entry_id_lama_cek_tak_ada_lalu_izin() {
+        let mut session = unlocked_session(0);
+        let mut rng = FakeRng::zeros();
+
+        assert_eq!(
+            session.stage_entry(
+                input(Some("tidak-ada"), "Baru", "u", "p", ""),
+                1_000,
+                &mut rng,
+            ),
+            Err(VaultError::EntryNotFound)
+        );
+        assert_eq!(
+            session.stage_entry(
+                input(Some("a"), "Bank Baru", "budi2", "sandi2", "catatan2"),
+                1_000,
+                &mut rng,
+            ),
+            Err(VaultError::VerificationRequired)
+        );
+        assert_eq!(ids(&session.list_entries(1_000).unwrap()), ["c", "a", "b"]);
+
+        session.grant_secret("a", 2_000).unwrap();
+        let (staged, meta) = session
+            .stage_entry(
+                input(Some("a"), "Bank Baru", "budi2", "sandi2", "catatan2"),
+                3_000,
+                &mut rng,
+            )
+            .unwrap();
+        assert_eq!(meta.id, "a");
+        assert_eq!(meta.title, "Bank Baru");
+        assert_eq!(meta.username, "budi2");
+        assert_eq!(staged.entry("a").unwrap().password, "sandi2");
+        assert_eq!(staged.entries.len(), 3);
+        assert_eq!(session.list_entries(3_000).unwrap()[1].title, "Bank");
+    }
+
+    #[test]
+    fn stage_delete_cek_tak_ada_lalu_izin() {
+        let mut session = unlocked_session(0);
+        assert_eq!(
+            session.stage_delete("tidak-ada", 1_000),
+            Err(VaultError::EntryNotFound)
+        );
+        assert_eq!(
+            session.stage_delete("a", 1_000),
+            Err(VaultError::VerificationRequired)
+        );
+        assert_eq!(ids(&session.list_entries(1_000).unwrap()), ["c", "a", "b"]);
+
+        session.grant_secret("a", 2_000).unwrap();
+        let staged = session.stage_delete("a", 3_000).unwrap();
+        assert!(staged.entry("a").is_none());
+        assert_eq!(staged.entries.len(), 2);
+        assert!(staged.entry("b").is_some());
+        assert!(staged.entry("c").is_some());
+        assert_eq!(ids(&session.list_entries(3_000).unwrap()), ["c", "a", "b"]);
+    }
+
+    #[test]
+    fn seal_staged_menghasilkan_envelope_baru_lalu_commit_mengganti_daftar() {
+        let envelope = envelope_with_entries();
+        let mut session = Session::new();
+        session.unlock(&envelope, MASTER, 0).unwrap();
+
+        let mut id_rng = FakeRng::new(vec![0x22u8; 16]);
+        let (staged, meta) = session
+            .stage_entry(
+                input(None, "Baru", "ani", "sandi-ani", "catatan ani"),
+                1_000,
+                &mut id_rng,
+            )
+            .unwrap();
+
+        let mut seal_rng = FakeRng::new([0x77u8; NONCE_LEN]);
+        let sealed = session.seal_staged(&staged, 2_000, &mut seal_rng).unwrap();
+        assert_ne!(sealed, envelope);
+        assert_eq!(sealed.format, envelope.format);
+        assert_eq!(sealed.vault_id, envelope.vault_id);
+        assert_eq!(sealed.kdf, envelope.kdf);
+        assert_eq!(sealed.key_wrap, envelope.key_wrap);
+        assert_ne!(sealed.payload, envelope.payload);
+
+        let exported = session.export_dek_base64().unwrap();
+        let dek = key_from_base64(exported.expose_secret()).unwrap();
+        assert_eq!(sealed.unlock_with_dek(&dek).unwrap(), staged);
+        assert_eq!(sealed.unlock(MASTER).unwrap().0, staged);
+        assert_eq!(envelope.unlock(MASTER).unwrap().0.entries.len(), 3);
+
+        assert_eq!(ids(&session.list_entries(2_000).unwrap()), ["c", "a", "b"]);
+        assert_eq!(session.vault_id(), Some(envelope.vault_id.as_str()));
+
+        session
+            .commit_staged(staged.clone(), sealed.clone(), 3_000)
+            .unwrap();
+        let list = session.list_entries(3_000).unwrap();
+        assert_eq!(list.len(), 4);
+        assert!(list.iter().any(|item| item.id == meta.id && item.title == "Baru"));
+        assert_eq!(session.vault_id(), Some(envelope.vault_id.as_str()));
+
+        let mut reopened = Session::new();
+        reopened.unlock(&sealed, MASTER, 0).unwrap();
+        let reopened_list = reopened.list_entries(0).unwrap();
+        assert_eq!(reopened_list.len(), 4);
+        assert!(
+            reopened_list
+                .iter()
+                .any(|item| item.id == meta.id && item.title == "Baru")
+        );
+    }
+
+    #[test]
+    fn commit_staged_saat_terkunci_atau_diam_lewat_mengembalikan_locked() {
+        let envelope = envelope_with_entries();
+        let mut session = Session::new();
+        assert_eq!(
+            session.commit_staged(Vault::empty(), envelope.clone(), 0),
+            Err(VaultError::Locked)
+        );
+
+        let mut session = unlocked_session(0);
+        assert_eq!(
+            session.commit_staged(Vault::empty(), envelope.clone(), 120_000),
+            Err(VaultError::Locked)
+        );
+        assert!(!session.is_unlocked());
+
+        let mut session = unlocked_session(0);
+        session.lock(1_000);
+        assert_eq!(
+            session.commit_staged(Vault::empty(), envelope, 2_000),
+            Err(VaultError::Locked)
+        );
+    }
+}
