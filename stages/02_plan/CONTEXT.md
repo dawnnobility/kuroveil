@@ -1,9 +1,9 @@
 # 02_plan — rencana implementasi dari desain
 
-One job: mengubah design doc fase Android menjadi rencana implementasi bertugas kecil yang bisa dieksekusi tanpa menebak.
+One job: mengubah design doc fase alur harian, isi brankas, dan cadangan menjadi rencana implementasi bertugas kecil yang bisa dieksekusi tanpa menebak.
 
 ## Inputs
-- Working (this run): `../../docs/superpowers/specs/2026-12-28-kuroveil-android-design.md`
+- Working (this run): `../../docs/superpowers/specs/2026-12-29-kuroveil-alur-harian-design.md`
 - Reference (every run): `../../_shared/stack.md`
 - Reference (every run): `../../GLOSSARY.md`
 
@@ -16,7 +16,7 @@ Do NOT load: kode proyek `pemula/` lain, keluaran tahap lain, percakapan lama.
 4. Minta pengguna meninjau rencana dan memilih cara eksekusi; setelah design doc dan rencana `approved`, `03_build` dan `04_release` sudah tersedia.
 
 ## Outputs
-- `2026-12-28-kuroveil-android.md` -> `docs/superpowers/plans/`
+- `2026-12-29-kuroveil-alur-harian.md` -> `docs/superpowers/plans/`
 
 ## Check
-Pengguna membaca dan menyetujui rencana; frontmatter `status` di `docs/superpowers/plans/2026-12-28-kuroveil-android.md` berubah menjadi `approved`, dan `python -I _tools/links.py` hijau. Check oleh manusia, jadi tidak perlu `check.md`.
+Pengguna membaca dan menyetujui rencana; frontmatter `status` di `docs/superpowers/plans/2026-12-29-kuroveil-alur-harian.md` berubah menjadi `approved`, dan `python -I _tools/links.py` hijau. Check oleh manusia, jadi tidak perlu `check.md`.

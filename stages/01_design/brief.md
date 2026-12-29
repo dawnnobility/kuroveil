@@ -26,3 +26,11 @@ Catatan permintaan dan batasan dari percakapan sebelum desain ditulis. Fakta di 
 - Biaya Rp0: hanya tool gratis dan paket gratis Cloudflare untuk fase web nanti.
 - UI dan dokumen berbahasa Indonesia; identifier kode berbahasa Inggris.
 - Belum menulis kode pada tahap desain dan perencanaan ini.
+
+## Permintaan 29 Des 2026
+
+- Kerjakan seluruh saran alur harian, isi brankas yang masih dangkal, dan cadangan; tutup juga sisa fase. Web dan WASM nanti.
+- Alur harian: isi otomatis Android untuk Login, impor CSV/Bitwarden JSON, buka situs dari detail entri.
+- Isi brankas: jenis entri Login/Kartu/Catatan, tag, riwayat kata sandi, pencarian tag, buku periksa `no2fa`.
+- Cadangan: uji cadangan, pulihkan dengan mode ganti/gabung, pengingat cadangan.
+- Batas: tanpa izin `INTERNET`, tanpa kamera/QR, tanpa kriptografi sendiri, tanpa pemulihan kata sandi induk, tanpa ekstensi browser; dependensi baru hanya `jni` untuk target Android. Autofill hanya API 26+.
