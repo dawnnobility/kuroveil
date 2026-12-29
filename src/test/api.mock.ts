@@ -38,11 +38,21 @@ const DEFAULTS: ApiResults = {
     hasNotes: false,
     url: "",
     favorite: false,
+    hasTotp: false,
+    updatedAt: null,
   },
   deleteEntry: undefined,
   generatePassword: "Aa1!Aa1!Aa1!Aa1!Aa1!",
   generatePassphrase: "kata-kata-enam-kata-acak-sekali",
   copyGenerated: undefined,
+  entryTotp: { code: "000000", secondsRemaining: 30 },
+  healthReport: { total: 0, weak: [], reused: [], stale: [] },
+  lockSettings: { idleLockMs: 120_000, backgroundGraceMs: 30_000 },
+  saveSettings: { idleLockMs: 120_000, backgroundGraceMs: 30_000 },
+  changeMasterPassword: undefined,
+  exportBackup: null,
+  pickBackup: null,
+  restoreBackup: DEFAULT_STATUS,
 };
 
 export function installApiMock(overrides: Partial<VaultApi> = {}): ApiMock {

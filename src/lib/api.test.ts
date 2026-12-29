@@ -7,6 +7,12 @@ import {
   type VaultApi,
 } from "./api";
 import {
+  BACKGROUND_GRACE_CHOICES_MS,
+  DEFAULT_BACKGROUND_GRACE_MS,
+  DEFAULT_IDLE_LOCK_MS,
+  DEFAULT_TOTP_ALGORITHM,
+  DEFAULT_TOTP_DIGITS,
+  IDLE_LOCK_CHOICES_MS,
   MASTER_PASSWORD_MAX_LEN,
   MASTER_PASSWORD_MIN_LEN,
   NOTES_MAX_LEN,
@@ -20,10 +26,20 @@ import {
   SESSION_POLL_MS,
   TITLE_MAX_LEN,
   TOAST_MS,
+  TOTP_ALGORITHMS,
+  TOTP_DIGITS,
+  TOTP_PERIOD_SECONDS,
+  TOTP_SECRET_MAX_BYTES,
+  TOTP_SECRET_MIN_BYTES,
   TOUCH_THROTTLE_MS,
   USERNAME_MAX_LEN,
 } from "./constants";
-import { PASSWORD_DEFAULTS, type EntryInput, type PasswordOptions } from "./types";
+import {
+  PASSWORD_DEFAULTS,
+  type EntryInput,
+  type PasswordOptions,
+  type VaultSettings,
+} from "./types";
 import { installApiMock, type ApiMock } from "../test/api.mock";
 
 type InvokeFn = Parameters<typeof createTauriApi>[0];
@@ -42,6 +58,7 @@ const sampleInput: EntryInput = {
   notes: "catatan",
   url: "https://bank.contoh.id",
   favorite: true,
+  totp: { action: "keep" },
 };
 
 const sampleOptions: PasswordOptions = {
@@ -50,6 +67,11 @@ const sampleOptions: PasswordOptions = {
   uppercase: false,
   digits: true,
   symbols: false,
+};
+
+const sampleSettings: VaultSettings = {
+  idleLockMs: 120_000,
+  backgroundGraceMs: 30_000,
 };
 
 interface CallCase {
@@ -131,13 +153,13 @@ const callCases: CallCase[] = [
   {
     name: "listEntries",
     command: "entries_list",
-    args: TIDAK,
+    args: { filter: "all", sort: "titleAsc" },
     run: (client) => client.listEntries(),
   },
   {
     name: "searchEntries",
     command: "entries_search",
-    args: { query: "bank" },
+    args: { query: "bank", filter: "all", sort: "titleAsc" },
     run: (client) => client.searchEntries("bank"),
   },
   {
@@ -194,12 +216,68 @@ const callCases: CallCase[] = [
     args: { text: "rahasia-baru" },
     run: (client) => client.copyGenerated("rahasia-baru"),
   },
+  {
+    name: "entryTotp",
+    command: "entry_totp",
+    args: { entryId: "entri-1" },
+    run: (client) => client.entryTotp("entri-1"),
+  },
+  {
+    name: "healthReport",
+    command: "vault_health",
+    args: TIDAK,
+    run: (client) => client.healthReport(),
+  },
+  {
+    name: "lockSettings",
+    command: "vault_lock_settings",
+    args: TIDAK,
+    run: (client) => client.lockSettings(),
+  },
+  {
+    name: "saveSettings",
+    command: "vault_set_settings",
+    args: { settings: sampleSettings },
+    run: (client) => client.saveSettings(sampleSettings),
+  },
+  {
+    name: "changeMasterPassword",
+    command: "vault_change_master_password",
+    args: {
+      currentPassword: "sandi-lama",
+      newPassword: "sandi-baru-sekali",
+    },
+    run: (client) =>
+      client.changeMasterPassword("sandi-lama", "sandi-baru-sekali"),
+  },
+  {
+    name: "exportBackup",
+    command: "vault_export_backup",
+    args: {
+      masterPassword: "kata sandi induk",
+      fileName: "kuroveil-cadangan-20261229.json",
+    },
+    run: (client) =>
+      client.exportBackup("kata sandi induk", "kuroveil-cadangan-20261229.json"),
+  },
+  {
+    name: "pickBackup",
+    command: "vault_pick_backup",
+    args: TIDAK,
+    run: (client) => client.pickBackup(),
+  },
+  {
+    name: "restoreBackup",
+    command: "vault_restore_backup",
+    args: { backupJson: "{}", masterPassword: "kata sandi induk" },
+    run: (client) => client.restoreBackup("{}", "kata sandi induk"),
+  },
 ];
 
 describe("createTauriApi", () => {
-  it("memetakan 22 metode ke nama perintah dan argumen camelCase", async () => {
-    expect(callCases).toHaveLength(22);
-    expect(new Set(callCases.map((c) => c.name)).size).toBe(22);
+  it("memetakan 30 metode ke nama perintah dan argumen camelCase", async () => {
+    expect(callCases).toHaveLength(30);
+    expect(new Set(callCases.map((c) => c.name)).size).toBe(30);
 
     for (const testCase of callCases) {
       const { fakeInvoke, tauri } = fakeTauri();
@@ -217,6 +295,23 @@ describe("createTauriApi", () => {
     }
   });
 
+  it("meneruskan filter dan urutan yang dipilih", async () => {
+    const { fakeInvoke, tauri } = fakeTauri();
+
+    await tauri.listEntries("favorite", "updatedDesc");
+    expect(fakeInvoke).toHaveBeenLastCalledWith("entries_list", {
+      filter: "favorite",
+      sort: "updatedDesc",
+    });
+
+    await tauri.searchEntries("bank", "favorite", "titleDesc");
+    expect(fakeInvoke).toHaveBeenLastCalledWith("entries_search", {
+      query: "bank",
+      filter: "favorite",
+      sort: "titleDesc",
+    });
+  });
+
   it("meneruskan nilai hasil invoke apa adanya", async () => {
     const fakeInvoke = vi.fn(async (cmd: string) => {
       if (cmd === "vault_status") {
@@ -224,6 +319,10 @@ describe("createTauriApi", () => {
       }
       if (cmd === "entry_reveal") return "rahasia";
       if (cmd === "entries_list") return [];
+      if (cmd === "entry_totp") return { code: "123456", secondsRemaining: 17 };
+      if (cmd === "vault_health") {
+        return { total: 3, weak: [], reused: [], stale: [] };
+      }
       return undefined;
     });
     const tauri = createTauriApi(fakeInvoke as unknown as InvokeFn);
@@ -235,6 +334,16 @@ describe("createTauriApi", () => {
     });
     await expect(tauri.reveal("a", "password")).resolves.toBe("rahasia");
     await expect(tauri.listEntries()).resolves.toEqual([]);
+    await expect(tauri.entryTotp("a")).resolves.toEqual({
+      code: "123456",
+      secondsRemaining: 17,
+    });
+    await expect(tauri.healthReport()).resolves.toEqual({
+      total: 3,
+      weak: [],
+      reused: [],
+      stale: [],
+    });
   });
 
   it("membungkus penolakan menjadi ApiError dengan kode dan pesan dari Rust", async () => {
@@ -249,6 +358,21 @@ describe("createTauriApi", () => {
     expect(error).toBeInstanceOf(Error);
     expect(error.code).toBe("VERIFICATION_REQUIRED");
     expect(error.message).toBe("Verifikasi sidik jari diperlukan.");
+    expect(error.retryAfterSeconds).toBeNull();
+  });
+
+  it("membawa retryAfterSeconds dari penolakan TOO_MANY_ATTEMPTS", async () => {
+    const { fakeInvoke, tauri } = fakeTauri();
+    fakeInvoke.mockRejectedValueOnce({
+      code: "TOO_MANY_ATTEMPTS",
+      message: "Terlalu banyak percobaan. Coba lagi dalam 8 detik.",
+      retryAfterSeconds: 8,
+    });
+
+    const error = await tauri.unlock("sandi").catch((e) => e);
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error.code).toBe("TOO_MANY_ATTEMPTS");
+    expect(error.retryAfterSeconds).toBe(8);
   });
 
   it("membungkus penolakan Error menjadi UNKNOWN dengan pesan aslinya", async () => {
@@ -271,7 +395,7 @@ describe("createTauriApi", () => {
     expect(error.message).toBe("Terjadi kesalahan internal.");
   });
 
-  it("semua 21 metode membungkus penolakan menjadi ApiError", async () => {
+  it("semua 30 metode membungkus penolakan menjadi ApiError", async () => {
     for (const testCase of callCases) {
       const { fakeInvoke, tauri } = fakeTauri();
       fakeInvoke.mockRejectedValueOnce({
@@ -296,6 +420,52 @@ describe("normalizeError", () => {
     expect(error.name).toBe("ApiError");
     expect(error.code).toBe("ENTRY_NOT_FOUND");
     expect(error.message).toBe("Entri tidak ditemukan.");
+    expect(error.retryAfterSeconds).toBeNull();
+  });
+
+  it("menerima kode baru untuk cadangan dan jeda percobaan", () => {
+    for (const code of [
+      "INVALID_BACKUP",
+      "TOO_MANY_ATTEMPTS",
+      "BACKUP_WRITE_FAILED",
+      "BACKUP_READ_FAILED",
+    ] as const) {
+      const error = normalizeError({ code, message: "pesan" });
+      expect(error.code).toBe(code);
+    }
+  });
+
+  it("membulatkan retryAfterSeconds ke atas dan menolak nilai tidak sah", () => {
+    expect(
+      normalizeError({ code: "TOO_MANY_ATTEMPTS", message: "m", retryAfterSeconds: 4 })
+        .retryAfterSeconds,
+    ).toBe(4);
+    expect(
+      normalizeError({
+        code: "TOO_MANY_ATTEMPTS",
+        message: "m",
+        retryAfterSeconds: 2.1,
+      }).retryAfterSeconds,
+    ).toBe(3);
+    for (const value of [0, -3, Number.NaN, Number.POSITIVE_INFINITY, "5", null]) {
+      expect(
+        normalizeError({
+          code: "TOO_MANY_ATTEMPTS",
+          message: "m",
+          retryAfterSeconds: value,
+        }).retryAfterSeconds,
+      ).toBeNull();
+    }
+  });
+
+  it("mengabaikan retryAfterSeconds untuk kode selain TOO_MANY_ATTEMPTS", () => {
+    const error = normalizeError({
+      code: "LOCKED",
+      message: "Brankas terkunci.",
+      retryAfterSeconds: 5,
+    });
+    expect(error.code).toBe("LOCKED");
+    expect(error.retryAfterSeconds).toBeNull();
   });
 
   it("memetakan Error menjadi UNKNOWN dengan pesan aslinya", () => {
@@ -346,6 +516,24 @@ describe("konstanta", () => {
     expect(NOTES_MAX_LEN).toBe(10_000);
   });
 
+  it("pilihan kunci otomatis dan TOTP sama dengan vault-core", () => {
+    expect([...IDLE_LOCK_CHOICES_MS]).toEqual([
+      30_000, 60_000, 120_000, 300_000, 900_000,
+    ]);
+    expect([...BACKGROUND_GRACE_CHOICES_MS]).toEqual([
+      15_000, 30_000, 60_000, 300_000,
+    ]);
+    expect(DEFAULT_IDLE_LOCK_MS).toBe(120_000);
+    expect(DEFAULT_BACKGROUND_GRACE_MS).toBe(30_000);
+    expect([...TOTP_ALGORITHMS]).toEqual(["SHA1", "SHA256", "SHA512"]);
+    expect([...TOTP_DIGITS]).toEqual([6, 8]);
+    expect(TOTP_PERIOD_SECONDS).toBe(30);
+    expect(DEFAULT_TOTP_ALGORITHM).toBe("SHA1");
+    expect(DEFAULT_TOTP_DIGITS).toBe(6);
+    expect(TOTP_SECRET_MIN_BYTES).toBe(10);
+    expect(TOTP_SECRET_MAX_BYTES).toBe(80);
+  });
+
   it("PASSWORD_DEFAULTS memakai panjang 20 dan semua kelas aktif", () => {
     expect(PASSWORD_DEFAULTS).toEqual({
       length: 20,
@@ -363,7 +551,7 @@ describe("installApiMock", () => {
     vi.restoreAllMocks();
   });
 
-  it("memasang spy untuk semua 21 metode dengan nilai default", async () => {
+  it("memasang spy untuk semua 30 metode dengan nilai default", async () => {
     const mock: ApiMock = installApiMock();
     expect(Object.keys(mock).sort()).toEqual(
       callCases.map((c) => c.name).sort(),
@@ -374,6 +562,7 @@ describe("installApiMock", () => {
       unlocked: false,
       biometricUnlock: false,
     };
+    const settingsDefault = { idleLockMs: 120_000, backgroundGraceMs: 30_000 };
     await expect(api.status()).resolves.toEqual(statusDefault);
     await expect(api.createVault("sandi")).resolves.toEqual(statusDefault);
     await expect(api.unlock("sandi")).resolves.toEqual({
@@ -404,6 +593,8 @@ describe("installApiMock", () => {
       hasNotes: false,
       url: "",
       favorite: false,
+      hasTotp: false,
+      updatedAt: null,
     });
     await expect(api.deleteEntry("a")).resolves.toBeUndefined();
     await expect(api.generatePassword(sampleOptions)).resolves.toBe(
@@ -413,6 +604,28 @@ describe("installApiMock", () => {
       "kata-kata-enam-kata-acak-sekali",
     );
     await expect(api.copyGenerated("teks")).resolves.toBeUndefined();
+    await expect(api.entryTotp("a")).resolves.toEqual({
+      code: "000000",
+      secondsRemaining: 30,
+    });
+    await expect(api.healthReport()).resolves.toEqual({
+      total: 0,
+      weak: [],
+      reused: [],
+      stale: [],
+    });
+    await expect(api.lockSettings()).resolves.toEqual(settingsDefault);
+    await expect(api.saveSettings(settingsDefault)).resolves.toEqual(
+      settingsDefault,
+    );
+    await expect(
+      api.changeMasterPassword("lama", "baru-sekali-12"),
+    ).resolves.toBeUndefined();
+    await expect(api.exportBackup("sandi", "cadangan.json")).resolves.toBeNull();
+    await expect(api.pickBackup()).resolves.toBeNull();
+    await expect(api.restoreBackup("{}", "sandi")).resolves.toEqual(
+      statusDefault,
+    );
 
     for (const testCase of callCases) {
       expect(mock[testCase.name], testCase.name).toBeDefined();
@@ -434,6 +647,8 @@ describe("installApiMock", () => {
           hasNotes: false,
           url: "",
           favorite: false,
+          hasTotp: false,
+          updatedAt: null,
         },
       ],
     });
@@ -451,6 +666,8 @@ describe("installApiMock", () => {
         hasNotes: false,
         url: "",
         favorite: false,
+        hasTotp: false,
+        updatedAt: null,
       },
     ]);
     expect(mock.searchEntries).toHaveBeenCalledWith("bank");

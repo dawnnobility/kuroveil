@@ -23,6 +23,8 @@ const META: EntryMeta = {
   hasNotes: false,
   url: "",
   favorite: false,
+  hasTotp: false,
+  updatedAt: null,
 };
 
 const TITLE_ERROR =
@@ -250,6 +252,7 @@ describe("EntryForm mode tambah", () => {
         notes: "",
         url: "",
         favorite: false,
+        totp: { action: "keep" },
       }),
     );
     await waitFor(() => expect(onSaved).toHaveBeenCalledWith(META));
@@ -473,6 +476,7 @@ describe("EntryForm mode ubah", () => {
         notes: "",
         url: "",
         favorite: false,
+        totp: { action: "keep" },
       }),
     );
   });
@@ -508,6 +512,7 @@ describe("EntryForm mode ubah", () => {
         notes: "catatan lama",
         url: "",
         favorite: false,
+        totp: { action: "keep" },
       }),
     );
     await waitFor(() =>
@@ -642,6 +647,7 @@ describe("EntryForm mode ubah", () => {
         notes: "catatan asli",
         url: "",
         favorite: false,
+        totp: { action: "keep" },
       }),
     );
   });
@@ -863,6 +869,7 @@ describe("EntryForm saat dokumen tersembunyi", () => {
         notes: "catatan baru",
         url: "",
         favorite: false,
+        totp: { action: "keep" },
       }),
     );
   });
@@ -1058,6 +1065,7 @@ describe("EntryForm fokus dan percobaan ulang", () => {
         notes: "",
         url: "",
         favorite: false,
+        totp: { action: "keep" },
       }),
     );
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
@@ -1087,6 +1095,7 @@ describe("EntryForm URL, favorit, dan kekuatan sandi", () => {
         notes: "",
         url: "https://bank.contoh.id/masuk",
         favorite: true,
+        totp: { action: "keep" },
       }),
     );
   });
@@ -1184,6 +1193,7 @@ describe("EntryForm URL, favorit, dan kekuatan sandi", () => {
         notes: "",
         url: "https://bank.contoh.id/baru",
         favorite: false,
+        totp: { action: "keep" },
       }),
     );
   });

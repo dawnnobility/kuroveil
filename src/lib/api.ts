@@ -1,12 +1,17 @@
 import { invoke, type InvokeArgs } from "@tauri-apps/api/core";
 import type {
+  EntryFilter,
   EntryInput,
   EntryMeta,
+  EntrySort,
   ErrorCode,
+  HealthReport,
   PasswordOptions,
   SecretField,
   StatusView,
+  TotpView,
   UnlockResult,
+  VaultSettings,
 } from "./types";
 
 const KNOWN_ERROR_CODES: ReadonlySet<string> = new Set<ErrorCode>([
@@ -23,6 +28,10 @@ const KNOWN_ERROR_CODES: ReadonlySet<string> = new Set<ErrorCode>([
   "BIOMETRIC_NOT_ENABLED",
   "CLIPBOARD_FAILED",
   "STORAGE_FAILED",
+  "INVALID_BACKUP",
+  "TOO_MANY_ATTEMPTS",
+  "BACKUP_WRITE_FAILED",
+  "BACKUP_READ_FAILED",
   "INTERNAL",
 ]);
 
@@ -30,11 +39,17 @@ const GENERIC_MESSAGE = "Terjadi kesalahan internal.";
 
 export class ApiError extends Error {
   readonly code: ErrorCode | "UNKNOWN";
+  readonly retryAfterSeconds: number | null;
 
-  constructor(code: ErrorCode | "UNKNOWN", message: string) {
+  constructor(
+    code: ErrorCode | "UNKNOWN",
+    message: string,
+    retryAfterSeconds: number | null = null,
+  ) {
     super(message);
     this.name = "ApiError";
     this.code = code;
+    this.retryAfterSeconds = retryAfterSeconds;
   }
 }
 
@@ -49,9 +64,20 @@ export function normalizeError(err: unknown): ApiError {
     "code" in err &&
     "message" in err
   ) {
-    const { code, message } = err as { code: unknown; message: unknown };
+    const { code, message, retryAfterSeconds } = err as {
+      code: unknown;
+      message: unknown;
+      retryAfterSeconds?: unknown;
+    };
     if (isKnownCode(code) && typeof message === "string") {
-      return new ApiError(code, message);
+      const retry =
+        code === "TOO_MANY_ATTEMPTS" &&
+        typeof retryAfterSeconds === "number" &&
+        Number.isFinite(retryAfterSeconds) &&
+        retryAfterSeconds > 0
+          ? Math.ceil(retryAfterSeconds)
+          : null;
+      return new ApiError(code, message, retry);
     }
   }
   if (err instanceof Error) {
@@ -72,8 +98,12 @@ export interface VaultApi {
   touchSession(): Promise<StatusView>;
   verifyBiometric(entryId: string): Promise<void>;
   verifyMasterPassword(entryId: string, password: string): Promise<void>;
-  listEntries(): Promise<EntryMeta[]>;
-  searchEntries(query: string): Promise<EntryMeta[]>;
+  listEntries(filter?: EntryFilter, sort?: EntrySort): Promise<EntryMeta[]>;
+  searchEntries(
+    query: string,
+    filter?: EntryFilter,
+    sort?: EntrySort,
+  ): Promise<EntryMeta[]>;
   reveal(entryId: string, field: SecretField): Promise<string>;
   copyUsername(entryId: string): Promise<void>;
   copyPassword(entryId: string): Promise<void>;
@@ -83,6 +113,20 @@ export interface VaultApi {
   generatePassword(options: PasswordOptions): Promise<string>;
   generatePassphrase(words: number): Promise<string>;
   copyGenerated(text: string): Promise<void>;
+  entryTotp(entryId: string): Promise<TotpView>;
+  healthReport(): Promise<HealthReport>;
+  lockSettings(): Promise<VaultSettings>;
+  saveSettings(settings: VaultSettings): Promise<VaultSettings>;
+  changeMasterPassword(
+    currentPassword: string,
+    newPassword: string,
+  ): Promise<void>;
+  exportBackup(masterPassword: string, fileName: string): Promise<string | null>;
+  pickBackup(): Promise<string | null>;
+  restoreBackup(
+    backupJson: string,
+    masterPassword: string,
+  ): Promise<StatusView>;
 }
 
 export function createTauriApi(invokeFn: typeof invoke = invoke): VaultApi {
@@ -110,8 +154,10 @@ export function createTauriApi(invokeFn: typeof invoke = invoke): VaultApi {
     verifyBiometric: (entryId) => call("verify_biometric", { entryId }),
     verifyMasterPassword: (entryId, password) =>
       call("verify_master_password", { entryId, password }),
-    listEntries: () => call("entries_list"),
-    searchEntries: (query) => call("entries_search", { query }),
+    listEntries: (filter = "all", sort = "titleAsc") =>
+      call("entries_list", { filter, sort }),
+    searchEntries: (query, filter = "all", sort = "titleAsc") =>
+      call("entries_search", { query, filter, sort }),
     reveal: (entryId, field) => call("entry_reveal", { entryId, field }),
     copyUsername: (entryId) => call("entry_copy_username", { entryId }),
     copyPassword: (entryId) => call("entry_copy_password", { entryId }),
@@ -121,6 +167,20 @@ export function createTauriApi(invokeFn: typeof invoke = invoke): VaultApi {
     generatePassword: (options) => call("generator_password", { options }),
     generatePassphrase: (words) => call("generator_passphrase", { words }),
     copyGenerated: (text) => call("generator_copy", { text }),
+    entryTotp: (entryId) => call("entry_totp", { entryId }),
+    healthReport: () => call("vault_health"),
+    lockSettings: () => call("vault_lock_settings"),
+    saveSettings: (settings) => call("vault_set_settings", { settings }),
+    changeMasterPassword: (currentPassword, newPassword) =>
+      call("vault_change_master_password", {
+        currentPassword,
+        newPassword,
+      }),
+    exportBackup: (masterPassword, fileName) =>
+      call("vault_export_backup", { masterPassword, fileName }),
+    pickBackup: () => call("vault_pick_backup"),
+    restoreBackup: (backupJson, masterPassword) =>
+      call("vault_restore_backup", { backupJson, masterPassword }),
   };
 }
 

@@ -18,3 +18,20 @@ export const USERNAME_MAX_LEN = 200;
 export const PASSWORD_MAX_LEN = 512;
 export const NOTES_MAX_LEN = 10_000;
 export const URL_MAX_LEN = 2048;
+
+export const IDLE_LOCK_CHOICES_MS = [
+  30_000, 60_000, 120_000, 300_000, 900_000,
+] as const;
+export const BACKGROUND_GRACE_CHOICES_MS = [
+  15_000, 30_000, 60_000, 300_000,
+] as const;
+export const DEFAULT_IDLE_LOCK_MS = 120_000;
+export const DEFAULT_BACKGROUND_GRACE_MS = 30_000;
+
+export const TOTP_ALGORITHMS = ["SHA1", "SHA256", "SHA512"] as const;
+export const TOTP_DIGITS = [6, 8] as const;
+export const TOTP_PERIOD_SECONDS = 30;
+export const DEFAULT_TOTP_ALGORITHM = "SHA1";
+export const DEFAULT_TOTP_DIGITS = 6;
+export const TOTP_SECRET_MIN_BYTES = 10;
+export const TOTP_SECRET_MAX_BYTES = 80;

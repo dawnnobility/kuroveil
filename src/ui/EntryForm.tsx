@@ -408,6 +408,7 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
       url: values.url,
       favorite: values.favorite,
       notes: values.notes,
+      totp: { action: "keep" },
     };
     const result = await attemptSecretAction(() => api.saveEntry(input));
     if (!isCurrent(generation)) {

@@ -39,6 +39,8 @@ const ENTRI: EntryMeta[] = [
     hasNotes: false,
     url: "",
     favorite: false,
+    hasTotp: false,
+    updatedAt: null,
   },
   {
     id: "e2",
@@ -47,6 +49,8 @@ const ENTRI: EntryMeta[] = [
     hasNotes: true,
     url: "",
     favorite: false,
+    hasTotp: false,
+    updatedAt: null,
   },
 ];
 
@@ -503,6 +507,8 @@ describe("VaultScreen", () => {
             hasNotes: true,
             url: "",
             favorite: false,
+            hasTotp: false,
+            updatedAt: null,
           },
           ENTRI[1],
         ],
@@ -827,6 +833,8 @@ describe("VaultScreen alur tambah, ubah, hapus", () => {
       hasNotes: false,
       url: "",
       favorite: false,
+      hasTotp: false,
+      updatedAt: null,
     };
     mocks.listEntries
       .mockResolvedValueOnce(ENTRI)
@@ -859,6 +867,7 @@ describe("VaultScreen alur tambah, ubah, hapus", () => {
         notes: "",
         url: "",
         favorite: false,
+        totp: { action: "keep" },
       }),
     );
     await waitFor(() =>
@@ -883,6 +892,8 @@ describe("VaultScreen alur tambah, ubah, hapus", () => {
       hasNotes: true,
       url: "",
       favorite: false,
+      hasTotp: false,
+      updatedAt: null,
     };
     mocks.listEntries.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
     mocks.saveEntry.mockResolvedValue(metaBaru);
@@ -916,6 +927,8 @@ describe("VaultScreen alur tambah, ubah, hapus", () => {
       hasNotes: true,
       url: "",
       favorite: false,
+      hasTotp: false,
+      updatedAt: null,
     };
     mocks.listEntries
       .mockResolvedValueOnce(ENTRI)
@@ -981,6 +994,7 @@ describe("VaultScreen alur tambah, ubah, hapus", () => {
         notes: "catatan",
         url: "",
         favorite: false,
+        totp: { action: "keep" },
       }),
     );
     await waitFor(() =>

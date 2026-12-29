@@ -65,6 +65,8 @@ const ENTRI: EntryMeta[] = [
     hasNotes: false,
     url: "",
     favorite: false,
+    hasTotp: false,
+    updatedAt: null,
   },
 ];
 

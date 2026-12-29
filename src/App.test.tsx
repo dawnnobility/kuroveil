@@ -233,6 +233,8 @@ describe("App", () => {
           hasNotes: false,
           url: "",
           favorite: false,
+          hasTotp: false,
+          updatedAt: null,
         },
       ],
     });

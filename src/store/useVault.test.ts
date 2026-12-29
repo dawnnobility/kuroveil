@@ -24,6 +24,8 @@ const CONTOH_ENTRI: EntryMeta[] = [
     hasNotes: false,
     url: "",
     favorite: false,
+    hasTotp: false,
+    updatedAt: null,
   },
   {
     id: "e2",
@@ -32,6 +34,8 @@ const CONTOH_ENTRI: EntryMeta[] = [
     hasNotes: true,
     url: "",
     favorite: false,
+    hasTotp: false,
+    updatedAt: null,
   },
 ];
 

@@ -15,6 +15,29 @@ export interface EntryMeta {
   hasNotes: boolean;
   url: string;
   favorite: boolean;
+  hasTotp: boolean;
+  updatedAt: number | null;
+}
+
+export type TotpAlgorithm = "SHA1" | "SHA256" | "SHA512";
+
+export type TotpDigits = 6 | 8;
+
+export interface TotpInput {
+  secret: string;
+  algorithm: TotpAlgorithm;
+  digits: TotpDigits;
+  period: number;
+}
+
+export type TotpChange =
+  | { action: "keep" }
+  | { action: "remove" }
+  | { action: "set"; value: TotpInput };
+
+export interface TotpView {
+  code: string;
+  secondsRemaining: number;
 }
 
 export interface EntryInput {
@@ -25,6 +48,28 @@ export interface EntryInput {
   notes: string;
   url: string;
   favorite: boolean;
+  totp: TotpChange;
+}
+
+export type EntryFilter = "all" | "favorite";
+
+export type EntrySort = "titleAsc" | "titleDesc" | "updatedDesc";
+
+export interface VaultSettings {
+  idleLockMs: number;
+  backgroundGraceMs: number;
+}
+
+export interface HealthIssue {
+  id: string;
+  title: string;
+}
+
+export interface HealthReport {
+  total: number;
+  weak: HealthIssue[];
+  reused: HealthIssue[];
+  stale: HealthIssue[];
 }
 
 export interface PasswordOptions {
@@ -51,6 +96,10 @@ export type ErrorCode =
   | "BIOMETRIC_NOT_ENABLED"
   | "CLIPBOARD_FAILED"
   | "STORAGE_FAILED"
+  | "INVALID_BACKUP"
+  | "TOO_MANY_ATTEMPTS"
+  | "BACKUP_WRITE_FAILED"
+  | "BACKUP_READ_FAILED"
   | "INTERNAL";
 
 export const PASSWORD_DEFAULTS: PasswordOptions = {

@@ -5,6 +5,8 @@ use vault_core::VaultError;
 pub struct CommandError {
     pub code: String,
     pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retry_after_seconds: Option<u64>,
 }
 
 impl CommandError {
@@ -12,13 +14,21 @@ impl CommandError {
         Self {
             code: code.to_string(),
             message: message.to_string(),
+            retry_after_seconds: None,
         }
     }
 
     pub fn from_vault(error: VaultError) -> Self {
+        let code = error.code().to_string();
+        let message = error.to_string();
+        let retry_after_seconds = match error {
+            VaultError::TooManyAttempts(seconds) => Some(seconds),
+            _ => None,
+        };
         Self {
-            code: error.code().to_string(),
-            message: error.to_string(),
+            code,
+            message,
+            retry_after_seconds,
         }
     }
 
@@ -142,6 +152,7 @@ mod tests {
             CommandError {
                 code: "STORAGE_FAILED".to_string(),
                 message: "Gagal menyimpan brankas.".to_string(),
+                retry_after_seconds: None,
             }
         );
         assert_eq!(
@@ -149,6 +160,7 @@ mod tests {
             CommandError {
                 code: "BIOMETRIC_FAILED".to_string(),
                 message: "Verifikasi sidik jari gagal atau dibatalkan.".to_string(),
+                retry_after_seconds: None,
             }
         );
         assert_eq!(
@@ -156,6 +168,7 @@ mod tests {
             CommandError {
                 code: "BIOMETRIC_NOT_ENABLED".to_string(),
                 message: "Buka dengan sidik jari belum diaktifkan.".to_string(),
+                retry_after_seconds: None,
             }
         );
         assert_eq!(
@@ -163,6 +176,7 @@ mod tests {
             CommandError {
                 code: "CLIPBOARD_FAILED".to_string(),
                 message: "Gagal menulis ke papan klip.".to_string(),
+                retry_after_seconds: None,
             }
         );
         assert_eq!(
@@ -170,6 +184,7 @@ mod tests {
             CommandError {
                 code: "BACKUP_WRITE_FAILED".to_string(),
                 message: "Gagal menulis berkas cadangan.".to_string(),
+                retry_after_seconds: None,
             }
         );
         assert_eq!(
@@ -177,6 +192,7 @@ mod tests {
             CommandError {
                 code: "BACKUP_READ_FAILED".to_string(),
                 message: "Gagal membaca berkas cadangan.".to_string(),
+                retry_after_seconds: None,
             }
         );
         assert_eq!(
@@ -184,6 +200,7 @@ mod tests {
             CommandError {
                 code: "INTERNAL".to_string(),
                 message: "Terjadi kesalahan internal.".to_string(),
+                retry_after_seconds: None,
             }
         );
     }
@@ -196,6 +213,19 @@ mod tests {
             serde_json::json!({
                 "code": "CLIPBOARD_FAILED",
                 "message": "Gagal menulis ke papan klip.",
+            })
+        );
+
+        let throttle = serde_json::to_value(CommandError::from_vault(
+            VaultError::TooManyAttempts(8),
+        ))
+        .unwrap();
+        assert_eq!(
+            throttle,
+            serde_json::json!({
+                "code": "TOO_MANY_ATTEMPTS",
+                "message": "Terlalu banyak percobaan. Coba lagi dalam 8 detik.",
+                "retryAfterSeconds": 8,
             })
         );
     }

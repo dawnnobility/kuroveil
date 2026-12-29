@@ -25,6 +25,8 @@ const ENTRY: EntryMeta = {
   hasNotes: false,
   url: "",
   favorite: false,
+  hasTotp: false,
+  updatedAt: null,
 };
 
 function resetStore() {
@@ -811,6 +813,8 @@ describe("EntryDetail", () => {
       hasNotes: false,
       url: "",
       favorite: false,
+      hasTotp: false,
+      updatedAt: null,
     };
     rerender(<EntryDetail entry={other} onClose={vi.fn()} />);
 
@@ -863,6 +867,8 @@ describe("EntryDetail", () => {
           hasNotes: false,
           url: "",
           favorite: false,
+          hasTotp: false,
+          updatedAt: null,
         }}
         onClose={vi.fn()}
       />,
