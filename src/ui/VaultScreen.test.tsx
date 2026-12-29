@@ -360,6 +360,73 @@ describe("VaultScreen", () => {
     await waitFor(() => expect(mocks.lock).toHaveBeenCalledTimes(1));
     expect(useVault.getState().phase).toBe("locked");
   });
+
+  it("membuka detail saat kartu diklik dan menutupnya saat Kembali diklik", async () => {
+    mocks.listEntries.mockResolvedValue(ENTRI);
+    const user = userEvent.setup();
+    render(<VaultScreen />);
+    await screen.findByText("Bank");
+
+    const kartu = screen.getAllByTestId("kartu-entri")[0];
+    const tombolBuka = within(kartu).getAllByRole("button")[0];
+    tombolBuka.focus();
+    await user.click(tombolBuka);
+
+    const detail = screen.getByTestId("detail-entri");
+    expect(detail).toBeInTheDocument();
+    expect(
+      within(detail).getByRole("heading", { level: 2, name: "Bank" }),
+    ).toBeInTheDocument();
+    const kembali = within(detail).getByRole("button", { name: "Kembali" });
+    expect(kembali).toHaveFocus();
+    expect(
+      within(detail).queryByRole("button", { name: "Ubah" }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(detail).queryByRole("button", { name: "Hapus" }),
+    ).not.toBeInTheDocument();
+
+    await user.click(kembali);
+
+    expect(screen.queryByTestId("detail-entri")).not.toBeInTheDocument();
+    expect(screen.getByTestId("daftar-entri")).toBeInTheDocument();
+    expect(tombolBuka).toHaveFocus();
+  });
+
+  it("menyegarkan detail dari entries terbaru dan menutupnya bila entri hilang", async () => {
+    mocks.listEntries.mockResolvedValue(ENTRI);
+    const user = userEvent.setup();
+    render(<VaultScreen />);
+    await screen.findByText("Bank");
+
+    const kartu = screen.getAllByTestId("kartu-entri")[0];
+    await user.click(within(kartu).getAllByRole("button")[0]);
+
+    act(() => {
+      useVault.setState({
+        entries: [
+          { id: "e1", title: "Bank Baru", username: "budi.baru", hasNotes: true },
+          ENTRI[1],
+        ],
+      });
+    });
+
+    const detail = screen.getByTestId("detail-entri");
+    expect(
+      within(detail).getByRole("heading", { level: 2, name: "Bank Baru" }),
+    ).toBeInTheDocument();
+    expect(within(detail).getByText("budi.baru")).toHaveClass("font-mono");
+    expect(
+      within(detail).getByRole("region", { name: "Catatan" }),
+    ).toBeInTheDocument();
+
+    act(() => {
+      useVault.setState({ entries: [ENTRI[1]] });
+    });
+
+    expect(screen.queryByTestId("detail-entri")).not.toBeInTheDocument();
+    expect(screen.getByTestId("daftar-entri")).toBeInTheDocument();
+  });
 });
 
 describe("EntryCard", () => {

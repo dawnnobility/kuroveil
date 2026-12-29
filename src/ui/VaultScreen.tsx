@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { SEARCH_DEBOUNCE_MS } from "../lib/constants";
 import { useVault } from "../store/useVault";
 import { EntryCard } from "./EntryCard";
+import { EntryDetail } from "./EntryDetail";
 
 export function VaultScreen() {
   const entries = useVault((state) => state.entries);
@@ -14,7 +15,11 @@ export function VaultScreen() {
   const lock = useVault((state) => state.lock);
 
   const [inputValue, setInputValue] = useState(query);
-  const [, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const selected =
+    selectedId === null
+      ? null
+      : entries.find((entry) => entry.id === selectedId) ?? null;
   const debounceTimer = useRef<number | null>(null);
   const searchId = useId();
 
@@ -122,6 +127,15 @@ export function VaultScreen() {
             ? "Belum ada entri. Tambahkan akun pertama."
             : "Tidak ada entri yang cocok."}
         </p>
+      )}
+
+      {selected && (
+        <div className="fixed inset-0 z-40 flex items-end justify-center bg-kv-obsidian/[0.72] px-5 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
+          <EntryDetail
+            entry={selected}
+            onClose={() => setSelectedId(null)}
+          />
+        </div>
       )}
     </section>
   );
