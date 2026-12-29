@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { api, normalizeError } from "../lib/api";
 import { getMessages } from "../lib/i18n";
+import { tagKey } from "../lib/tags";
 import type { EntryMeta, StatusView } from "../lib/types";
 import { trimWhitespace } from "../lib/validation";
 import { usePrefs } from "./usePrefs";
@@ -18,6 +19,7 @@ export interface VaultState {
   error: string | null;
   retryUntil: number | null;
   entries: EntryMeta[];
+  allEntries: EntryMeta[];
   query: string;
   entriesLoading: boolean;
   toast: VaultToast | null;
@@ -79,6 +81,7 @@ export const useVault = create<VaultState>((set, get) => {
     error: null,
     retryUntil: null,
     entries: [],
+    allEntries: [],
     query: "",
     entriesLoading: false,
     toast: null,
@@ -190,6 +193,7 @@ export const useVault = create<VaultState>((set, get) => {
         retryUntil: null,
         toast: null,
         entries: [],
+        allEntries: [],
         query: "",
         entriesLoading: false,
         biometricUnlock:
@@ -206,6 +210,7 @@ export const useVault = create<VaultState>((set, get) => {
         retryUntil: null,
         query: "",
         entries: [],
+        allEntries: [],
         entriesLoading: false,
       });
       if (status.unlocked) {
@@ -231,14 +236,32 @@ export const useVault = create<VaultState>((set, get) => {
       try {
         const q = get().query;
         const { entryFilter, entrySort } = usePrefs.getState();
-        const entries =
+        const filteredPromise =
           trimWhitespace(q) === ""
-            ? await api.listEntries(entryFilter, entrySort)
-            : await api.searchEntries(q, entryFilter, entrySort);
+            ? api.listEntries(entryFilter, entrySort)
+            : api.searchEntries(q, entryFilter, entrySort);
+        const metadataPromise = api.listEntries("all", entrySort);
+        const [entries, allEntries] = await Promise.all([
+          filteredPromise,
+          metadataPromise,
+        ]);
         if (entriesGeneration !== generation || get().phase !== "unlocked") {
           return;
         }
-        set({ entries, entriesLoading: false });
+        if (typeof entryFilter === "object") {
+          const wanted = tagKey(entryFilter.tag);
+          const tagExists =
+            wanted !== "" &&
+            allEntries.some((entry) =>
+              entry.tags.some((tag) => tagKey(tag) === wanted),
+            );
+          if (!tagExists) {
+            usePrefs.getState().setEntryFilter("all");
+            await get().reloadEntries({ silent });
+            return;
+          }
+        }
+        set({ entries, allEntries, entriesLoading: false });
       } catch (err) {
         if (entriesGeneration !== generation || get().phase !== "unlocked") {
           return;

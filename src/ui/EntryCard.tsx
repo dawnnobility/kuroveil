@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, Copy, Link2, ShieldCheck, Star, StickyNote } from "lucide-react";
 import { api, normalizeError } from "../lib/api";
+import { normalizeTag, tagKey } from "../lib/tags";
 import type { EntryMeta } from "../lib/types";
 import { useI18n } from "../lib/useI18n";
 import { useVault } from "../store/useVault";
@@ -81,7 +82,12 @@ export function EntryCard({ entry, index, onOpen }: EntryCardProps) {
     }
   }
 
-  const hasUrl = entry.url !== "";
+  const isLogin = entry.kind === "login";
+  const showUsername = isLogin && entry.username !== "";
+  const hasUrl = isLogin && entry.url !== "";
+  const tags = entry.tags
+    .map((tag) => normalizeTag(tag))
+    .filter((tag) => tag !== "");
 
   return (
     <li data-testid="kartu-entri" className="kv-entry">
@@ -105,6 +111,12 @@ export function EntryCard({ entry, index, onOpen }: EntryCardProps) {
           <span className="truncate text-[15px] font-semibold leading-5 text-kv-aluminium">
             {entry.title}
           </span>
+          <span
+            data-testid="lencana-jenis"
+            className="shrink-0 rounded-[2px] border border-kv-line px-1.5 py-0.5 font-mono text-[10px] uppercase leading-none tracking-[0.12em] text-kv-fog"
+          >
+            {t.kinds[entry.kind]}
+          </span>
           {entry.hasNotes && (
             <StickyNote
               role="img"
@@ -122,22 +134,38 @@ export function EntryCard({ entry, index, onOpen }: EntryCardProps) {
             />
           )}
         </span>
-        <span className="flex w-full items-center gap-1.5">
-          <span className="truncate font-mono text-xs leading-4 text-kv-fog">
-            {entry.username}
+        {(showUsername || hasUrl) && (
+          <span className="flex w-full items-center gap-1.5">
+            {showUsername && (
+              <span className="truncate font-mono text-xs leading-4 text-kv-fog">
+                {entry.username}
+              </span>
+            )}
+            {hasUrl && (
+              <span className="flex min-w-0 items-center gap-1 font-mono text-xs leading-4 text-kv-fog/80">
+                {showUsername && <span aria-hidden="true">·</span>}
+                <Link2
+                  aria-hidden="true"
+                  strokeWidth={1.75}
+                  className="size-3 shrink-0"
+                />
+                <span className="truncate">{urlLabel(entry.url)}</span>
+              </span>
+            )}
           </span>
-          {hasUrl && (
-            <span className="flex min-w-0 items-center gap-1 font-mono text-xs leading-4 text-kv-fog/80">
-              <span aria-hidden="true">·</span>
-              <Link2
-                aria-hidden="true"
-                strokeWidth={1.75}
-                className="size-3 shrink-0"
-              />
-              <span className="truncate">{urlLabel(entry.url)}</span>
-            </span>
-          )}
-        </span>
+        )}
+        {tags.length > 0 && (
+          <span className="flex w-full flex-wrap items-center gap-1">
+            {tags.map((tag, tagIndex) => (
+              <span
+                key={`${tagKey(tag)}-${tagIndex}`}
+                className="rounded-[2px] border border-kv-line bg-kv-obsidian px-1.5 py-0.5 font-mono text-[10px] leading-4 text-kv-fog"
+              >
+                {tag}
+              </span>
+            ))}
+          </span>
+        )}
       </button>
       {hasUrl && (
         <button
@@ -159,24 +187,26 @@ export function EntryCard({ entry, index, onOpen }: EntryCardProps) {
           )}
         </button>
       )}
-      <button
-        type="button"
-        data-testid="tombol-salin-username"
-        data-copied={copied === "username" ? "true" : "false"}
-        aria-label={t.entryCard.copyUsernameAria(entry.title)}
-        onClick={() => void handleCopy("username")}
-        className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center border-l border-kv-line px-3 text-kv-fog transition-colors hover:bg-kv-obsidian hover:text-kv-amber"
-      >
-        {copied === "username" ? (
-          <Check
-            key="check"
-            aria-hidden="true"
-            className="kv-pop size-4 text-kv-amber"
-          />
-        ) : (
-          <Copy key="copy" aria-hidden="true" className="size-4" />
-        )}
-      </button>
+      {isLogin && (
+        <button
+          type="button"
+          data-testid="tombol-salin-username"
+          data-copied={copied === "username" ? "true" : "false"}
+          aria-label={t.entryCard.copyUsernameAria(entry.title)}
+          onClick={() => void handleCopy("username")}
+          className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center border-l border-kv-line px-3 text-kv-fog transition-colors hover:bg-kv-obsidian hover:text-kv-amber"
+        >
+          {copied === "username" ? (
+            <Check
+              key="check"
+              aria-hidden="true"
+              className="kv-pop size-4 text-kv-amber"
+            />
+          ) : (
+            <Copy key="copy" aria-hidden="true" className="size-4" />
+          )}
+        </button>
+      )}
     </li>
   );
 }

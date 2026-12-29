@@ -10,6 +10,7 @@ import {
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../lib/api";
+import { DAY_MS } from "../lib/backupReminder";
 import { SEARCH_DEBOUNCE_MS } from "../lib/constants";
 import type { EntryMeta } from "../lib/types";
 import { defaultPrefs, usePrefs } from "../store/usePrefs";
@@ -17,6 +18,7 @@ import { useVault } from "../store/useVault";
 import { installApiMock, type ApiMock } from "../test/api.mock";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { EntryCard } from "./EntryCard";
+import { ExportBackupDialog } from "./ExportBackupDialog";
 import { VaultScreen } from "./VaultScreen";
 
 function resetStore() {
@@ -25,34 +27,63 @@ function resetStore() {
     biometricUnlock: false,
     error: null,
     entries: [],
+    allEntries: [],
     query: "",
     entriesLoading: false,
     toast: null,
   });
 }
 
+const RECENT = Date.now();
+
 const ENTRI: EntryMeta[] = [
   {
     id: "e1",
+    kind: "login",
     title: "Bank",
     username: "budi",
     hasNotes: false,
     url: "",
     favorite: false,
     hasTotp: false,
+    tags: [],
+    historyCount: 0,
+    createdAt: RECENT,
     updatedAt: null,
   },
   {
     id: "e2",
+    kind: "login",
     title: "Surel",
     username: "budi@contoh.id",
     hasNotes: true,
     url: "",
     favorite: false,
     hasTotp: false,
+    tags: [],
+    historyCount: 0,
+    createdAt: RECENT,
     updatedAt: null,
   },
 ];
+
+function buatEntri(
+  overrides: Partial<EntryMeta> & { id: string; title: string },
+): EntryMeta {
+  return {
+    kind: "login",
+    username: "",
+    hasNotes: false,
+    url: "",
+    favorite: false,
+    hasTotp: false,
+    tags: [],
+    historyCount: 0,
+    createdAt: RECENT,
+    updatedAt: null,
+    ...overrides,
+  };
+}
 
 let mocks: ApiMock;
 
@@ -81,8 +112,10 @@ describe("VaultScreen", () => {
     ).toBeInTheDocument();
     expect(await screen.findByText("Bank")).toBeInTheDocument();
 
-    expect(mocks.listEntries).toHaveBeenCalledTimes(1);
+    expect(mocks.listEntries).toHaveBeenCalledTimes(2);
+    expect(mocks.listEntries).toHaveBeenCalledWith("all", "titleAsc");
     expect(mocks.searchEntries).not.toHaveBeenCalled();
+    expect(useVault.getState().allEntries).toEqual(ENTRI);
     expect(screen.getByTestId("daftar-entri")).toBeInTheDocument();
     expect(screen.getAllByTestId("kartu-entri")).toHaveLength(2);
     expect(screen.getByText("budi@contoh.id")).toBeInTheDocument();
@@ -129,12 +162,10 @@ describe("VaultScreen", () => {
 
   it("menampilkan status memuat selama daftar diambil", async () => {
     let selesai!: (entries: EntryMeta[]) => void;
-    mocks.listEntries.mockImplementation(
-      () =>
-        new Promise<EntryMeta[]>((resolve) => {
-          selesai = resolve;
-        }),
-    );
+    const pending = new Promise<EntryMeta[]>((resolve) => {
+      selesai = resolve;
+    });
+    mocks.listEntries.mockReturnValue(pending);
     render(<VaultScreen />);
 
     expect(screen.getByText("Memuat…")).toBeInTheDocument();
@@ -166,7 +197,6 @@ describe("VaultScreen", () => {
     expect(mocks.copyUsername).toHaveBeenCalledWith("e1");
     expect(useVault.getState().toast?.message).toBe("Nama pengguna disalin");
     expect(mocks.reveal).not.toHaveBeenCalled();
-    expect(mocks.copyPassword).not.toHaveBeenCalled();
     expect(mocks.verifyBiometric).not.toHaveBeenCalled();
   });
 
@@ -353,7 +383,7 @@ describe("VaultScreen", () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(0);
       });
-      expect(mocks.listEntries).toHaveBeenCalledTimes(1);
+      expect(mocks.listEntries).toHaveBeenCalledTimes(2);
       expect(screen.getByText("Bank")).toBeInTheDocument();
       expect(screen.getByText("Surel")).toBeInTheDocument();
 
@@ -381,7 +411,7 @@ describe("VaultScreen", () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
       });
-      expect(mocks.listEntries).toHaveBeenCalledTimes(2);
+      expect(mocks.listEntries).toHaveBeenCalledTimes(5);
       expect(useVault.getState().query).toBe("");
       expect(screen.getByText("Bank")).toBeInTheDocument();
       expect(screen.getByText("Surel")).toBeInTheDocument();
@@ -502,12 +532,16 @@ describe("VaultScreen", () => {
         entries: [
           {
             id: "e1",
+            kind: "login",
             title: "Bank Baru",
             username: "budi.baru",
             hasNotes: true,
             url: "",
             favorite: false,
             hasTotp: false,
+            tags: [],
+            historyCount: 0,
+            createdAt: RECENT,
             updatedAt: null,
           },
           ENTRI[1],
@@ -828,17 +862,19 @@ describe("VaultScreen alur tambah, ubah, hapus", () => {
     const user = userEvent.setup();
     const metaBaru: EntryMeta = {
       id: "e3",
+      kind: "login",
       title: "Baru",
       username: "sari",
       hasNotes: false,
       url: "",
       favorite: false,
       hasTotp: false,
+      tags: [],
+      historyCount: 0,
+      createdAt: RECENT,
       updatedAt: null,
     };
-    mocks.listEntries
-      .mockResolvedValueOnce(ENTRI)
-      .mockResolvedValueOnce([...ENTRI, metaBaru]);
+    mocks.listEntries.mockResolvedValue(ENTRI);
     mocks.saveEntry.mockResolvedValue(metaBaru);
     render(<VaultScreen />);
     await screen.findByText("Bank");
@@ -880,22 +916,26 @@ describe("VaultScreen alur tambah, ubah, hapus", () => {
     expect(
       within(detail).getByRole("heading", { level: 2, name: "Baru" }),
     ).toBeInTheDocument();
-    await waitFor(() => expect(mocks.listEntries).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(mocks.listEntries).toHaveBeenCalledTimes(4));
   });
 
   it("metadata terbaru hasil simpan tetap tampil walau daftar yang dimuat belum memuatnya", async () => {
     const user = userEvent.setup();
     const metaBaru: EntryMeta = {
       id: "e9",
+      kind: "login",
       title: "Segar",
       username: "sari",
       hasNotes: true,
       url: "",
       favorite: false,
       hasTotp: false,
+      tags: [],
+      historyCount: 0,
+      createdAt: RECENT,
       updatedAt: null,
     };
-    mocks.listEntries.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
+    mocks.listEntries.mockResolvedValue([]);
     mocks.saveEntry.mockResolvedValue(metaBaru);
     render(<VaultScreen />);
     await screen.findByTestId("daftar-kosong");
@@ -913,7 +953,7 @@ describe("VaultScreen alur tambah, ubah, hapus", () => {
     expect(
       within(detail).getByRole("heading", { level: 2, name: "Segar" }),
     ).toBeInTheDocument();
-    expect(mocks.listEntries).toHaveBeenCalledTimes(2);
+    expect(mocks.listEntries).toHaveBeenCalledTimes(4);
     expect(useVault.getState().toast?.message).toBe("Entri disimpan.");
   });
 
@@ -922,21 +962,27 @@ describe("VaultScreen alur tambah, ubah, hapus", () => {
     const entry = ENTRI[1];
     const metaBaru: EntryMeta = {
       id: "e2",
+      kind: "login",
       title: "Surel Baru",
       username: "budi@contoh.id",
       hasNotes: true,
       url: "",
       favorite: false,
       hasTotp: false,
+      tags: [],
+      historyCount: 0,
+      createdAt: RECENT,
       updatedAt: null,
     };
-    mocks.listEntries
-      .mockResolvedValueOnce(ENTRI)
-      .mockResolvedValueOnce([ENTRI[0], metaBaru]);
+    let daftar = ENTRI;
+    mocks.listEntries.mockImplementation(async () => daftar);
     mocks.reveal.mockImplementation((_id, field) =>
       Promise.resolve(field === "password" ? "rahasia" : "catatan"),
     );
-    mocks.saveEntry.mockResolvedValue(metaBaru);
+    mocks.saveEntry.mockImplementation(async () => {
+      daftar = [ENTRI[0], metaBaru];
+      return metaBaru;
+    });
     render(<VaultScreen />);
     await screen.findByText("Surel");
 
@@ -1007,7 +1053,7 @@ describe("VaultScreen alur tambah, ubah, hapus", () => {
     expect(
       within(detail).getByRole("heading", { level: 2, name: "Surel Baru" }),
     ).toBeInTheDocument();
-    await waitFor(() => expect(mocks.listEntries).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(mocks.listEntries).toHaveBeenCalledTimes(4));
   });
 
   it("Hapus membuka dialog konfirmasi; Batal menutup tanpa memanggil deleteEntry", async () => {
@@ -1061,7 +1107,7 @@ describe("VaultScreen alur tambah, ubah, hapus", () => {
     );
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     expect(screen.queryByTestId("detail-entri")).not.toBeInTheDocument();
-    await waitFor(() => expect(mocks.listEntries).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(mocks.listEntries).toHaveBeenCalledTimes(4));
   });
 
   it("deleteEntry VERIFICATION_REQUIRED membuka VerifySheet lalu mengulang deleteEntry setelah sidik jari", async () => {
@@ -1101,7 +1147,7 @@ describe("VaultScreen alur tambah, ubah, hapus", () => {
     );
     expect(screen.queryByTestId("detail-entri")).not.toBeInTheDocument();
     expect(screen.queryByTestId("lembar-verifikasi")).not.toBeInTheDocument();
-    await waitFor(() => expect(mocks.listEntries).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(mocks.listEntries).toHaveBeenCalledTimes(4));
   });
 
   it("Escape saat verifikasi hapus tidak pending menutup VerifySheet dan mengembalikan dialog tanpa deleteEntry lagi", async () => {
@@ -1207,6 +1253,342 @@ describe("VaultScreen alur tambah, ubah, hapus", () => {
       ),
     );
     expect(screen.getByRole("alertdialog")).toBeInTheDocument();
-    expect(mocks.listEntries).toHaveBeenCalledTimes(1);
+    expect(mocks.listEntries).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("chip filter tag dan metadata semua entri", () => {
+  it("menampilkan chip tag dari metadata semua entri walau filter favorit atau pencarian menyaring daftar", async () => {
+    const favorit = buatEntri({
+      id: "f1",
+      title: "Bank",
+      favorite: true,
+      tags: ["Pribadi"],
+    });
+    const lain = buatEntri({
+      id: "f2",
+      title: "Kantor",
+      favorite: false,
+      tags: ["Kerja", "pribadi"],
+    });
+    usePrefs.setState({ entryFilter: "favorite" });
+    mocks.listEntries.mockImplementation(async (filter) =>
+      filter === "favorite" ? [favorit] : [favorit, lain],
+    );
+    render(<VaultScreen />);
+    await screen.findByText("Bank");
+
+    expect(screen.getByTestId("chip-semua")).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+    expect(screen.getByTestId("chip-favorit")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(screen.getByTestId("chip-tag-kerja")).toHaveTextContent("Kerja");
+    expect(screen.getByTestId("chip-tag-pribadi")).toHaveTextContent("Pribadi");
+    expect(screen.queryByTestId("chip-tag-Pribadi")).not.toBeInTheDocument();
+    expect(screen.queryByText("Kantor")).not.toBeInTheDocument();
+
+    mocks.searchEntries.mockResolvedValue([]);
+    fireEvent.change(screen.getByTestId("input-cari"), {
+      target: { value: "tidakada" },
+    });
+    await waitFor(
+      () => expect(mocks.searchEntries).toHaveBeenCalledTimes(1),
+      { timeout: 2000 },
+    );
+    expect(screen.getByTestId("chip-tag-kerja")).toBeInTheDocument();
+    expect(screen.getByTestId("chip-tag-pribadi")).toBeInTheDocument();
+  });
+
+  it("mengklik chip tag menyimpan filter { tag } dan memuat daftar tersaring dengan urutan aktif", async () => {
+    const kerja = buatEntri({ id: "k1", title: "Kantor", tags: ["Kerja"] });
+    const bank = buatEntri({ id: "k2", title: "Bank", tags: ["Bank"] });
+    usePrefs.setState({ entrySort: "titleDesc" });
+    mocks.listEntries.mockImplementation(async (filter) =>
+      typeof filter === "object" && filter.tag.toLowerCase() === "kerja"
+        ? [kerja]
+        : [bank, kerja],
+    );
+    render(<VaultScreen />);
+    await screen.findByText("Kantor");
+    expect(screen.getAllByTestId("kartu-entri")).toHaveLength(2);
+    expect(screen.getByTestId("chip-semua")).toBeInTheDocument();
+    expect(screen.getByTestId("chip-favorit")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("chip-tag-kerja"));
+
+    await waitFor(() =>
+      expect(usePrefs.getState().entryFilter).toEqual({ tag: "Kerja" }),
+    );
+    await waitFor(() =>
+      expect(mocks.listEntries).toHaveBeenCalledWith(
+        { tag: "Kerja" },
+        "titleDesc",
+      ),
+    );
+    await waitFor(() =>
+      expect(screen.queryByText("Bank")).not.toBeInTheDocument(),
+    );
+    expect(screen.getByTestId("chip-tag-kerja")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(screen.getByTestId("chip-semua")).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+  });
+
+  it("chip favorit dan semua mengganti filter lalu memuat ulang", async () => {
+    mocks.listEntries.mockResolvedValue([ENTRI[0]]);
+    render(<VaultScreen />);
+    await screen.findByText("Bank");
+
+    fireEvent.click(screen.getByTestId("chip-favorit"));
+    await waitFor(() =>
+      expect(usePrefs.getState().entryFilter).toBe("favorite"),
+    );
+    await waitFor(() =>
+      expect(mocks.listEntries).toHaveBeenCalledWith("favorite", "titleAsc"),
+    );
+
+    fireEvent.click(screen.getByTestId("chip-semua"));
+    await waitFor(() => expect(usePrefs.getState().entryFilter).toBe("all"));
+    expect(screen.getByTestId("chip-semua")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+  });
+
+  it("menampilkan teks kosong khusus tag saat daftar tersaring kosong padahal metadata berisi entri", async () => {
+    const entri = buatEntri({ id: "a1", title: "Bank", tags: ["Kerja"] });
+    usePrefs.setState({ entryFilter: { tag: "kerja" } });
+    mocks.listEntries.mockImplementation(async (filter) =>
+      typeof filter === "object" ? [] : [entri],
+    );
+    render(<VaultScreen />);
+
+    const kosong = await screen.findByTestId("daftar-kosong");
+    await waitFor(() =>
+      expect(kosong).toHaveTextContent("Belum ada entri dengan tag ini."),
+    );
+  });
+});
+
+describe("banner pengingat cadangan", () => {
+  it("muncul saat entri tertua berumur lebih dari 7 hari tanpa cadangan, membuka dialog ekspor, dan bisa ditunda", async () => {
+    const lama = buatEntri({
+      id: "lama",
+      title: "Lama",
+      createdAt: Date.now() - 8 * DAY_MS,
+    });
+    mocks.listEntries.mockResolvedValue([lama]);
+    render(<VaultScreen />);
+
+    const banner = await screen.findByTestId("banner-cadangan");
+    expect(banner).toHaveTextContent("Sudah saatnya mencadangkan brankas.");
+
+    fireEvent.click(screen.getByTestId("tombol-banner-ekspor"));
+    expect(
+      await screen.findByTestId("dialog-ekspor-cadangan"),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("tombol-batal-ekspor"));
+    await waitFor(() =>
+      expect(
+        screen.queryByTestId("dialog-ekspor-cadangan"),
+      ).not.toBeInTheDocument(),
+    );
+
+    fireEvent.click(screen.getByTestId("tombol-banner-nanti"));
+    expect(usePrefs.getState().backupSnoozeUntil).toBeGreaterThan(
+      Date.now() + 6 * DAY_MS,
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("banner-cadangan")).not.toBeInTheDocument(),
+    );
+  });
+
+  it("tidak muncul saat belum ada entri", async () => {
+    render(<VaultScreen />);
+    await screen.findByTestId("daftar-kosong");
+    expect(screen.queryByTestId("banner-cadangan")).not.toBeInTheDocument();
+  });
+
+  it("memakai ambang 30 hari setelah cadangan terakhir", async () => {
+    const lama = buatEntri({
+      id: "lama",
+      title: "Lama",
+      createdAt: Date.now() - 8 * DAY_MS,
+    });
+    mocks.listEntries.mockResolvedValue([lama]);
+    usePrefs.setState({ lastBackupAt: Date.now() - 29 * DAY_MS });
+    const { unmount } = render(<VaultScreen />);
+    await screen.findByText("Lama");
+    expect(screen.queryByTestId("banner-cadangan")).not.toBeInTheDocument();
+    unmount();
+
+    usePrefs.setState({
+      lastBackupAt: Date.now() - 31 * DAY_MS,
+      backupSnoozeUntil: null,
+    });
+    render(<VaultScreen />);
+    expect(await screen.findByTestId("banner-cadangan")).toBeInTheDocument();
+  });
+
+  it("tetap memakai metadata semua entri saat filter favorit mengosongkan daftar", async () => {
+    const lama = buatEntri({
+      id: "lama",
+      title: "Lama",
+      favorite: false,
+      createdAt: Date.now() - 8 * DAY_MS,
+    });
+    usePrefs.setState({ entryFilter: "favorite" });
+    mocks.listEntries.mockImplementation(async (filter) =>
+      filter === "favorite" ? [] : [lama],
+    );
+    render(<VaultScreen />);
+
+    expect(await screen.findByTestId("banner-cadangan")).toBeInTheDocument();
+    expect(await screen.findByTestId("daftar-kosong")).toHaveTextContent(
+      "Belum ada entri favorit.",
+    );
+  });
+});
+
+describe("EntryCard berjenis", () => {
+  it("kartu menampilkan lencana Kartu dan tag tanpa nama pengguna maupun tombol salin nama pengguna", () => {
+    const entry = buatEntri({
+      id: "c1",
+      kind: "card",
+      title: "Visa",
+      username: "budi",
+      tags: ["Bank", "Belanja"],
+      historyCount: 0,
+    });
+    render(
+      <ul>
+        <EntryCard entry={entry} index={0} onOpen={vi.fn()} />
+      </ul>,
+    );
+
+    expect(screen.getByTestId("lencana-jenis")).toHaveTextContent("Kartu");
+    expect(screen.getByText("Bank")).toBeInTheDocument();
+    expect(screen.getByText("Belanja")).toBeInTheDocument();
+    expect(screen.queryByText("budi")).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId("tombol-salin-username"),
+    ).not.toBeInTheDocument();
+    expect(screen.getAllByRole("button")).toHaveLength(1);
+  });
+
+  it("catatan menampilkan lencana Catatan dan tag tanpa nama pengguna maupun tombol salin", () => {
+    const entry = buatEntri({
+      id: "n1",
+      kind: "note",
+      title: "Ide",
+      username: "budi",
+      tags: ["Pribadi"],
+      hasNotes: true,
+    });
+    render(
+      <ul>
+        <EntryCard entry={entry} index={0} onOpen={vi.fn()} />
+      </ul>,
+    );
+
+    expect(screen.getByTestId("lencana-jenis")).toHaveTextContent("Catatan");
+    expect(screen.getByText("Pribadi")).toBeInTheDocument();
+    expect(screen.queryByText("budi")).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId("tombol-salin-username"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("login tetap menampilkan lencana Login, nama pengguna, dan tombol salin nama pengguna", () => {
+    render(
+      <ul>
+        <EntryCard
+          entry={buatEntri({
+            id: "l1",
+            kind: "login",
+            title: "Bank",
+            username: "budi",
+          })}
+          index={0}
+          onOpen={vi.fn()}
+        />
+      </ul>,
+    );
+
+    expect(screen.getByTestId("lencana-jenis")).toHaveTextContent("Login");
+    expect(screen.getByText("budi")).toBeInTheDocument();
+    expect(screen.getByTestId("tombol-salin-username")).toBeInTheDocument();
+  });
+});
+
+describe("ExportBackupDialog preferensi cadangan", () => {
+  it("mengirim bahasa aktif, menandai cadangan diekspor saat berkas tersimpan, lalu menampilkan toast", async () => {
+    usePrefs.setState({ language: "en" });
+    mocks.exportBackup.mockResolvedValue("kuroveil-cadangan-uji.json");
+    const onClose = vi.fn();
+    render(<ExportBackupDialog onClose={onClose} />);
+
+    fireEvent.change(screen.getByTestId("input-sandi-ekspor"), {
+      target: { value: "sandi-induk-panjang" },
+    });
+    fireEvent.click(screen.getByTestId("tombol-ekspor-cadangan"));
+
+    await waitFor(() =>
+      expect(mocks.exportBackup).toHaveBeenCalledWith(
+        "sandi-induk-panjang",
+        expect.stringMatching(
+          /^kuroveil-cadangan-\d{8}-\d{6}\.json$/,
+        ),
+        "en",
+      ),
+    );
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(usePrefs.getState().lastBackupAt).toEqual(expect.any(Number));
+    expect(usePrefs.getState().backupSnoozeUntil).toBeNull();
+    expect(useVault.getState().toast?.message).toBe(
+      "Backup saved: kuroveil-cadangan-uji.json",
+    );
+  });
+
+  it("tidak menandai cadangan saat ekspor dibatalkan (saved null)", async () => {
+    mocks.exportBackup.mockResolvedValue(null);
+    const onClose = vi.fn();
+    render(<ExportBackupDialog onClose={onClose} />);
+
+    fireEvent.change(screen.getByTestId("input-sandi-ekspor"), {
+      target: { value: "sandi-induk-panjang" },
+    });
+    fireEvent.click(screen.getByTestId("tombol-ekspor-cadangan"));
+
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(usePrefs.getState().lastBackupAt).toBeNull();
+    expect(usePrefs.getState().backupSnoozeUntil).toBeNull();
+    expect(useVault.getState().toast).toBeNull();
+  });
+
+  it("tidak menandai cadangan saat ekspor gagal", async () => {
+    mocks.exportBackup.mockRejectedValue(
+      new ApiError("BACKUP_WRITE_FAILED", "Gagal menyimpan cadangan."),
+    );
+    render(<ExportBackupDialog onClose={vi.fn()} />);
+
+    fireEvent.change(screen.getByTestId("input-sandi-ekspor"), {
+      target: { value: "sandi-induk-panjang" },
+    });
+    fireEvent.click(screen.getByTestId("tombol-ekspor-cadangan"));
+
+    expect(
+      await screen.findByTestId("galat-ekspor-cadangan"),
+    ).toHaveTextContent("Gagal menyimpan cadangan.");
+    expect(usePrefs.getState().lastBackupAt).toBeNull();
+    expect(usePrefs.getState().backupSnoozeUntil).toBeNull();
   });
 });

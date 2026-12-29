@@ -6,7 +6,7 @@ import { useBackButton } from "../lib/backButton";
 import { backupFileName } from "../lib/backup";
 import { useCountdown } from "../lib/useCountdown";
 import { useI18n } from "../lib/useI18n";
-import { useMotionReduced } from "../store/usePrefs";
+import { useMotionReduced, usePrefs } from "../store/usePrefs";
 import { useVault } from "../store/useVault";
 import { AttemptError } from "./AttemptError";
 
@@ -17,8 +17,9 @@ export interface ExportBackupDialogProps {
 }
 
 export function ExportBackupDialog({ onClose }: ExportBackupDialogProps) {
-  const { t } = useI18n();
+  const { language, t } = useI18n();
   const reducedMotion = useMotionReduced();
+  const markBackupExported = usePrefs((state) => state.markBackupExported);
   const handleLocked = useVault((state) => state.handleLocked);
   const showToast = useVault((state) => state.showToast);
 
@@ -72,11 +73,16 @@ export function ExportBackupDialog({ onClose }: ExportBackupDialogProps) {
     setError(null);
     setPending(true);
     try {
-      const saved = await api.exportBackup(password, backupFileName());
+      const saved = await api.exportBackup(
+        password,
+        backupFileName(),
+        language,
+      );
       if (!mountedRef.current) return;
       setPending(false);
       setPassword("");
       if (saved !== null) {
+        markBackupExported(Date.now());
         showToast(t.toasts.backupExported(saved));
       }
       onClose();

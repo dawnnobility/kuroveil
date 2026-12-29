@@ -20,12 +20,16 @@ import { EntryDetail } from "./EntryDetail";
 const MASK = "•".repeat(12);
 const ENTRY: EntryMeta = {
   id: "e1",
+  kind: "login",
   title: "Bank",
   username: "budi",
   hasNotes: false,
   url: "",
   favorite: false,
   hasTotp: false,
+  tags: [],
+  historyCount: 0,
+  createdAt: Date.now(),
   updatedAt: null,
 };
 
@@ -808,12 +812,16 @@ describe("EntryDetail", () => {
 
     const other: EntryMeta = {
       id: "e2",
+      kind: "login",
       title: "Surel",
       username: "sari",
       hasNotes: false,
       url: "",
       favorite: false,
       hasTotp: false,
+      tags: [],
+      historyCount: 0,
+      createdAt: Date.now(),
       updatedAt: null,
     };
     rerender(<EntryDetail entry={other} onClose={vi.fn()} />);
@@ -862,12 +870,16 @@ describe("EntryDetail", () => {
       <EntryDetail
         entry={{
           id: "e2",
+          kind: "login",
           title: "Surel",
           username: "sari",
           hasNotes: false,
           url: "",
           favorite: false,
           hasTotp: false,
+          tags: [],
+          historyCount: 0,
+          createdAt: Date.now(),
           updatedAt: null,
         }}
         onClose={vi.fn()}

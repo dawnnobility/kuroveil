@@ -27,12 +27,16 @@ import { VaultScreen } from "./VaultScreen";
 
 const ENTRY: EntryMeta = {
   id: "e1",
+  kind: "login",
   title: "Bank",
   username: "budi",
   hasNotes: false,
   url: "",
   favorite: false,
   hasTotp: false,
+  tags: [],
+  historyCount: 0,
+  createdAt: Date.now(),
   updatedAt: null,
 };
 
@@ -45,6 +49,7 @@ function resetStore() {
     error: null,
     retryUntil: null,
     entries: [],
+    allEntries: [],
     query: "",
     entriesLoading: false,
     toast: null,
@@ -141,6 +146,7 @@ describe("ekspor cadangan", () => {
         expect.stringMatching(
           /^kuroveil-cadangan-\d{8}-\d{6}\.json$/,
         ),
+        "id",
       ),
     );
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
@@ -635,9 +641,9 @@ describe("saring dan urutkan daftar", () => {
         }),
     );
 
-    fireEvent.click(screen.getByTestId("saring-favorite"));
+    fireEvent.click(screen.getByTestId("chip-favorit"));
     await waitFor(() =>
-      expect(mocks.listEntries).toHaveBeenLastCalledWith(
+      expect(mocks.listEntries).toHaveBeenCalledWith(
         "favorite",
         "titleAsc",
       ),
@@ -660,9 +666,9 @@ describe("saring dan urutkan daftar", () => {
     await screen.findByText("Bank");
     expect(mocks.listEntries).toHaveBeenLastCalledWith("all", "titleAsc");
 
-    fireEvent.click(screen.getByTestId("saring-favorite"));
+    fireEvent.click(screen.getByTestId("chip-favorit"));
     await waitFor(() =>
-      expect(mocks.listEntries).toHaveBeenLastCalledWith(
+      expect(mocks.listEntries).toHaveBeenCalledWith(
         "favorite",
         "titleAsc",
       ),
@@ -673,7 +679,7 @@ describe("saring dan urutkan daftar", () => {
       target: { value: "updatedDesc" },
     });
     await waitFor(() =>
-      expect(mocks.listEntries).toHaveBeenLastCalledWith(
+      expect(mocks.listEntries).toHaveBeenCalledWith(
         "favorite",
         "updatedDesc",
       ),
@@ -688,7 +694,7 @@ describe("saring dan urutkan daftar", () => {
       await screen.findByText("Belum ada entri. Tambahkan akun pertama."),
     ).toBeInTheDocument();
 
-    fireEvent.click(screen.getByTestId("saring-favorite"));
+    fireEvent.click(screen.getByTestId("chip-favorit"));
     expect(
       await screen.findByText("Belum ada entri favorit."),
     ).toBeInTheDocument();

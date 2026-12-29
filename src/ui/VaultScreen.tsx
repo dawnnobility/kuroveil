@@ -12,19 +12,25 @@ import {
   Star,
 } from "lucide-react";
 import { api } from "../lib/api";
+import {
+  oldestEntryTimestamp,
+  shouldShowBackupReminder,
+} from "../lib/backupReminder";
 import { SEARCH_DEBOUNCE_MS } from "../lib/constants";
 import { translate } from "../lib/i18n";
 import { attemptSecretAction } from "../lib/secretAction";
+import { tagKey, tagMatches, uniqueTags } from "../lib/tags";
 import type { EntryFilter, EntryMeta, EntrySort } from "../lib/types";
 import { useI18n } from "../lib/useI18n";
 import { trimWhitespace } from "../lib/validation";
-import { ENTRY_FILTERS, ENTRY_SORTS, usePrefs } from "../store/usePrefs";
+import { ENTRY_SORTS, usePrefs } from "../store/usePrefs";
 import { useVault } from "../store/useVault";
 import { BrandBar } from "./BrandBar";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { EntryCard } from "./EntryCard";
 import { EntryDetail } from "./EntryDetail";
 import { EntryForm } from "./EntryForm";
+import { ExportBackupDialog } from "./ExportBackupDialog";
 import { SecurityStrip } from "./SecurityStrip";
 import { VerifySheet } from "./VerifySheet";
 
@@ -36,6 +42,7 @@ type FormState =
 export function VaultScreen() {
   const { language, t } = useI18n();
   const entries = useVault((state) => state.entries);
+  const allEntries = useVault((state) => state.allEntries);
   const entriesLoading = useVault((state) => state.entriesLoading);
   const query = useVault((state) => state.query);
   const setQuery = useVault((state) => state.setQuery);
@@ -48,9 +55,15 @@ export function VaultScreen() {
   const error = useVault((state) => state.error);
   const entryFilter = usePrefs((state) => state.entryFilter);
   const entrySort = usePrefs((state) => state.entrySort);
+  const lastBackupAt = usePrefs((state) => state.lastBackupAt);
+  const backupSnoozeUntil = usePrefs((state) => state.backupSnoozeUntil);
   const setEntryFilter = usePrefs((state) => state.setEntryFilter);
   const setEntrySort = usePrefs((state) => state.setEntrySort);
+  const snoozeBackupReminder = usePrefs(
+    (state) => state.snoozeBackupReminder,
+  );
 
+  const [exportDialogOpen, setExportDialogOpen] = useState(false);
   const [inputValue, setInputValue] = useState(query);
   const [biometricSaving, setBiometricSaving] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -259,6 +272,16 @@ export function VaultScreen() {
 
   const kosong = !entriesLoading && entries.length === 0;
   const hasQuery = trimWhitespace(query) !== "";
+  const allTags = uniqueTags(allEntries);
+  const showBackupBanner = shouldShowBackupReminder({
+    entryCount: allEntries.length,
+    oldestEntryAt: oldestEntryTimestamp(allEntries),
+    lastBackupAt,
+    backupSnoozeUntil,
+    now: Date.now(),
+  });
+  const emptyTagActive =
+    typeof entryFilter === "object" && allEntries.length > 0;
   const countLabel = hasQuery
     ? t.vault.resultCount(entries.length)
     : t.vault.entryCount(entries.length);
@@ -403,46 +426,95 @@ export function VaultScreen() {
             </p>
           )}
 
-          <div className="flex flex-wrap items-end gap-3">
-            <div className="flex flex-col gap-1.5">
-              <span id="label-saring-daerah" className="kv-label">
-                {t.vault.filterLabel}
-              </span>
-              <div
-                role="group"
-                aria-labelledby="label-saring-daerah"
-                className="flex gap-1 rounded-[4px] border border-kv-steel bg-kv-graphite/70 p-1"
-              >
-                {ENTRY_FILTERS.map((filter) => {
-                  const active = entryFilter === filter;
-                  return (
-                    <button
-                      key={filter}
-                      type="button"
-                      aria-pressed={active}
-                      data-testid={`saring-${filter}`}
-                      onClick={() => handleFilterChange(filter)}
-                      className={`inline-flex min-h-11 items-center justify-center gap-1.5 rounded-[3px] border px-3 py-2 text-sm font-medium transition-colors duration-150 ${
-                        active
-                          ? "border-kv-amber/60 bg-kv-amber/15 text-kv-amber"
-                          : "border-transparent text-kv-fog hover:bg-kv-graphite hover:text-kv-aluminium"
-                      }`}
-                    >
-                      {filter === "favorite" && (
-                        <Star
-                          aria-hidden="true"
-                          strokeWidth={1.75}
-                          className={`size-3.5 ${active ? "fill-current" : ""}`}
-                        />
-                      )}
-                      {filter === "all"
-                        ? t.vault.filterAll
-                        : t.vault.filterFavorite}
-                    </button>
-                  );
-                })}
+          {showBackupBanner && (
+            <div
+              data-testid="banner-cadangan"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-[4px] border border-kv-amber/50 bg-kv-graphite/70 px-4 py-3"
+            >
+              <p className="text-sm leading-relaxed text-kv-aluminium">
+                {t.vault.backupReminder}
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  data-testid="tombol-banner-ekspor"
+                  onClick={() => setExportDialogOpen(true)}
+                  className="kv-btn kv-btn-primary min-h-11 px-3.5"
+                >
+                  {t.vault.backupNow}
+                </button>
+                <button
+                  type="button"
+                  data-testid="tombol-banner-nanti"
+                  onClick={() => snoozeBackupReminder(Date.now())}
+                  className="kv-btn kv-btn-secondary min-h-11 px-3.5"
+                >
+                  {t.vault.backupLater}
+                </button>
               </div>
             </div>
+          )}
+
+          <div
+            role="group"
+            aria-label={t.vault.tagFilterLabel}
+            className="flex gap-2 overflow-x-auto pb-1"
+          >
+            <button
+              type="button"
+              data-testid="chip-semua"
+              aria-pressed={entryFilter === "all"}
+              onClick={() => handleFilterChange("all")}
+              className={`inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-[3px] border px-3.5 py-2 text-sm font-medium transition-colors duration-150 ${
+                entryFilter === "all"
+                  ? "border-kv-amber/60 bg-kv-amber/15 text-kv-amber"
+                  : "border-kv-edge text-kv-fog hover:bg-kv-graphite hover:text-kv-aluminium"
+              }`}
+            >
+              {t.vault.filterAll}
+            </button>
+            <button
+              type="button"
+              data-testid="chip-favorit"
+              aria-pressed={entryFilter === "favorite"}
+              onClick={() => handleFilterChange("favorite")}
+              className={`inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-[3px] border px-3.5 py-2 text-sm font-medium transition-colors duration-150 ${
+                entryFilter === "favorite"
+                  ? "border-kv-amber/60 bg-kv-amber/15 text-kv-amber"
+                  : "border-kv-edge text-kv-fog hover:bg-kv-graphite hover:text-kv-aluminium"
+              }`}
+            >
+              <Star
+                aria-hidden="true"
+                strokeWidth={1.75}
+                className={`size-3.5 ${entryFilter === "favorite" ? "fill-current" : ""}`}
+              />
+              {t.vault.filterFavorite}
+            </button>
+            {allTags.map((tag) => {
+              const active =
+                typeof entryFilter === "object" &&
+                tagMatches(tag, entryFilter.tag);
+              return (
+                <button
+                  key={tagKey(tag)}
+                  type="button"
+                  data-testid={`chip-tag-${tagKey(tag)}`}
+                  aria-pressed={active}
+                  onClick={() => handleFilterChange({ tag })}
+                  className={`inline-flex min-h-11 shrink-0 items-center justify-center rounded-[3px] border px-3.5 py-2 text-sm font-medium transition-colors duration-150 ${
+                    active
+                      ? "border-kv-amber/60 bg-kv-amber/15 text-kv-amber"
+                      : "border-kv-edge text-kv-fog hover:bg-kv-graphite hover:text-kv-aluminium"
+                  }`}
+                >
+                  #{tag}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex flex-wrap items-end gap-3">
             <div className="flex min-w-0 flex-1 flex-col gap-1.5 sm:flex-none">
               <label htmlFor={sortId} className="kv-label">
                 {t.vault.sortLabel}
@@ -536,9 +608,11 @@ export function VaultScreen() {
               >
                 {hasQuery
                   ? t.vault.emptySearch
-                  : entryFilter === "favorite"
-                    ? t.vault.emptyFavorite
-                    : t.vault.emptyVault}
+                  : emptyTagActive
+                    ? t.vault.emptyTag
+                    : entryFilter === "favorite"
+                      ? t.vault.emptyFavorite
+                      : t.vault.emptyVault}
               </p>
             </div>
           )}
@@ -591,6 +665,10 @@ export function VaultScreen() {
           onClose={() => setVerifyDelete(null)}
           onVerified={handleDeleteVerified}
         />
+      )}
+
+      {exportDialogOpen && (
+        <ExportBackupDialog onClose={() => setExportDialogOpen(false)} />
       )}
     </section>
   );

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../lib/api";
 import type { EntryMeta, StatusView } from "../lib/types";
 import { installApiMock, type ApiMock } from "../test/api.mock";
+import { defaultPrefs, usePrefs } from "./usePrefs";
 import { useVault } from "./useVault";
 
 function resetStore() {
@@ -10,6 +11,7 @@ function resetStore() {
     biometricUnlock: false,
     error: null,
     entries: [],
+    allEntries: [],
     query: "",
     entriesLoading: false,
     toast: null,
@@ -19,22 +21,30 @@ function resetStore() {
 const CONTOH_ENTRI: EntryMeta[] = [
   {
     id: "e1",
+    kind: "login",
     title: "Bank",
     username: "budi",
     hasNotes: false,
     url: "",
     favorite: false,
     hasTotp: false,
+    tags: ["Keuangan"],
+    historyCount: 0,
+    createdAt: null,
     updatedAt: null,
   },
   {
     id: "e2",
+    kind: "login",
     title: "Surel",
     username: "budi@contoh.id",
     hasNotes: true,
     url: "",
     favorite: false,
     hasTotp: false,
+    tags: ["Pribadi"],
+    historyCount: 0,
+    createdAt: null,
     updatedAt: null,
   },
 ];
@@ -43,11 +53,13 @@ let mocks: ApiMock;
 
 beforeEach(() => {
   resetStore();
+  usePrefs.setState(defaultPrefs());
 });
 
 afterEach(() => {
   vi.restoreAllMocks();
   resetStore();
+  usePrefs.setState(defaultPrefs());
 });
 
 describe("useVault", () => {
@@ -610,6 +622,7 @@ describe("useVault", () => {
         error: "galat",
         toast: { id: 1, message: "pesan" },
         entries: CONTOH_ENTRI,
+        allEntries: CONTOH_ENTRI,
         query: "bank",
         entriesLoading: true,
       });
@@ -622,6 +635,7 @@ describe("useVault", () => {
         error: null,
         toast: null,
         entries: [],
+        allEntries: [],
         query: "",
         entriesLoading: false,
       });
@@ -648,6 +662,50 @@ describe("useVault", () => {
 
       expect(useVault.getState().error).toBeNull();
     });
+
+    it("handleRestored mengosongkan allEntries lalu memuat ulang saat brankas terbuka", async () => {
+      mocks = installApiMock();
+      mocks.listEntries.mockResolvedValue(CONTOH_ENTRI);
+      useVault.setState({
+        phase: "unlocked",
+        entries: CONTOH_ENTRI,
+        allEntries: CONTOH_ENTRI,
+        query: "bank",
+      });
+
+      useVault.getState().handleRestored({
+        hasVault: true,
+        unlocked: true,
+        biometricUnlock: false,
+      });
+
+      expect(useVault.getState().allEntries).toEqual([]);
+      await vi.waitFor(() =>
+        expect(useVault.getState().allEntries).toEqual(CONTOH_ENTRI),
+      );
+    });
+
+    it("handleRestored saat terkunci mengosongkan allEntries tanpa memuat daftar", () => {
+      mocks = installApiMock();
+      useVault.setState({
+        phase: "unlocked",
+        entries: CONTOH_ENTRI,
+        allEntries: CONTOH_ENTRI,
+      });
+
+      useVault.getState().handleRestored({
+        hasVault: true,
+        unlocked: false,
+        biometricUnlock: false,
+      });
+
+      expect(useVault.getState()).toMatchObject({
+        phase: "locked",
+        entries: [],
+        allEntries: [],
+      });
+      expect(mocks.listEntries).not.toHaveBeenCalled();
+    });
   });
 
   describe("reloadEntries", () => {
@@ -656,25 +714,26 @@ describe("useVault", () => {
       useVault.setState({ phase: "unlocked" });
     });
 
-    it("memuat daftar lewat listEntries saat query kosong", async () => {
+    it("memuat daftar lewat listEntries dan metadata semua entri secara paralel saat query kosong", async () => {
       mocks.listEntries.mockResolvedValue(CONTOH_ENTRI);
 
       await useVault.getState().reloadEntries();
 
-      expect(mocks.listEntries).toHaveBeenCalledTimes(1);
+      expect(mocks.listEntries).toHaveBeenCalledTimes(2);
+      expect(mocks.listEntries).toHaveBeenNthCalledWith(1, "all", "titleAsc");
+      expect(mocks.listEntries).toHaveBeenNthCalledWith(2, "all", "titleAsc");
       expect(mocks.searchEntries).not.toHaveBeenCalled();
       expect(useVault.getState().entries).toEqual(CONTOH_ENTRI);
+      expect(useVault.getState().allEntries).toEqual(CONTOH_ENTRI);
       expect(useVault.getState().entriesLoading).toBe(false);
     });
 
     it("menandai entriesLoading selama permintaan berjalan", async () => {
       let selesai!: (entries: EntryMeta[]) => void;
-      mocks.listEntries.mockImplementation(
-        () =>
-          new Promise<EntryMeta[]>((resolve) => {
-            selesai = resolve;
-          }),
-      );
+      const pending = new Promise<EntryMeta[]>((resolve) => {
+        selesai = resolve;
+      });
+      mocks.listEntries.mockReturnValue(pending);
 
       const janji = useVault.getState().reloadEntries();
       expect(useVault.getState().entriesLoading).toBe(true);
@@ -684,17 +743,100 @@ describe("useVault", () => {
 
       expect(useVault.getState().entriesLoading).toBe(false);
       expect(useVault.getState().entries).toEqual(CONTOH_ENTRI);
+      expect(useVault.getState().allEntries).toEqual(CONTOH_ENTRI);
     });
 
-    it("memakai searchEntries dengan query saat query terisi", async () => {
+    it("memakai searchEntries dengan query dan tetap memuat metadata semua entri", async () => {
       useVault.setState({ query: " bank " });
       mocks.searchEntries.mockResolvedValue([CONTOH_ENTRI[0]]);
+      mocks.listEntries.mockResolvedValue(CONTOH_ENTRI);
 
       await useVault.getState().reloadEntries();
 
       expect(mocks.searchEntries).toHaveBeenCalledWith(" bank ", "all", "titleAsc");
-      expect(mocks.listEntries).not.toHaveBeenCalled();
+      expect(mocks.listEntries).toHaveBeenCalledTimes(1);
+      expect(mocks.listEntries).toHaveBeenCalledWith("all", "titleAsc");
       expect(useVault.getState().entries).toEqual([CONTOH_ENTRI[0]]);
+      expect(useVault.getState().allEntries).toEqual(CONTOH_ENTRI);
+    });
+
+    it("memuat metadata semua entri walau filter favorit atau tag aktif", async () => {
+      usePrefs.getState().setEntryFilter("favorite");
+      mocks.listEntries.mockImplementation(async (filter) =>
+        filter === "favorite" ? [CONTOH_ENTRI[1]] : CONTOH_ENTRI,
+      );
+
+      await useVault.getState().reloadEntries();
+
+      expect(mocks.listEntries).toHaveBeenCalledWith("favorite", "titleAsc");
+      expect(mocks.listEntries).toHaveBeenCalledWith("all", "titleAsc");
+      expect(useVault.getState().entries).toEqual([CONTOH_ENTRI[1]]);
+      expect(useVault.getState().allEntries).toEqual(CONTOH_ENTRI);
+
+      usePrefs.getState().setEntryFilter({ tag: "Keuangan" });
+      mocks.listEntries.mockClear();
+      mocks.listEntries.mockImplementation(async (filter) =>
+        typeof filter === "object" && filter.tag === "Keuangan"
+          ? [CONTOH_ENTRI[0]]
+          : CONTOH_ENTRI,
+      );
+
+      await useVault.getState().reloadEntries();
+
+      expect(mocks.listEntries).toHaveBeenCalledWith(
+        { tag: "Keuangan" },
+        "titleAsc",
+      );
+      expect(mocks.listEntries).toHaveBeenCalledWith("all", "titleAsc");
+      expect(useVault.getState().entries).toEqual([CONTOH_ENTRI[0]]);
+      expect(useVault.getState().allEntries).toEqual(CONTOH_ENTRI);
+    });
+
+    it("mereset filter tag yang hilang ke all lalu memuat ulang sekali dengan query tetap", async () => {
+      usePrefs.getState().setEntryFilter({ tag: "Hilang" });
+      useVault.setState({ query: "bank" });
+      mocks.searchEntries.mockImplementation(async (_query, filter) =>
+        typeof filter === "object" ? [] : [CONTOH_ENTRI[0]],
+      );
+      mocks.listEntries.mockResolvedValue(CONTOH_ENTRI);
+
+      await useVault.getState().reloadEntries();
+
+      expect(mocks.searchEntries).toHaveBeenNthCalledWith(
+        1,
+        "bank",
+        { tag: "Hilang" },
+        "titleAsc",
+      );
+      expect(mocks.listEntries).toHaveBeenCalledWith("all", "titleAsc");
+      expect(usePrefs.getState().entryFilter).toBe("all");
+      expect(useVault.getState().query).toBe("bank");
+      expect(mocks.searchEntries).toHaveBeenNthCalledWith(
+        2,
+        "bank",
+        "all",
+        "titleAsc",
+      );
+      expect(mocks.listEntries).toHaveBeenCalledTimes(2);
+      expect(useVault.getState().entries).toEqual([CONTOH_ENTRI[0]]);
+      expect(useVault.getState().allEntries).toEqual(CONTOH_ENTRI);
+    });
+
+    it("tidak mereset filter tag yang masih ada di metadata", async () => {
+      usePrefs.getState().setEntryFilter({ tag: "keuangan" });
+      mocks.listEntries.mockImplementation(async (filter) =>
+        typeof filter === "object" ? [] : CONTOH_ENTRI,
+      );
+
+      await useVault.getState().reloadEntries();
+
+      expect(usePrefs.getState().entryFilter).toEqual({ tag: "keuangan" });
+      expect(mocks.listEntries).toHaveBeenCalledTimes(2);
+      expect(mocks.listEntries).toHaveBeenCalledWith(
+        { tag: "keuangan" },
+        "titleAsc",
+      );
+      expect(mocks.listEntries).toHaveBeenCalledWith("all", "titleAsc");
     });
 
     it("mengunci dan mengosongkan toast bila galat LOCKED", async () => {
@@ -733,51 +875,53 @@ describe("useVault", () => {
     });
 
     it("mengabaikan hasil permintaan lama yang selesai belakangan dan memakai hasil terbaru", async () => {
-      let resolveFirst!: (entries: EntryMeta[]) => void;
-      let resolveSecond!: (entries: EntryMeta[]) => void;
-      mocks.listEntries
-        .mockImplementationOnce(
-          () =>
-            new Promise<EntryMeta[]>((resolve) => {
-              resolveFirst = resolve;
-            }),
-        )
-        .mockImplementationOnce(
-          () =>
-            new Promise<EntryMeta[]>((resolve) => {
-              resolveSecond = resolve;
-            }),
-        );
+      const resolvers: Array<(entries: EntryMeta[]) => void> = [];
+      mocks.listEntries.mockImplementation(
+        () =>
+          new Promise<EntryMeta[]>((resolve) => {
+            resolvers.push(resolve);
+          }),
+      );
 
       const first = useVault.getState().reloadEntries();
       expect(useVault.getState().entriesLoading).toBe(true);
       const second = useVault.getState().reloadEntries();
+      expect(resolvers).toHaveLength(4);
 
-      resolveSecond([CONTOH_ENTRI[1]]);
+      resolvers[2]([CONTOH_ENTRI[1]]);
+      resolvers[3]([CONTOH_ENTRI[1]]);
       await second;
       expect(useVault.getState().entries).toEqual([CONTOH_ENTRI[1]]);
+      expect(useVault.getState().allEntries).toEqual([CONTOH_ENTRI[1]]);
       expect(useVault.getState().entriesLoading).toBe(false);
 
-      resolveFirst(CONTOH_ENTRI);
+      resolvers[0](CONTOH_ENTRI);
+      resolvers[1](CONTOH_ENTRI);
       await first;
       expect(useVault.getState().entries).toEqual([CONTOH_ENTRI[1]]);
+      expect(useVault.getState().allEntries).toEqual([CONTOH_ENTRI[1]]);
       expect(useVault.getState().entriesLoading).toBe(false);
     });
 
     it("mengabaikan hasil list lama setelah query berubah menjadi pencarian", async () => {
       let resolveList!: (entries: EntryMeta[]) => void;
-      mocks.listEntries.mockImplementationOnce(
-        () =>
-          new Promise<EntryMeta[]>((resolve) => {
+      let calls = 0;
+      mocks.listEntries.mockImplementation(() => {
+        calls += 1;
+        if (calls === 1) {
+          return new Promise<EntryMeta[]>((resolve) => {
             resolveList = resolve;
-          }),
-      );
+          });
+        }
+        return Promise.resolve(CONTOH_ENTRI);
+      });
       mocks.searchEntries.mockResolvedValue([CONTOH_ENTRI[0]]);
 
       const listRequest = useVault.getState().reloadEntries();
       await useVault.getState().setQuery("bank");
 
       expect(useVault.getState().entries).toEqual([CONTOH_ENTRI[0]]);
+      expect(useVault.getState().allEntries).toEqual(CONTOH_ENTRI);
       expect(useVault.getState().entriesLoading).toBe(false);
 
       resolveList(CONTOH_ENTRI);
@@ -786,9 +930,13 @@ describe("useVault", () => {
       expect(useVault.getState().entriesLoading).toBe(false);
     });
 
-    it("handleLocked saat permintaan terbang membuang hasil dan mengosongkan entries serta query", async () => {
+    it("handleLocked saat permintaan terbang membuang hasil dan mengosongkan entries, allEntries, serta query", async () => {
       let resolveEntries!: (entries: EntryMeta[]) => void;
-      useVault.setState({ query: "bank", entries: CONTOH_ENTRI });
+      useVault.setState({
+        query: "bank",
+        entries: CONTOH_ENTRI,
+        allEntries: CONTOH_ENTRI,
+      });
       mocks.searchEntries.mockImplementation(
         () =>
           new Promise<EntryMeta[]>((resolve) => {
@@ -803,6 +951,7 @@ describe("useVault", () => {
       expect(useVault.getState()).toMatchObject({
         phase: "locked",
         entries: [],
+        allEntries: [],
         query: "",
         entriesLoading: false,
       });
@@ -812,6 +961,7 @@ describe("useVault", () => {
       expect(useVault.getState()).toMatchObject({
         phase: "locked",
         entries: [],
+        allEntries: [],
         query: "",
         entriesLoading: false,
         toast: null,
@@ -835,14 +985,16 @@ describe("useVault", () => {
 
     it("mengabaikan galat permintaan basi termasuk LOCKED tanpa toast atau mengunci", async () => {
       let rejectFirst!: (err: unknown) => void;
-      mocks.listEntries
-        .mockImplementationOnce(
-          () =>
-            new Promise<EntryMeta[]>((_resolve, reject) => {
-              rejectFirst = reject;
-            }),
-        )
-        .mockResolvedValueOnce([CONTOH_ENTRI[0]]);
+      let calls = 0;
+      mocks.listEntries.mockImplementation(() => {
+        calls += 1;
+        if (calls === 1) {
+          return new Promise<EntryMeta[]>((_resolve, reject) => {
+            rejectFirst = reject;
+          });
+        }
+        return Promise.resolve([CONTOH_ENTRI[0]]);
+      });
 
       const first = useVault.getState().reloadEntries();
       const second = useVault.getState().reloadEntries();
@@ -856,20 +1008,23 @@ describe("useVault", () => {
         phase: "unlocked",
         toast: null,
         entries: [CONTOH_ENTRI[0]],
+        allEntries: [CONTOH_ENTRI[0]],
         entriesLoading: false,
       });
     });
 
     it("mengabaikan galat non-LOCKED dari permintaan basi tanpa toast", async () => {
       let rejectFirst!: (err: unknown) => void;
-      mocks.listEntries
-        .mockImplementationOnce(
-          () =>
-            new Promise<EntryMeta[]>((_resolve, reject) => {
-              rejectFirst = reject;
-            }),
-        )
-        .mockResolvedValueOnce([CONTOH_ENTRI[1]]);
+      let calls = 0;
+      mocks.listEntries.mockImplementation(() => {
+        calls += 1;
+        if (calls === 1) {
+          return new Promise<EntryMeta[]>((_resolve, reject) => {
+            rejectFirst = reject;
+          });
+        }
+        return Promise.resolve([CONTOH_ENTRI[1]]);
+      });
 
       const first = useVault.getState().reloadEntries();
       const second = useVault.getState().reloadEntries();
@@ -884,6 +1039,7 @@ describe("useVault", () => {
         phase: "unlocked",
         toast: null,
         entries: [CONTOH_ENTRI[1]],
+        allEntries: [CONTOH_ENTRI[1]],
         entriesLoading: false,
       });
     });
@@ -897,12 +1053,15 @@ describe("useVault", () => {
 
     it("menyimpan query lalu memuat ulang dengan pencarian", async () => {
       mocks.searchEntries.mockResolvedValue([CONTOH_ENTRI[0]]);
+      mocks.listEntries.mockResolvedValue(CONTOH_ENTRI);
 
       await useVault.getState().setQuery("bank");
 
       expect(useVault.getState().query).toBe("bank");
       expect(mocks.searchEntries).toHaveBeenCalledWith("bank", "all", "titleAsc");
+      expect(mocks.listEntries).toHaveBeenCalledWith("all", "titleAsc");
       expect(useVault.getState().entries).toEqual([CONTOH_ENTRI[0]]);
+      expect(useVault.getState().allEntries).toEqual(CONTOH_ENTRI);
     });
 
     it("kembali memakai listEntries saat query dikosongkan", async () => {
@@ -912,7 +1071,8 @@ describe("useVault", () => {
       await useVault.getState().setQuery("");
 
       expect(useVault.getState().query).toBe("");
-      expect(mocks.listEntries).toHaveBeenCalledTimes(1);
+      expect(mocks.listEntries).toHaveBeenCalledTimes(2);
+      expect(mocks.listEntries).toHaveBeenCalledWith("all", "titleAsc");
       expect(mocks.searchEntries).not.toHaveBeenCalled();
     });
   });

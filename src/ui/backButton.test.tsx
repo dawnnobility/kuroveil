@@ -60,12 +60,16 @@ vi.mock("@tauri-apps/api/app", () => ({
 const ENTRI: EntryMeta[] = [
   {
     id: "e1",
+    kind: "login",
     title: "Bank",
     username: "budi",
     hasNotes: false,
     url: "",
     favorite: false,
     hasTotp: false,
+    tags: [],
+    historyCount: 0,
+    createdAt: Date.now(),
     updatedAt: null,
   },
 ];
@@ -81,6 +85,7 @@ function resetStore() {
     biometricUnlock: false,
     error: null,
     entries: [],
+    allEntries: [],
     query: "",
     entriesLoading: false,
     toast: null,

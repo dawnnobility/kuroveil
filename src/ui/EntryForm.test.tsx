@@ -18,12 +18,16 @@ import { EntryForm } from "./EntryForm";
 
 const META: EntryMeta = {
   id: "e1",
+  kind: "login",
   title: "Bank",
   username: "budi",
   hasNotes: false,
   url: "",
   favorite: false,
   hasTotp: false,
+  tags: [],
+  historyCount: 0,
+  createdAt: Date.now(),
   updatedAt: null,
 };
 
