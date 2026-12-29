@@ -15,10 +15,12 @@ pub fn search_meta(metas: &[EntryMeta], query: &str) -> Vec<EntryMeta> {
             let title = meta.title.to_lowercase();
             let username = meta.username.to_lowercase();
             let url = meta.url.to_lowercase();
+            let tags: Vec<String> = meta.tags.iter().map(|tag| tag.to_lowercase()).collect();
             tokens.iter().all(|token| {
                 title.contains(token.as_str())
                     || username.contains(token.as_str())
                     || url.contains(token.as_str())
+                    || tags.iter().any(|tag| tag.contains(token.as_str()))
             })
         })
         .cloned()
@@ -181,5 +183,30 @@ mod tests {
         assert_eq!(ids(&search_meta(&metas, "банк")), ["b"]);
         assert_eq!(ids(&search_meta(&metas, "БАНК")), ["b"]);
         assert_eq!(ids(&search_meta(&metas, "🏦 ém")), ["a"]);
+    }
+
+    fn meta_with_tags(id: &str, title: &str, username: &str, tags: &[&str]) -> EntryMeta {
+        let mut meta = meta(id, title, username, false);
+        meta.tags = tags.iter().map(|tag| tag.to_string()).collect();
+        meta
+    }
+
+    #[test]
+    fn tag_ikut_dicocokkan_dan_semua_token_wajib_cocok_dalam_entri_yang_sama() {
+        let metas = vec![
+            meta_with_tags("a", "Bank", "budi", &["Kantor Pusat", "Keuangan"]),
+            meta_with_tags("b", "Surel", "sari", &["pribadi"]),
+            meta_with_tags("c", "Toko", "andi", &["kantor"]),
+        ];
+        assert_eq!(ids(&search_meta(&metas, "kantor")), ["a", "c"]);
+        assert_eq!(ids(&search_meta(&metas, "KANTOR PUSAT")), ["a"]);
+        assert_eq!(ids(&search_meta(&metas, "pusat")), ["a"]);
+        assert_eq!(ids(&search_meta(&metas, "bank kantor")), ["a"]);
+        assert_eq!(ids(&search_meta(&metas, "budi keuangan")), ["a"]);
+        assert_eq!(ids(&search_meta(&metas, "pribadi sari")), ["b"]);
+        assert!(ids(&search_meta(&metas, "bank pribadi")).is_empty());
+        assert!(ids(&search_meta(&metas, "surel kantor")).is_empty());
+        assert!(ids(&search_meta(&metas, "pusat sari")).is_empty());
+        assert!(ids(&search_meta(&metas, "keuangan pribadi")).is_empty());
     }
 }

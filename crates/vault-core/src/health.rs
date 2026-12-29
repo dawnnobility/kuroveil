@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::constants::{MS_PER_DAY, STALE_PASSWORD_DAYS};
-use crate::model::{Entry, Vault};
+use crate::model::{Entry, EntryFilter, EntryKind, EntrySort, Vault};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -17,6 +17,7 @@ pub struct HealthReport {
     pub weak: Vec<HealthIssue>,
     pub reused: Vec<HealthIssue>,
     pub stale: Vec<HealthIssue>,
+    pub no2fa: Vec<HealthIssue>,
 }
 
 /// Perkiraan entropi kasar, sama dengan hitungan di ui (passwordStrength.ts).
@@ -87,6 +88,9 @@ pub fn analyze(vault: &Vault, now_ms: u64) -> HealthReport {
 
     let mut groups: Vec<(&str, Vec<&Entry>)> = Vec::new();
     for entry in &vault.entries {
+        if entry.kind != EntryKind::Login {
+            continue;
+        }
         if strength_bits(&entry.password) < 40.0 {
             weak.push(issue(entry));
         }
@@ -106,11 +110,22 @@ pub fn analyze(vault: &Vault, now_ms: u64) -> HealthReport {
         }
     }
 
+    let no2fa: Vec<HealthIssue> = vault
+        .sorted_meta_by(&EntryFilter::All, EntrySort::TitleAsc)
+        .into_iter()
+        .filter(|meta| meta.kind == EntryKind::Login && !meta.has_totp)
+        .map(|meta| HealthIssue {
+            id: meta.id,
+            title: meta.title,
+        })
+        .collect();
+
     HealthReport {
         total: vault.entries.len(),
         weak,
         reused,
         stale,
+        no2fa,
     }
 }
 
@@ -206,5 +221,103 @@ mod tests {
         assert_eq!(ids, ["basi"]);
         assert_eq!(report.reused.len(), 3);
         assert_eq!(report.total, 3);
+    }
+
+    fn entry_of_kind(
+        id: &str,
+        title: &str,
+        kind: crate::model::EntryKind,
+        password: &str,
+        with_totp: bool,
+        password_changed_at: Option<u64>,
+    ) -> Entry {
+        let mut entry = entry(id, password, password_changed_at);
+        entry.title = title.to_string();
+        entry.kind = kind;
+        if with_totp {
+            entry.totp = Some(crate::model::TotpConfig {
+                secret: "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ".to_string(),
+                algorithm: "SHA1".to_string(),
+                digits: 6,
+                period: 30,
+            });
+        }
+        if kind == crate::model::EntryKind::Card {
+            entry.card = Some(crate::model::CardFields {
+                holder: "Budi".to_string(),
+                number: "4111111111111111".to_string(),
+                expiry: "01/30".to_string(),
+                security_code: "123".to_string(),
+            });
+        }
+        if kind == crate::model::EntryKind::Note {
+            entry.notes = "isi catatan".to_string();
+        }
+        entry
+    }
+
+    #[test]
+    fn hanya_login_yang_dihitung_di_kategori_dan_no2fa() {
+        use crate::model::EntryKind;
+
+        let v = vault(vec![
+            entry_of_kind("lemah", "Login Lemah", EntryKind::Login, "abc123", false, Some(0)),
+            entry_of_kind("kartu", "Kartu", EntryKind::Card, "", false, Some(0)),
+            entry_of_kind("catatan", "Catatan", EntryKind::Note, "", false, Some(0)),
+            entry_of_kind(
+                "kuat",
+                "Login Kuat",
+                EntryKind::Login,
+                "Kuda!Lari#Cepat99",
+                true,
+                None,
+            ),
+        ]);
+        let now = STALE_PASSWORD_DAYS * MS_PER_DAY + 1;
+        let report = analyze(&v, now);
+        assert_eq!(report.total, 4);
+        let weak: Vec<&str> = report.weak.iter().map(|i| i.id.as_str()).collect();
+        assert_eq!(weak, ["lemah"]);
+        let stale: Vec<&str> = report.stale.iter().map(|i| i.id.as_str()).collect();
+        assert_eq!(stale, ["lemah"]);
+        assert!(report.reused.is_empty());
+        let no2fa: Vec<&str> = report.no2fa.iter().map(|i| i.id.as_str()).collect();
+        assert_eq!(no2fa, ["lemah"]);
+        let serialized = serde_json::to_value(&report).unwrap();
+        assert_eq!(serialized["no2fa"][0]["id"], "lemah");
+    }
+
+    #[test]
+    fn reused_tidak_mengelompokkan_sandi_kosong_kartu_dan_catatan() {
+        use crate::model::EntryKind;
+
+        let v = vault(vec![
+            entry_of_kind("k1", "Kartu Satu", EntryKind::Card, "", false, None),
+            entry_of_kind("k2", "Kartu Dua", EntryKind::Card, "", false, None),
+            entry_of_kind("n1", "Catatan Satu", EntryKind::Note, "", false, None),
+            entry_of_kind("l1", "Login", EntryKind::Login, "Sandi-Unik!2026", false, None),
+        ]);
+        let report = analyze(&v, 0);
+        assert!(report.reused.is_empty());
+        assert!(report.weak.is_empty());
+        let no2fa: Vec<&str> = report.no2fa.iter().map(|i| i.id.as_str()).collect();
+        assert_eq!(no2fa, ["l1"]);
+    }
+
+    #[test]
+    fn no2fa_diurutkan_seperti_sorted_meta_favorit_dulu_lalu_judul() {
+        use crate::model::EntryKind;
+
+        let mut favorite = entry_of_kind("f", "zeta", EntryKind::Login, "Sandi-Kuat!2026", false, None);
+        favorite.favorite = true;
+        let v = vault(vec![
+            entry_of_kind("b", "beta", EntryKind::Login, "Sandi-Kuat!2026", false, None),
+            entry_of_kind("t", "Alpha", EntryKind::Login, "Sandi-Kuat!2026", true, None),
+            favorite,
+            entry_of_kind("a", "alpha", EntryKind::Login, "Sandi-Kuat!2026", false, None),
+        ]);
+        let report = analyze(&v, 0);
+        let ids: Vec<&str> = report.no2fa.iter().map(|i| i.id.as_str()).collect();
+        assert_eq!(ids, ["f", "a", "b"]);
     }
 }

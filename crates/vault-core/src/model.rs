@@ -506,7 +506,14 @@ impl Vault {
             .filter(|entry| match filter {
                 EntryFilter::All => true,
                 EntryFilter::Favorite => entry.favorite,
-                EntryFilter::Tag(_) => false,
+                EntryFilter::Tag(tag) => {
+                    let needle = tag.trim().to_lowercase();
+                    !needle.is_empty()
+                        && entry
+                            .tags
+                            .iter()
+                            .any(|item| item.trim().to_lowercase() == needle)
+                }
             })
             .map(Entry::meta)
             .collect();
@@ -2113,5 +2120,72 @@ mod tests {
         assert_eq!(card_input.kind, EntryKind::Card);
         assert_eq!(card_input.card.unwrap().number, "4111111111111111");
         assert_eq!(serde_json::from_str::<EntryKind>("\"note\"").unwrap(), EntryKind::Note);
+    }
+
+    fn ids_of(metas: Vec<EntryMeta>) -> Vec<String> {
+        metas.into_iter().map(|meta| meta.title).collect()
+    }
+
+    #[test]
+    fn filter_tag_mencocokkan_case_insensitive_dan_abaikan_spasi() {
+        let mut vault = Vault::empty();
+        let mut alpha = login_baru("Alpha", "rahasia123456");
+        alpha.tags = vec!["kerja".into()];
+        let mut beta = login_baru("Beta", "rahasia123456");
+        beta.tags = vec!["Kantor".into(), "KERJA".into()];
+        beta.favorite = true;
+        let mut gamma = login_baru("Gamma", "rahasia123456");
+        gamma.tags = vec!["pribadi".into()];
+
+        let a = vault.upsert(alpha, 1_000, &mut id_rng(1)).unwrap();
+        let b = vault.upsert(beta, 3_000, &mut id_rng(2)).unwrap();
+        let c = vault.upsert(gamma, 2_000, &mut id_rng(3)).unwrap();
+        assert_ne!(a.id, b.id);
+        assert_ne!(b.id, c.id);
+
+        let filter = EntryFilter::Tag(" KERJA ".into());
+        assert_eq!(
+            ids_of(vault.sorted_meta_by(&filter, EntrySort::TitleAsc)),
+            ["Beta", "Alpha"]
+        );
+        assert_eq!(
+            ids_of(vault.sorted_meta_by(&filter, EntrySort::TitleDesc)),
+            ["Beta", "Alpha"]
+        );
+        assert_eq!(
+            ids_of(vault.sorted_meta_by(&filter, EntrySort::UpdatedDesc)),
+            ["Beta", "Alpha"]
+        );
+        let search = crate::search::search_meta(
+            &vault.sorted_meta_by(&EntryFilter::Tag("kerja".into()), EntrySort::TitleAsc),
+            "alpha",
+        );
+        assert_eq!(ids_of(search), ["Alpha"]);
+
+        let mut manual = entry("m", "Manual", "", "p", "");
+        manual.tags = vec![" KERJA ".into()];
+        let mut raw = Vault::empty();
+        raw.entries.push(manual);
+        assert_eq!(
+            ids_of(raw.sorted_meta_by(&EntryFilter::Tag("kerja".into()), EntrySort::TitleAsc)),
+            ["Manual"]
+        );
+
+        for empty in ["", "   ", "\t"] {
+            assert!(vault
+                .sorted_meta_by(&EntryFilter::Tag(empty.into()), EntrySort::TitleAsc)
+                .is_empty());
+        }
+        assert!(vault
+            .sorted_meta_by(&EntryFilter::Tag("ke rja".into()), EntrySort::TitleAsc)
+            .is_empty());
+        assert_eq!(
+            ids_of(vault.sorted_meta_by(&EntryFilter::Favorite, EntrySort::TitleAsc)),
+            ["Beta"]
+        );
+        assert_eq!(
+            ids_of(vault.sorted_meta_by(&EntryFilter::All, EntrySort::UpdatedDesc)),
+            ["Beta", "Gamma", "Alpha"]
+        );
     }
 }
