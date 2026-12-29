@@ -9,16 +9,36 @@ Satu kumpulan **Entri** milik pengguna, disimpan sebagai satu **Envelope** teren
 _Avoid_: Database, akun, vault (di teks UI)
 
 **Entri**:
-Satu akun tersimpan: `id`, `title`, `username`, `password`, dan `notes` opsional.
+Satu benda tersimpan dengan **Jenis entri** `login`, `card`, atau `note`: `id`, `title`, `tags`, `favorite`, `notes`, dan field khusus jenisnya.
 _Avoid_: Item, record, akun (di kode; "akun" boleh di teks UI)
 
+**Jenis entri**:
+Salah satu dari `login` (Login), `card` (**Kartu**), atau `note` (**Catatan**). Jenis menentukan field wajib dan field yang harus kosong; jenis tidak diganti saat mengubah entri di UI.
+_Avoid_: Tipe item, kategori (untuk jenis)
+
+**Kartu**:
+**Entri** berjenis `card` dengan **Rahasia** `card`: `holder`, `number` (12–19 digit), `expiry` (`MM/YY`), dan `securityCode` (3–4 digit). Tidak punya nama pengguna, kata sandi, URL, atau 2FA.
+_Avoid_: Kartu kredit, kartu debit (di kode)
+
+**Catatan**:
+**Entri** berjenis `note` yang isinya hanya catatan wajib; tidak punya nama pengguna, kata sandi, URL, 2FA, atau `card`.
+_Avoid_: Catatan aman, secure note (di teks UI)
+
+**Tag**:
+Label pendek pada **Entri** untuk mengelompokkan dan menyaring: maksimal 10 per entri, 1–24 karakter, unik tanpa peduli huruf besar/kecil. Tag adalah **Metadata**, bukan **Rahasia**.
+_Avoid_: Folder, kategori, label
+
+**Riwayat kata sandi**:
+Daftar maksimal 5 kata sandi lama milik **Entri** Login, terbaru dulu, berisi `password` dan `replacedAt`. Bertambah saat kata sandi berubah; termasuk **Rahasia** dan tidak punya tombol salin.
+_Avoid_: Password history (di teks UI), riwayat akun
+
 **Metadata**:
-Bagian **Entri** yang boleh tampil di daftar tanpa verifikasi: `title`, `username`, dan ada atau tidaknya catatan (`has_notes`).
+Bagian **Entri** yang boleh tampil di daftar tanpa verifikasi: `id`, `kind`, `title`, `username`, `hasNotes`, `url`, `favorite`, `hasTotp`, `tags`, `historyCount`, `createdAt`, `updatedAt`. Tidak pernah memuat kata sandi, catatan, isi kartu, atau riwayat.
 _Avoid_: Data publik, info
 
 **Rahasia**:
-`password` dan `notes` sebuah **Entri**. Hanya boleh dilihat atau disalin setelah verifikasi sidik jari atau kata sandi induk.
-_Avoid_: Kata sandi (untuk notes), konten sensitif
+Nilai yang hanya boleh dilihat atau disalin setelah verifikasi sidik jari atau kata sandi induk: `password` (Login), `notes` (semua jenis), field kartu pada **Kartu**, dan **Riwayat kata sandi**. Di kode: `SecretField`.
+_Avoid_: Kata sandi (untuk notes atau kartu), konten sensitif
 
 **Kata sandi induk**:
 Rahasia pengguna untuk membuka **Brankas**. Tidak pernah disimpan; hanya dipakai untuk menurunkan **KEK**. Di kode: `master_password`.
@@ -35,7 +55,7 @@ Kunci 32 byte hasil Argon2id dari **Kata sandi induk** dan salt. Hanya hidup sel
 _Avoid_: Kunci master, kunci turunan
 
 **Envelope**:
-Berkas JSON terenkripsi: `format`, `vault_id`, `kdf`, `key_wrap`, `payload`. Semua yang tersimpan di disk adalah **Envelope**; tidak ada plaintext.
+Berkas JSON terenkripsi: `format`, `vault_id`, `kdf`, `key_wrap`, `payload`. `payload` yang terdekripsi memuat `schema` (kini 3), **Entri**, dan pengaturan. Semua yang tersimpan di disk adalah **Envelope**; tidak ada plaintext.
 _Avoid_: File vault, database
 
 **Segel** (`Sealed`):
@@ -54,15 +74,58 @@ _Avoid_: Login/logout, aktif/nonaktif
 State runtime di `vault-core` yang memegang status terkunci/terbuka, waktu aktivitas, **Izin rahasia**, dan sewa papan klip. Di kode: `Session`.
 
 **Kunci otomatis**:
-Perpindahan ke **Terkunci** karena tombol kunci, diam 2 menit, atau latar belakang 30 detik. Efeknya: DEK dibuang, **Izin rahasia** dihapus, papan klip dibersihkan.
+Perpindahan ke **Terkunci** karena tombol kunci, diam melewati `idleLockMs`, atau latar belakang melewati `backgroundGraceMs`. Efeknya: DEK dibuang, **Izin rahasia** dihapus, papan klip dibersihkan, dan **Impor** tertunda dibuang.
 
 **Izin rahasia**:
 Izin 60 detik tetap untuk satu **Entri** setelah verifikasi sidik jari atau **Kata sandi induk**. Tidak diperpanjang oleh pemakaian; dibatalkan saat lock atau aplikasi masuk latar belakang.
 _Avoid_: Grace period, sesi biometrik
 
+**Jeda setelah salah**:
+Jeda wajib setelah **Kata sandi induk** salah tiga kali berturut-turut: 2, 4, 8, 16, lalu 30 detik. Hitungan ada di memori dan hilang bila proses mati; sukses mereset. Berlaku untuk buka brankas, verifikasi, ganti kata sandi, ekspor, uji/pulihkan cadangan, dan impor. Di kode: `TOO_MANY_ATTEMPTS`.
+_Avoid_: Rate limit, throttle, banned
+
 **Buka dengan sidik jari**:
 Fitur opt-in untuk membuka **Brankas** memakai **DEK** yang dibungkus kunci Keystore lewat `biometric_cipher`. Bukan pengganti **Kata sandi induk**; selalu ada fallback kata sandi induk.
 _Avoid_: Login biometrik, passwordless
+
+## Alur harian & cadangan
+
+**Buka situs**:
+Tombol di detail **Entri** Login untuk membuka `url` lewat browser perangkat. URL dirapikan dan hanya boleh `http` atau `https`; tanpa skema ditambah `https://`. Di kode: `entry_open_site`.
+_Avoid_: Buka di WebView, tautan eksternal
+
+**Isi otomatis**:
+Layanan Android API 26+ yang menawarkan pengisian nama pengguna dan kata sandi **Entri** Login ke formulir aplikasi lain. Butuh **Kata sandi induk**, hanya untuk Login, tanpa sidik jari. Di kode: `KuroveilAutofillService`, `AutofillAuthActivity`.
+_Avoid_: Autofill (di teks UI), pengisi otomatis, keyboard
+
+**Sesi Autofill**:
+Sesi singkat di memori Rust (token sekali pakai, berlaku 60 detik) setelah **Kata sandi induk** benar di layar isi otomatis. Berakhir saat entri diisi, dibatalkan, kedaluwarsa, kata sandi induk diganti, atau brankas dipulihkan/digabung.
+
+**Impor**:
+Memasukkan **Entri** Login baru dari berkas CSV atau Bitwarden JSON tanpa enkripsi, maksimal 4 MiB dan 2.000 baris/item. Entri lama tidak pernah ditimpa; duplikat dilewati. Di kode: `ImportPreview`, `ImportResult`.
+_Avoid_: Sinkronisasi, restore, migrasi
+
+**Cadangan**:
+Berkas **Envelope** JSON yang diekspor pengguna untuk disimpan di luar aplikasi. Bisa diuji atau dipulihkan.
+_Avoid_: Backup (di teks UI), dump
+
+**Uji cadangan**:
+Memilih **Cadangan** dan membukanya dengan kata sandi induk cadangan tanpa mengubah **Brankas**; hasilnya jumlah entri, skema berkas, dan apakah berasal dari brankas yang sama. Di kode: `vault_verify_backup`.
+_Avoid_: Verifikasi restore, cek file
+
+**Pulihkan**:
+Memakai **Cadangan** untuk mengganti seluruh **Brankas** (mode `replace`: isi, pengaturan, `vault_id`, kunci, dan mencabut buka dengan sidik jari) atau **Gabung** (mode `merge`). Mode `replace` tersedia juga dari layar kunci.
+_Avoid_: Restore, import
+
+**Gabung**:
+Mode pulihkan `merge` yang menggabungkan **Entri** cadangan ke **Brankas** saat ini: `id` baru ditambahkan, `id` yang sama dimenangkan `updatedAt` yang lebih baru, seri atau kosong dimenangkan brankas saat ini. Pengaturan, `vault_id`, dan kunci tidak berubah.
+_Avoid_: Sinkronisasi, merge (di teks UI)
+
+**Pengingat cadangan**:
+Banner di daftar entri saat brankas terbuka dan sudah 30 hari sejak ekspor terakhir, atau 7 hari sejak entri tertua bila belum pernah ekspor; bisa ditunda 7 hari. Cap waktu ada di preferensi lokal `kuroveil-prefs` (`lastBackupAt`, `backupSnoozeUntil`).
+_Avoid_: Notifikasi, alarm
+
+## Tampilan
 
 **Selubung Malam**:
 Arah visual Kuroveil: latar polos sesuai tema (beludru hijau gelap di Malam, linen hangat di Fajar), kertas krem bergaris untuk panel, satu aksen permata, dan segel `K` di BrandMark. Di kode: token `@theme` `kv-*`, komponen `BrandMark` dan `LaunchSplash`.
