@@ -395,8 +395,17 @@ impl Session {
     }
 
     /// Memasang brankas yang sudah dibuka dan diverifikasi, misalnya setelah memulihkan cadangan.
-    pub fn install_restored(&mut self, envelope: &Envelope, dek: Key, vault: Vault, now_ms: u64) {
+    /// Mengembalikan true bila sesi lama masih memegang sewa papan klip.
+    pub fn install_restored(
+        &mut self,
+        envelope: &Envelope,
+        dek: Key,
+        vault: Vault,
+        now_ms: u64,
+    ) -> bool {
+        let clipboard_lease_was_active = self.clipboard_expires_at.is_some();
         self.install(envelope, dek, vault, now_ms);
+        clipboard_lease_was_active
     }
 
     pub fn stage_entry(

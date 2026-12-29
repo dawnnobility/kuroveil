@@ -496,13 +496,23 @@ impl VaultService {
         let envelope =
             parse_backup_envelope(backup_json).map_err(CommandError::from_vault)?;
         let now = self.clock.now_ms();
-        let (vault, dek) = envelope
-            .unlock(master_password)
+        let mut session = self.lock_session();
+        session
+            .check_unlock_throttle(now)
             .map_err(CommandError::from_vault)?;
+        let (vault, dek) = match envelope.unlock(master_password) {
+            Ok(unlocked) => unlocked,
+            Err(error) => {
+                session.register_unlock_failure(now);
+                return Err(CommandError::from_vault(error));
+            }
+        };
         save_envelope_everywhere(&self.dir, &envelope).map_err(CommandError::from_vault)?;
         remove_biometric(&self.dir);
-        let mut session = self.lock_session();
-        session.install_restored(&envelope, dek, vault, now);
+        let clipboard_lease_was_active = session.install_restored(&envelope, dek, vault, now);
+        if clipboard_lease_was_active {
+            self.clear_clipboard_if_owned();
+        }
         Ok(self.status_view(&session))
     }
 
@@ -2714,6 +2724,73 @@ mod tests {
         h2.service.lock().unwrap();
         h2.service.unlock(MASTER).unwrap();
         assert_eq!(list_all(&h2)[0].title, "Bank");
+    }
+
+    #[test]
+    fn pulihkan_salah_sandi_kena_jeda_dan_tidak_menimpa_brankas() {
+        let h = Harness::new();
+        h.create();
+        h.save_sample("Sumber");
+        let exported = h.service.export_backup(MASTER).unwrap();
+
+        let h2 = Harness::new();
+        h2.create();
+        h2.save_sample("Lain");
+        let primary_before = fs::read_to_string(h2.dir.join(VAULT_FILE)).unwrap();
+        let backup_before = fs::read_to_string(h2.dir.join(BACKUP_FILE)).unwrap();
+
+        for _ in 0..3 {
+            expect_err(
+                h2.service.restore_backup(&exported, WRONG_MASTER),
+                "INVALID_CREDENTIALS",
+            );
+        }
+        let error = expect_err(
+            h2.service.restore_backup(&exported, MASTER),
+            "TOO_MANY_ATTEMPTS",
+        );
+        assert_eq!(
+            error.message,
+            "Terlalu banyak percobaan. Coba lagi dalam 2 detik."
+        );
+        assert_eq!(
+            fs::read_to_string(h2.dir.join(VAULT_FILE)).unwrap(),
+            primary_before
+        );
+        assert_eq!(
+            fs::read_to_string(h2.dir.join(BACKUP_FILE)).unwrap(),
+            backup_before
+        );
+        assert_eq!(list_all(&h2)[0].title, "Lain");
+
+        h2.clock.set(2_000);
+        h2.service.restore_backup(&exported, MASTER).unwrap();
+        assert_eq!(list_all(&h2)[0].title, "Sumber");
+    }
+
+    #[test]
+    fn pulihkan_menutup_sewa_papan_klip_lama_tanpa_menghapus_teks_pengguna() {
+        let h = Harness::new();
+        h.create();
+        h.save_sample("Bank");
+        let exported = h.service.export_backup(MASTER).unwrap();
+
+        let h2 = Harness::new();
+        h2.create();
+        h2.service.copy_generated("rahasia-lama").unwrap();
+        h2.service.restore_backup(&exported, MASTER).unwrap();
+        assert_eq!(h2.clip.clears(), 1);
+        assert_eq!(h2.clip.current(), None);
+        h2.service.lock().unwrap();
+        assert_eq!(h2.clip.clears(), 1);
+
+        let h3 = Harness::new();
+        h3.create();
+        h3.service.copy_generated("rahasia-lama").unwrap();
+        h3.clip.set_current("teks pengguna");
+        h3.service.restore_backup(&exported, MASTER).unwrap();
+        assert_eq!(h3.clip.clears(), 0);
+        assert_eq!(h3.clip.current().as_deref(), Some("teks pengguna"));
     }
 
     #[test]
