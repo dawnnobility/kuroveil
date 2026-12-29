@@ -17,8 +17,22 @@ function resetStore() {
 }
 
 const CONTOH_ENTRI: EntryMeta[] = [
-  { id: "e1", title: "Bank", username: "budi", hasNotes: false },
-  { id: "e2", title: "Surel", username: "budi@contoh.id", hasNotes: true },
+  {
+    id: "e1",
+    title: "Bank",
+    username: "budi",
+    hasNotes: false,
+    url: "",
+    favorite: false,
+  },
+  {
+    id: "e2",
+    title: "Surel",
+    username: "budi@contoh.id",
+    hasNotes: true,
+    url: "",
+    favorite: false,
+  },
 ];
 
 let mocks: ApiMock;

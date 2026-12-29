@@ -1,0 +1,258 @@
+import { useEffect, useState } from "react";
+import { create } from "zustand";
+import { createJSONStorage, persist } from "zustand/middleware";
+import {
+  PASSPHRASE_WORDS_MAX,
+  PASSPHRASE_WORDS_MIN,
+  PASSWORD_LEN_MAX,
+  PASSWORD_LEN_MIN,
+} from "../lib/constants";
+import { PASSWORD_DEFAULTS, type PasswordOptions } from "../lib/types";
+
+export const THEMES = ["malam", "fajar"] as const;
+export type ThemePref = (typeof THEMES)[number];
+
+export const ACCENTS = ["emas", "zamrud", "nilam", "delima"] as const;
+export type AccentPref = (typeof ACCENTS)[number];
+
+export const MOTIONS = ["system", "full", "reduced"] as const;
+export type MotionPref = (typeof MOTIONS)[number];
+
+export const GENERATOR_MODES = ["password", "passphrase"] as const;
+export type GeneratorMode = (typeof GENERATOR_MODES)[number];
+
+export interface GeneratorPrefs {
+  mode: GeneratorMode;
+  options: PasswordOptions;
+  words: number;
+}
+
+export interface PrefsData {
+  theme: ThemePref;
+  accent: AccentPref;
+  motion: MotionPref;
+  generator: GeneratorPrefs;
+}
+
+export interface PrefsState extends PrefsData {
+  setTheme: (theme: ThemePref) => void;
+  setAccent: (accent: AccentPref) => void;
+  setMotion: (motion: MotionPref) => void;
+  setGeneratorMode: (mode: GeneratorMode) => void;
+  setGeneratorOptions: (options: PasswordOptions) => void;
+  setGeneratorWords: (words: number) => void;
+  resetPrefs: () => void;
+}
+
+export const PREFS_STORAGE_KEY = "kuroveil-prefs";
+
+const DEFAULT_WORDS = 6;
+
+const THEME_COLORS: Record<ThemePref, string> = {
+  malam: "#0C1714",
+  fajar: "#E6DBC5",
+};
+
+function pick<T extends string>(
+  value: unknown,
+  allowed: readonly T[],
+  fallback: T,
+): T {
+  return typeof value === "string" && (allowed as readonly string[]).includes(value)
+    ? (value as T)
+    : fallback;
+}
+
+function pickNumber(
+  value: unknown,
+  min: number,
+  max: number,
+  fallback: number,
+): number {
+  return typeof value === "number" &&
+    Number.isInteger(value) &&
+    value >= min &&
+    value <= max
+    ? value
+    : fallback;
+}
+
+function pickBool(value: unknown, fallback: boolean): boolean {
+  return typeof value === "boolean" ? value : fallback;
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return typeof value === "object" && value !== null
+    ? (value as Record<string, unknown>)
+    : {};
+}
+
+export function sanitizePasswordOptions(raw: unknown): PasswordOptions {
+  const record = asRecord(raw);
+  return {
+    length: pickNumber(
+      record.length,
+      PASSWORD_LEN_MIN,
+      PASSWORD_LEN_MAX,
+      PASSWORD_DEFAULTS.length,
+    ),
+    lowercase: pickBool(record.lowercase, PASSWORD_DEFAULTS.lowercase),
+    uppercase: pickBool(record.uppercase, PASSWORD_DEFAULTS.uppercase),
+    digits: pickBool(record.digits, PASSWORD_DEFAULTS.digits),
+    symbols: pickBool(record.symbols, PASSWORD_DEFAULTS.symbols),
+  };
+}
+
+export function sanitizePrefs(raw: unknown): PrefsData {
+  const record = asRecord(raw);
+  const generator = asRecord(record.generator);
+  return {
+    theme: pick(record.theme, THEMES, "malam"),
+    accent: pick(record.accent, ACCENTS, "emas"),
+    motion: pick(record.motion, MOTIONS, "system"),
+    generator: {
+      mode: pick(generator.mode, GENERATOR_MODES, "password"),
+      options: sanitizePasswordOptions(generator.options),
+      words: pickNumber(
+        generator.words,
+        PASSPHRASE_WORDS_MIN,
+        PASSPHRASE_WORDS_MAX,
+        DEFAULT_WORDS,
+      ),
+    },
+  };
+}
+
+export function defaultPrefs(): PrefsData {
+  return sanitizePrefs(null);
+}
+
+export function systemPrefersReducedMotion(): boolean {
+  if (
+    typeof window === "undefined" ||
+    typeof window.matchMedia !== "function"
+  ) {
+    return false;
+  }
+  return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+export function resolveMotion(
+  motion: MotionPref,
+  systemReduced = systemPrefersReducedMotion(),
+): boolean {
+  if (motion === "reduced") return true;
+  if (motion === "full") return false;
+  return systemReduced;
+}
+
+export function applyPrefs(
+  prefs: Pick<PrefsData, "theme" | "accent" | "motion">,
+  systemReduced: boolean = systemPrefersReducedMotion(),
+): void {
+  if (typeof document === "undefined") return;
+  const theme = pick(prefs.theme, THEMES, "malam");
+  const root = document.documentElement;
+  root.dataset.theme = theme;
+  root.dataset.accent = pick(prefs.accent, ACCENTS, "emas");
+  root.dataset.motion = resolveMotion(prefs.motion, systemReduced)
+    ? "reduced"
+    : "full";
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) {
+    meta.setAttribute("content", THEME_COLORS[theme]);
+  }
+}
+
+export const usePrefs = create<PrefsState>()(
+  persist(
+    (set) => ({
+      ...defaultPrefs(),
+      setTheme: (theme) => {
+        if (THEMES.includes(theme)) set({ theme });
+      },
+      setAccent: (accent) => {
+        if (ACCENTS.includes(accent)) set({ accent });
+      },
+      setMotion: (motion) => {
+        if (MOTIONS.includes(motion)) set({ motion });
+      },
+      setGeneratorMode: (mode) => {
+        if (GENERATOR_MODES.includes(mode)) {
+          set((state) => ({
+            generator: { ...state.generator, mode },
+          }));
+        }
+      },
+      setGeneratorOptions: (options) =>
+        set((state) => ({
+          generator: {
+            ...state.generator,
+            options: sanitizePasswordOptions(options),
+          },
+        })),
+      setGeneratorWords: (words) =>
+        set((state) => ({
+          generator: {
+            ...state.generator,
+            words: pickNumber(
+              words,
+              PASSPHRASE_WORDS_MIN,
+              PASSPHRASE_WORDS_MAX,
+              state.generator.words,
+            ),
+          },
+        })),
+      resetPrefs: () => set(defaultPrefs()),
+    }),
+    {
+      name: PREFS_STORAGE_KEY,
+      version: 1,
+      storage: createJSONStorage(() => localStorage),
+      partialize: (state) => ({
+        theme: state.theme,
+        accent: state.accent,
+        motion: state.motion,
+        generator: state.generator,
+      }),
+      merge: (persisted, current) => ({
+        ...current,
+        ...sanitizePrefs(persisted),
+      }),
+    },
+  ),
+);
+
+// Terapkan ke <html> saat modul dimuat dan setiap preferensi berubah.
+export function syncDocumentPrefs(systemReduced?: boolean): void {
+  applyPrefs(usePrefs.getState(), systemReduced);
+}
+
+usePrefs.subscribe((state) => applyPrefs(state));
+syncDocumentPrefs();
+
+export function useMotionReduced(): boolean {
+  const motion = usePrefs((state) => state.motion);
+  const [systemReduced, setSystemReduced] = useState(
+    systemPrefersReducedMotion,
+  );
+
+  useEffect(() => {
+    if (
+      motion !== "system" ||
+      typeof window.matchMedia !== "function"
+    ) {
+      return;
+    }
+    const query = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const update = () => {
+      setSystemReduced(query.matches);
+      applyPrefs(usePrefs.getState(), query.matches);
+    };
+    update();
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, [motion]);
+
+  return resolveMotion(motion, systemReduced);
+}

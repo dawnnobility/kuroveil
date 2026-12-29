@@ -2,6 +2,7 @@ import {
   NOTES_MAX_LEN,
   PASSWORD_MAX_LEN,
   TITLE_MAX_LEN,
+  URL_MAX_LEN,
   USERNAME_MAX_LEN,
 } from "./constants";
 import type { EntryInput } from "./types";
@@ -11,6 +12,7 @@ export type EntryFieldErrors = {
   username?: string;
   password?: string;
   notes?: string;
+  url?: string;
 };
 
 // Cermin validasi UI untuk galat instan per field. Validasi Rust di
@@ -24,6 +26,7 @@ const PASSWORD_ERROR =
   "Kata sandi wajib diisi (1–512 karakter) tanpa karakter kontrol.";
 const NOTES_ERROR =
   "Catatan maks. 10.000 karakter; hanya baris baru dan tab yang boleh sebagai karakter kontrol.";
+const URL_ERROR = "URL maks. 2048 karakter tanpa karakter kontrol.";
 
 // Sama dengan char::is_control di Rust (kategori Unicode Cc).
 const CONTROL_CHAR = /[\u0000-\u001F\u007F-\u009F]/;
@@ -39,7 +42,7 @@ export function trimWhitespace(value: string): string {
 }
 
 export function validateEntryInput(
-  input: Pick<EntryInput, "title" | "username" | "password" | "notes">,
+  input: Pick<EntryInput, "title" | "username" | "password" | "notes" | "url">,
 ): EntryFieldErrors {
   const errors: EntryFieldErrors = {};
 
@@ -82,6 +85,12 @@ export function validateEntryInput(
         break;
       }
     }
+  }
+
+  const url = trimWhitespace(input.url);
+  const urlLength = codePointLength(url);
+  if (urlLength > URL_MAX_LEN || CONTROL_CHAR.test(url)) {
+    errors.url = URL_ERROR;
   }
 
   return errors;

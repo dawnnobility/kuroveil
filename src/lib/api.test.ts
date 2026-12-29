@@ -40,6 +40,8 @@ const sampleInput: EntryInput = {
   username: "budi",
   password: "rahasia",
   notes: "catatan",
+  url: "https://bank.contoh.id",
+  favorite: true,
 };
 
 const sampleOptions: PasswordOptions = {
@@ -157,6 +159,12 @@ const callCases: CallCase[] = [
     run: (client) => client.copyPassword("entri-1"),
   },
   {
+    name: "copyUrl",
+    command: "entry_copy_url",
+    args: { entryId: "entri-1" },
+    run: (client) => client.copyUrl("entri-1"),
+  },
+  {
     name: "saveEntry",
     command: "entry_save",
     args: { input: sampleInput },
@@ -189,9 +197,9 @@ const callCases: CallCase[] = [
 ];
 
 describe("createTauriApi", () => {
-  it("memetakan 21 metode ke nama perintah dan argumen camelCase", async () => {
-    expect(callCases).toHaveLength(21);
-    expect(new Set(callCases.map((c) => c.name)).size).toBe(21);
+  it("memetakan 22 metode ke nama perintah dan argumen camelCase", async () => {
+    expect(callCases).toHaveLength(22);
+    expect(new Set(callCases.map((c) => c.name)).size).toBe(22);
 
     for (const testCase of callCases) {
       const { fakeInvoke, tauri } = fakeTauri();
@@ -388,11 +396,14 @@ describe("installApiMock", () => {
     await expect(api.reveal("a", "password")).resolves.toBe("");
     await expect(api.copyUsername("a")).resolves.toBeUndefined();
     await expect(api.copyPassword("a")).resolves.toBeUndefined();
+    await expect(api.copyUrl("a")).resolves.toBeUndefined();
     await expect(api.saveEntry(sampleInput)).resolves.toEqual({
       id: "mock-entry",
       title: "",
       username: "",
       hasNotes: false,
+      url: "",
+      favorite: false,
     });
     await expect(api.deleteEntry("a")).resolves.toBeUndefined();
     await expect(api.generatePassword(sampleOptions)).resolves.toBe(
@@ -416,7 +427,14 @@ describe("installApiMock", () => {
         biometricUnlock: true,
       }),
       searchEntries: async (query) => [
-        { id: "1", title: query, username: "", hasNotes: false },
+        {
+          id: "1",
+          title: query,
+          username: "",
+          hasNotes: false,
+          url: "",
+          favorite: false,
+        },
       ],
     });
 
@@ -426,7 +444,14 @@ describe("installApiMock", () => {
       biometricUnlock: true,
     });
     await expect(api.searchEntries("bank")).resolves.toEqual([
-      { id: "1", title: "bank", username: "", hasNotes: false },
+      {
+        id: "1",
+        title: "bank",
+        username: "",
+        hasNotes: false,
+        url: "",
+        favorite: false,
+      },
     ]);
     expect(mock.searchEntries).toHaveBeenCalledWith("bank");
 

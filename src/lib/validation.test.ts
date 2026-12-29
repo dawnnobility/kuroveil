@@ -9,6 +9,7 @@ const PASSWORD_ERROR =
   "Kata sandi wajib diisi (1–512 karakter) tanpa karakter kontrol.";
 const NOTES_ERROR =
   "Catatan maks. 10.000 karakter; hanya baris baru dan tab yang boleh sebagai karakter kontrol.";
+const URL_ERROR = "URL maks. 2048 karakter tanpa karakter kontrol.";
 
 function input(overrides: Partial<Parameters<typeof validateEntryInput>[0]>) {
   return {
@@ -16,6 +17,7 @@ function input(overrides: Partial<Parameters<typeof validateEntryInput>[0]>) {
     username: "budi",
     password: "rahasia",
     notes: "",
+    url: "",
     ...overrides,
   };
 }
@@ -164,18 +166,46 @@ describe("validateEntryInput", () => {
     );
   });
 
+  it("URL boleh kosong, di-trim, maks 2048 karakter tanpa kontrol", () => {
+    expect(validateEntryInput(input({ url: "" }))).toEqual({});
+    expect(validateEntryInput(input({ url: "   " }))).toEqual({});
+    expect(
+      validateEntryInput(input({ url: "  https://contoh.id  " })).url,
+    ).toBeUndefined();
+    expect(
+      validateEntryInput(input({ url: "u".repeat(2048) })).url,
+    ).toBeUndefined();
+    expect(
+      validateEntryInput(input({ url: "u".repeat(2049) })).url,
+    ).toBe(URL_ERROR);
+    expect(
+      validateEntryInput(input({ url: "😀".repeat(2048) })).url,
+    ).toBeUndefined();
+    expect(
+      validateEntryInput(input({ url: "😀".repeat(2049) })).url,
+    ).toBe(URL_ERROR);
+    expect(validateEntryInput(input({ url: "https://contoh.id/\u0007" })).url).toBe(
+      URL_ERROR,
+    );
+    expect(validateEntryInput(input({ url: "https://contoh.id/a\nb" })).url).toBe(
+      URL_ERROR,
+    );
+  });
+
   it("melaporkan galat beberapa field sekaligus", () => {
     const errors = validateEntryInput({
       title: " ",
       username: "u".repeat(201),
       password: "",
       notes: "\u0007",
+      url: "https://contoh.id/\u0000",
     });
     expect(errors).toEqual({
       title: TITLE_ERROR,
       username: USERNAME_ERROR,
       password: PASSWORD_ERROR,
       notes: NOTES_ERROR,
+      url: URL_ERROR,
     });
   });
 

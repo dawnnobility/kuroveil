@@ -17,3 +17,4 @@ export const TITLE_MAX_LEN = 120;
 export const USERNAME_MAX_LEN = 200;
 export const PASSWORD_MAX_LEN = 512;
 export const NOTES_MAX_LEN = 10_000;
+export const URL_MAX_LEN = 2048;

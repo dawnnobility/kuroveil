@@ -77,6 +77,7 @@ export interface VaultApi {
   reveal(entryId: string, field: SecretField): Promise<string>;
   copyUsername(entryId: string): Promise<void>;
   copyPassword(entryId: string): Promise<void>;
+  copyUrl(entryId: string): Promise<void>;
   saveEntry(input: EntryInput): Promise<EntryMeta>;
   deleteEntry(entryId: string): Promise<void>;
   generatePassword(options: PasswordOptions): Promise<string>;
@@ -114,6 +115,7 @@ export function createTauriApi(invokeFn: typeof invoke = invoke): VaultApi {
     reveal: (entryId, field) => call("entry_reveal", { entryId, field }),
     copyUsername: (entryId) => call("entry_copy_username", { entryId }),
     copyPassword: (entryId) => call("entry_copy_password", { entryId }),
+    copyUrl: (entryId) => call("entry_copy_url", { entryId }),
     saveEntry: (input) => call("entry_save", { input }),
     deleteEntry: (entryId) => call("entry_delete", { entryId }),
     generatePassword: (options) => call("generator_password", { options }),

@@ -13,6 +13,8 @@ export interface EntryMeta {
   title: string;
   username: string;
   hasNotes: boolean;
+  url: string;
+  favorite: boolean;
 }
 
 export interface EntryInput {
@@ -21,6 +23,8 @@ export interface EntryInput {
   username: string;
   password: string;
   notes: string;
+  url: string;
+  favorite: boolean;
 }
 
 export interface PasswordOptions {
