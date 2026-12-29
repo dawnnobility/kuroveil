@@ -193,6 +193,8 @@ mod tests {
             username: "budi".to_string(),
             password: "rahasia-entri".to_string(),
             notes: "catatan".to_string(),
+            url: String::new(),
+            favorite: false,
         }
     }
 

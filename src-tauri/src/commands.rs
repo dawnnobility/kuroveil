@@ -162,6 +162,15 @@ pub async fn entry_copy_password(
 }
 
 #[tauri::command]
+pub async fn entry_copy_url(
+    service: State<'_, Arc<VaultService>>,
+    entry_id: String,
+) -> Result<(), CommandError> {
+    let service = Arc::clone(service.inner());
+    run_blocking(move || service.copy_url(&entry_id)).await
+}
+
+#[tauri::command]
 pub async fn entry_save(
     service: State<'_, Arc<VaultService>>,
     input: EntryInput,

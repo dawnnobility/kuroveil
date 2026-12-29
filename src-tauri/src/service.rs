@@ -312,6 +312,25 @@ impl VaultService {
         Ok(())
     }
 
+    pub fn copy_url(&self, entry_id: &str) -> Result<(), CommandError> {
+        let now = self.clock.now_ms();
+        let mut session = self.lock_session();
+        self.enforce(&mut session, now);
+        let url = session
+            .url(entry_id, now)
+            .map_err(CommandError::from_vault)?;
+        if url.is_empty() {
+            return Err(CommandError::from_vault(VaultError::InvalidEntry(
+                "Entri ini belum memiliki URL.".into(),
+            )));
+        }
+        self.clipboard
+            .write_secret(&url)
+            .map_err(|_| CommandError::clipboard_failed())?;
+        session.note_clipboard_write(now);
+        Ok(())
+    }
+
     pub fn generate_password(&self, options: PasswordOptions) -> Result<String, CommandError> {
         let now = self.clock.now_ms();
         let mut session = self.lock_session();
@@ -708,7 +727,13 @@ mod tests {
 
         fn save_sample(&self, title: &str) -> EntryMeta {
             self.service
-                .save_entry(entry_input(None, title, "budi", "sandi-rahasia", "catatan"))
+                .save_entry(entry_input(
+                    None,
+                    title,
+                    "budi",
+                    "sandi-rahasia",
+                    "catatan",
+                ))
                 .unwrap()
         }
     }
@@ -726,7 +751,24 @@ mod tests {
             username: username.to_string(),
             password: password.to_string(),
             notes: notes.to_string(),
+            url: String::new(),
+            favorite: false,
         }
+    }
+
+    fn entry_input_lengkap(
+        id: Option<&str>,
+        title: &str,
+        username: &str,
+        password: &str,
+        notes: &str,
+        url: &str,
+        favorite: bool,
+    ) -> EntryInput {
+        let mut input = entry_input(id, title, username, password, notes);
+        input.url = url.to_string();
+        input.favorite = favorite;
+        input
     }
 
     fn expect_err<T: std::fmt::Debug>(
@@ -1693,6 +1735,7 @@ mod tests {
         );
         expect_err(h.service.copy_username(&meta.id), "LOCKED");
         expect_err(h.service.copy_password(&meta.id), "LOCKED");
+        expect_err(h.service.copy_url(&meta.id), "LOCKED");
         expect_err(h.service.generate_password(all_options(20)), "LOCKED");
         expect_err(h.service.generate_passphrase(6), "LOCKED");
         expect_err(h.service.copy_generated("abc"), "LOCKED");
@@ -1714,6 +1757,7 @@ mod tests {
         );
         expect_err(h.service.copy_username(&meta.id), "LOCKED");
         expect_err(h.service.copy_password(&meta.id), "LOCKED");
+        expect_err(h.service.copy_url(&meta.id), "LOCKED");
         expect_err(h.service.copy_generated("abc"), "LOCKED");
         expect_err(h.service.generate_password(all_options(20)), "LOCKED");
         expect_err(h.service.generate_passphrase(6), "LOCKED");
@@ -1730,6 +1774,118 @@ mod tests {
         h.service.copy_username(&meta.id).unwrap();
         assert_eq!(h.clip.writes(), vec!["budi".to_string()]);
         assert_eq!(h.clip.clears(), 0);
+    }
+
+    #[test]
+    fn copy_url_tanpa_izin_menulis_url_sekali() {
+        let h = Harness::new();
+        h.create();
+        let meta = h
+            .service
+            .save_entry(entry_input_lengkap(
+                None,
+                "Bank",
+                "budi",
+                "sandi-rahasia",
+                "",
+                "https://bank.contoh.id/masuk",
+                false,
+            ))
+            .unwrap();
+
+        h.service.copy_url(&meta.id).unwrap();
+        assert_eq!(h.clip.writes(), vec!["https://bank.contoh.id/masuk".to_string()]);
+        assert_eq!(h.clip.clears(), 0);
+    }
+
+    #[test]
+    fn copy_url_entri_tanpa_url_invalid_entry_tanpa_menulis() {
+        let h = Harness::new();
+        h.create();
+        let meta = h.save_sample("Bank");
+
+        let error = expect_err(h.service.copy_url(&meta.id), "INVALID_ENTRY");
+        assert_eq!(error.message, "Entri ini belum memiliki URL.");
+        assert!(h.clip.writes().is_empty());
+        assert_eq!(h.clip.clears(), 0);
+
+        let error = expect_err(h.service.copy_url("tidak-ada"), "ENTRY_NOT_FOUND");
+        assert_eq!(error.message, "Entri tidak ditemukan.");
+        assert!(h.clip.writes().is_empty());
+    }
+
+    #[test]
+    fn copy_url_write_secret_gagal_clipboard_failed_tanpa_sewa() {
+        let h = Harness::new();
+        h.create();
+        let meta = h
+            .service
+            .save_entry(entry_input_lengkap(
+                None,
+                "Bank",
+                "budi",
+                "sandi-rahasia",
+                "",
+                "https://bank.contoh.id",
+                false,
+            ))
+            .unwrap();
+        h.clip.set_fail_writes(true);
+
+        let error = expect_err(h.service.copy_url(&meta.id), "CLIPBOARD_FAILED");
+        assert_eq!(error.message, "Gagal menulis ke papan klip.");
+        assert!(h.clip.writes().is_empty());
+        h.clock.set(20_000);
+        h.service.housekeeping();
+        assert_eq!(h.clip.clears(), 0);
+        assert!(h.service.status().unlocked);
+    }
+
+    #[test]
+    fn save_entry_url_dan_favorit_ikut_tersimpan_di_urutan_dan_search() {
+        let h = Harness::new();
+        h.create();
+        let zebra = h
+            .service
+            .save_entry(entry_input_lengkap(
+                None,
+                "Zebra",
+                "zoe",
+                "sandi-zebra",
+                "",
+                "https://zebra.contoh.id/masuk",
+                true,
+            ))
+            .unwrap();
+        let alpha = h
+            .service
+            .save_entry(entry_input_lengkap(
+                None,
+                "Alpha",
+                "ana",
+                "sandi-alpha",
+                "",
+                "https://alpha.contoh.id",
+                false,
+            ))
+            .unwrap();
+        assert!(zebra.favorite);
+        assert_eq!(zebra.url, "https://zebra.contoh.id/masuk");
+        assert!(!alpha.favorite);
+
+        let listed = h.service.list_entries().unwrap();
+        assert_eq!(listed.len(), 2);
+        assert_eq!(listed[0].id, zebra.id);
+        assert_eq!(listed[1].id, alpha.id);
+        assert_eq!(listed[0].favorite, true);
+        assert_eq!(
+            h.service.search_entries("zebra.contoh").unwrap()[0].id,
+            zebra.id
+        );
+        assert_eq!(
+            h.service.search_entries("ALPHA.CONTOH.ID").unwrap()[0].id,
+            alpha.id
+        );
     }
 
     #[test]

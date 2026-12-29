@@ -26,6 +26,7 @@ pub const TITLE_MAX_CHARS: usize = 120;
 pub const USERNAME_MAX_CHARS: usize = 200;
 pub const PASSWORD_MAX_CHARS: usize = 512;
 pub const NOTES_MAX_CHARS: usize = 10_000;
+pub const URL_MAX_CHARS: usize = 2048;
 pub const PASSWORD_LEN_MIN: usize = 12;
 pub const PASSWORD_LEN_MAX: usize = 128;
 pub const PASSWORD_LEN_DEFAULT: usize = 20;

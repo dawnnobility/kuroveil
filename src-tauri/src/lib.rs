@@ -86,6 +86,7 @@ pub fn run() {
             commands::entry_reveal,
             commands::entry_copy_username,
             commands::entry_copy_password,
+            commands::entry_copy_url,
             commands::entry_save,
             commands::entry_delete,
             commands::generator_password,

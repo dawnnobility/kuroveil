@@ -2,7 +2,8 @@ use serde::{Deserialize, Serialize};
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use crate::constants::{
-    NOTES_MAX_CHARS, PASSWORD_MAX_CHARS, SCHEMA_VERSION, TITLE_MAX_CHARS, USERNAME_MAX_CHARS,
+    NOTES_MAX_CHARS, PASSWORD_MAX_CHARS, SCHEMA_VERSION, TITLE_MAX_CHARS, URL_MAX_CHARS,
+    USERNAME_MAX_CHARS,
 };
 use crate::error::VaultError;
 use crate::key::{random_hex, RandomSource};
@@ -11,6 +12,7 @@ const TITLE_ERROR: &str = "Judul wajib diisi (1–120 karakter) tanpa karakter k
 const USERNAME_ERROR: &str = "Nama pengguna maks. 200 karakter tanpa karakter kontrol.";
 const PASSWORD_ERROR: &str = "Kata sandi wajib diisi (1–512 karakter) tanpa karakter kontrol.";
 const NOTES_ERROR: &str = "Catatan maks. 10.000 karakter; hanya baris baru dan tab yang boleh sebagai karakter kontrol.";
+const URL_ERROR: &str = "URL maks. 2048 karakter tanpa karakter kontrol.";
 const ID_MAX_ATTEMPTS: usize = 32;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
@@ -21,6 +23,10 @@ pub struct Entry {
     pub username: String,
     pub password: String,
     pub notes: String,
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub favorite: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
@@ -37,6 +43,8 @@ pub struct EntryMeta {
     pub title: String,
     pub username: String,
     pub has_notes: bool,
+    pub url: String,
+    pub favorite: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -47,6 +55,10 @@ pub struct EntryInput {
     pub username: String,
     pub password: String,
     pub notes: String,
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub favorite: bool,
 }
 
 impl Entry {
@@ -56,6 +68,8 @@ impl Entry {
             title: self.title.clone(),
             username: self.username.clone(),
             has_notes: !self.notes.is_empty(),
+            url: self.url.clone(),
+            favorite: self.favorite,
         }
     }
 }
@@ -97,6 +111,15 @@ fn validate_notes(raw: &str) -> Result<(), VaultError> {
     Ok(())
 }
 
+fn validate_url(raw: &str) -> Result<String, VaultError> {
+    let trimmed = raw.trim();
+    let count = trimmed.chars().count();
+    if count > URL_MAX_CHARS || trimmed.chars().any(char::is_control) {
+        return Err(VaultError::InvalidEntry(URL_ERROR.to_string()));
+    }
+    Ok(trimmed.to_string())
+}
+
 impl Vault {
     pub fn empty() -> Self {
         Self {
@@ -113,6 +136,7 @@ impl Vault {
         let mut metas: Vec<EntryMeta> = self.entries.iter().map(Entry::meta).collect();
         metas.sort_by_cached_key(|meta| {
             (
+                !meta.favorite,
                 meta.title.to_lowercase(),
                 meta.username.to_lowercase(),
                 meta.id.clone(),
@@ -132,11 +156,14 @@ impl Vault {
             username,
             password,
             notes,
+            url,
+            favorite,
         } = input;
         let title = validate_title(&title)?;
         let username = validate_username(&username)?;
         validate_password(&password)?;
         validate_notes(&notes)?;
+        let url = validate_url(&url)?;
 
         if let Some(id) = id {
             let entry = self
@@ -148,10 +175,14 @@ impl Vault {
             entry.username.zeroize();
             entry.password.zeroize();
             entry.notes.zeroize();
+            entry.url.zeroize();
+            entry.favorite.zeroize();
             entry.title = title;
             entry.username = username;
             entry.password = password;
             entry.notes = notes;
+            entry.url = url;
+            entry.favorite = favorite;
             return Ok(entry.meta());
         }
 
@@ -171,6 +202,8 @@ impl Vault {
             username,
             password,
             notes,
+            url,
+            favorite,
         };
         let meta = entry.meta();
         self.entries.push(entry);
@@ -195,7 +228,8 @@ mod tests {
 
     use super::{Entry, EntryInput, EntryMeta, Vault};
     use crate::constants::{
-        NOTES_MAX_CHARS, PASSWORD_MAX_CHARS, SCHEMA_VERSION, TITLE_MAX_CHARS, USERNAME_MAX_CHARS,
+        NOTES_MAX_CHARS, PASSWORD_MAX_CHARS, SCHEMA_VERSION, TITLE_MAX_CHARS, URL_MAX_CHARS,
+        USERNAME_MAX_CHARS,
     };
     use crate::error::VaultError;
     use crate::key::FakeRng;
@@ -204,6 +238,7 @@ mod tests {
     const USERNAME_ERR: &str = "Nama pengguna maks. 200 karakter tanpa karakter kontrol.";
     const PASSWORD_ERR: &str = "Kata sandi wajib diisi (1–512 karakter) tanpa karakter kontrol.";
     const NOTES_ERR: &str = "Catatan maks. 10.000 karakter; hanya baris baru dan tab yang boleh sebagai karakter kontrol.";
+    const URL_ERR: &str = "URL maks. 2048 karakter tanpa karakter kontrol.";
 
     fn input(
         id: Option<&str>,
@@ -212,12 +247,26 @@ mod tests {
         password: &str,
         notes: &str,
     ) -> EntryInput {
+        input_lengkap(id, title, username, password, notes, "", false)
+    }
+
+    fn input_lengkap(
+        id: Option<&str>,
+        title: &str,
+        username: &str,
+        password: &str,
+        notes: &str,
+        url: &str,
+        favorite: bool,
+    ) -> EntryInput {
         EntryInput {
             id: id.map(str::to_string),
             title: title.to_string(),
             username: username.to_string(),
             password: password.to_string(),
             notes: notes.to_string(),
+            url: url.to_string(),
+            favorite,
         }
     }
 
@@ -226,12 +275,26 @@ mod tests {
     }
 
     fn entry(id: &str, title: &str, username: &str, password: &str, notes: &str) -> Entry {
+        entry_lengkap(id, title, username, password, notes, "", false)
+    }
+
+    fn entry_lengkap(
+        id: &str,
+        title: &str,
+        username: &str,
+        password: &str,
+        notes: &str,
+        url: &str,
+        favorite: bool,
+    ) -> Entry {
         Entry {
             id: id.to_string(),
             title: title.to_string(),
             username: username.to_string(),
             password: password.to_string(),
             notes: notes.to_string(),
+            url: url.to_string(),
+            favorite,
         }
     }
 
@@ -636,11 +699,20 @@ mod tests {
             title: "Bank".to_string(),
             username: "budi".to_string(),
             has_notes: true,
+            url: "https://bank.example".to_string(),
+            favorite: true,
         };
         let value = serde_json::to_value(&meta).unwrap();
         assert_eq!(
             value,
-            json!({"id": "0".repeat(32), "title": "Bank", "username": "budi", "hasNotes": true})
+            json!({
+                "id": "0".repeat(32),
+                "title": "Bank",
+                "username": "budi",
+                "hasNotes": true,
+                "url": "https://bank.example",
+                "favorite": true
+            })
         );
         assert!(value.get("has_notes").is_none());
         let back: EntryMeta = serde_json::from_value(value).unwrap();
@@ -651,12 +723,16 @@ mod tests {
             "title": "Bank",
             "username": "budi",
             "password": "rahasia",
-            "notes": ""
+            "notes": "",
+            "url": "https://bank.example",
+            "favorite": true
         });
         let parsed: EntryInput = serde_json::from_value(input_value.clone()).unwrap();
         assert_eq!(parsed.id, None);
         assert_eq!(parsed.title, "Bank");
         assert_eq!(parsed.password, "rahasia");
+        assert_eq!(parsed.url, "https://bank.example");
+        assert!(parsed.favorite);
         assert_eq!(serde_json::to_value(&parsed).unwrap(), input_value);
 
         let with_id: EntryInput = serde_json::from_value(json!({
@@ -668,6 +744,8 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(with_id.id.as_deref(), Some("abc"));
+        assert_eq!(with_id.url, "");
+        assert!(!with_id.favorite);
     }
 
     #[test]
@@ -688,7 +766,18 @@ mod tests {
             .map(String::as_str)
             .collect();
         keys.sort_unstable();
-        assert_eq!(keys, ["id", "notes", "password", "title", "username"]);
+        assert_eq!(
+            keys,
+            [
+                "favorite",
+                "id",
+                "notes",
+                "password",
+                "title",
+                "url",
+                "username"
+            ]
+        );
         assert!(entry_value.get("hasNotes").is_none());
         assert!(entry_value.get("has_notes").is_none());
 
@@ -714,6 +803,133 @@ mod tests {
         )
         .unwrap();
         assert_eq!(valid.entries.len(), 1);
+        assert_eq!(valid.entries[0].url, "");
+        assert!(!valid.entries[0].favorite);
+
+        let valid_with_new_fields: Vault = serde_json::from_str(
+            r#"{"schema":1,"entries":[{"id":"a","title":"T","username":"u","password":"p","notes":"","url":"https://contoh.id","favorite":true}]}"#,
+        )
+        .unwrap();
+        assert_eq!(valid_with_new_fields.entries[0].url, "https://contoh.id");
+        assert!(valid_with_new_fields.entries[0].favorite);
+    }
+
+    #[test]
+    fn url_di_trim_dan_divalidasi() {
+        let mut vault = Vault::empty();
+        let meta = vault
+            .upsert(
+                input_lengkap(None, "Bank", "budi", "rahasia", "", "  https://bank.contoh.id/masuk  ", false),
+                &mut id_rng(1),
+            )
+            .unwrap();
+        assert_eq!(meta.url, "https://bank.contoh.id/masuk");
+        assert_eq!(
+            vault.entry(&meta.id).unwrap().url,
+            "https://bank.contoh.id/masuk"
+        );
+
+        let kosong = vault
+            .upsert(input_lengkap(None, "Kosong", "", "rahasia", "", "   ", false), &mut id_rng(2))
+            .unwrap();
+        assert_eq!(kosong.url, "");
+
+        let ok = "a".repeat(URL_MAX_CHARS);
+        let meta_batas = vault
+            .upsert(input_lengkap(None, "Batas", "", "rahasia", "", &ok, false), &mut id_rng(3))
+            .unwrap();
+        assert_eq!(meta_batas.url, ok);
+
+        let too_long = "a".repeat(URL_MAX_CHARS + 1);
+        invalid(
+            vault.upsert(
+                input_lengkap(None, "Batas", "", "rahasia", "", &too_long, false),
+                &mut FakeRng::zeros(),
+            ),
+            URL_ERR,
+        );
+
+        let emoji = "🏦".repeat(URL_MAX_CHARS);
+        let meta_emoji = vault
+            .upsert(input_lengkap(None, "Emoji", "", "rahasia", "", &emoji, false), &mut id_rng(4))
+            .unwrap();
+        assert_eq!(meta_emoji.url, emoji);
+        let emoji_too_long = "🏦".repeat(URL_MAX_CHARS + 1);
+        invalid(
+            vault.upsert(
+                input_lengkap(None, "Emoji", "", "rahasia", "", &emoji_too_long, false),
+                &mut FakeRng::zeros(),
+            ),
+            URL_ERR,
+        );
+
+        for bad in ["https://a\nb", "https://a\tb", "https://a\u{0007}b", "https://a\u{0000}b"] {
+            invalid(
+                vault.upsert(
+                    input_lengkap(None, "Bank", "", "rahasia", "", bad, false),
+                    &mut FakeRng::zeros(),
+                ),
+                URL_ERR,
+            );
+        }
+    }
+
+    #[test]
+    fn upsert_menyimpan_dan_mengganti_url_dan_favorit() {
+        let mut vault = Vault::empty();
+        let meta = vault
+            .upsert(
+                input_lengkap(None, "Bank", "budi", "rahasia", "", "https://bank.contoh.id", true),
+                &mut id_rng(1),
+            )
+            .unwrap();
+        assert_eq!(meta.url, "https://bank.contoh.id");
+        assert!(meta.favorite);
+        let saved = vault.entry(&meta.id).unwrap();
+        assert_eq!(saved.url, "https://bank.contoh.id");
+        assert!(saved.favorite);
+
+        let updated = vault
+            .upsert(
+                input_lengkap(Some(&meta.id), "Bank", "budi", "rahasia", "", "", false),
+                &mut FakeRng::zeros(),
+            )
+            .unwrap();
+        assert_eq!(updated.url, "");
+        assert!(!updated.favorite);
+        let saved = vault.entry(&meta.id).unwrap();
+        assert_eq!(saved.url, "");
+        assert!(!saved.favorite);
+
+        let before = vault.clone();
+        invalid(
+            vault.upsert(
+                input_lengkap(Some(&meta.id), "Bank", "budi", "rahasia", "", "a\nb", false),
+                &mut FakeRng::zeros(),
+            ),
+            URL_ERR,
+        );
+        assert_eq!(vault, before);
+    }
+
+    #[test]
+    fn sorted_meta_menaruh_favorit_di_atas_lalu_judul_nama_pengguna_id() {
+        let vault = Vault {
+            schema: SCHEMA_VERSION,
+            entries: vec![
+                entry_lengkap("a", "Alpha", "ana", "p", "", "https://a.contoh.id", false),
+                entry_lengkap("b", "zeta", "budi", "p", "", "https://b.contoh.id", true),
+                entry_lengkap("c", "Beta", "citra", "p", "", "", true),
+                entry_lengkap("d", "alpha", "budi", "p", "", "", false),
+            ],
+        };
+        let metas = vault.sorted_meta();
+        let ids: Vec<&str> = metas.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, ["c", "b", "a", "d"]);
+        assert!(metas[0].favorite);
+        assert!(metas[1].favorite);
+        assert!(!metas[2].favorite);
+        assert_eq!(metas[1].url, "https://b.contoh.id");
     }
 
     #[test]
@@ -722,13 +938,23 @@ mod tests {
         assert_zeroize::<Entry>();
         assert_zeroize::<Vault>();
 
-        let mut ent = entry("a", "Bank", "budi", "rahasia", "catatan");
+        let mut ent = entry_lengkap(
+            "a",
+            "Bank",
+            "budi",
+            "rahasia",
+            "catatan",
+            "https://bank.contoh.id",
+            true,
+        );
         ent.zeroize();
         assert!(ent.id.is_empty());
         assert!(ent.title.is_empty());
         assert!(ent.username.is_empty());
         assert!(ent.password.is_empty());
         assert!(ent.notes.is_empty());
+        assert!(ent.url.is_empty());
+        assert!(!ent.favorite);
 
         let mut vault = Vault {
             schema: SCHEMA_VERSION,

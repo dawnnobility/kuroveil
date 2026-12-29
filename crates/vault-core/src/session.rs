@@ -229,6 +229,18 @@ impl Session {
         Ok(username)
     }
 
+    pub fn url(&mut self, id: &str, now_ms: u64) -> Result<String, VaultError> {
+        self.require_unlocked(now_ms)?;
+        let url = self
+            .vault
+            .as_ref()
+            .and_then(|vault| vault.entry(id))
+            .map(|entry| entry.url.clone())
+            .ok_or(VaultError::EntryNotFound)?;
+        self.touch_activity(now_ms);
+        Ok(url)
+    }
+
     pub fn password_for_copy(
         &mut self,
         id: &str,
@@ -442,6 +454,8 @@ mod tests {
                 username: "sari".to_string(),
                 password: "sandi-surel".to_string(),
                 notes: String::new(),
+                url: "https://surel.contoh.id".to_string(),
+                favorite: false,
             },
             Entry {
                 id: "a".to_string(),
@@ -449,6 +463,8 @@ mod tests {
                 username: "budi".to_string(),
                 password: "sandi-bank".to_string(),
                 notes: "catatan-bank".to_string(),
+                url: "https://bank.contoh.id".to_string(),
+                favorite: false,
             },
             Entry {
                 id: "c".to_string(),
@@ -456,6 +472,8 @@ mod tests {
                 username: "citra".to_string(),
                 password: "sandi-alpha".to_string(),
                 notes: "catatan alpha".to_string(),
+                url: "https://alpha.contoh.id".to_string(),
+                favorite: false,
             },
         ]
     }
@@ -485,12 +503,26 @@ mod tests {
         password: &str,
         notes: &str,
     ) -> EntryInput {
+        input_lengkap(id, title, username, password, notes, "", false)
+    }
+
+    fn input_lengkap(
+        id: Option<&str>,
+        title: &str,
+        username: &str,
+        password: &str,
+        notes: &str,
+        url: &str,
+        favorite: bool,
+    ) -> EntryInput {
         EntryInput {
             id: id.map(str::to_string),
             title: title.to_string(),
             username: username.to_string(),
             password: password.to_string(),
             notes: notes.to_string(),
+            url: url.to_string(),
+            favorite,
         }
     }
 
@@ -586,6 +618,7 @@ mod tests {
             Err(VaultError::Locked)
         ));
         assert_eq!(session.username("a", 0), Err(VaultError::Locked));
+        assert_eq!(session.url("a", 0), Err(VaultError::Locked));
         assert!(matches!(
             session.password_for_copy("a", 0),
             Err(VaultError::Locked)
@@ -645,6 +678,10 @@ mod tests {
         assert_eq!(ids(&session.search_entries("surel", 4).unwrap()), ["b"]);
         assert_eq!(ids(&session.search_entries("citra", 5).unwrap()), ["c"]);
         assert_eq!(
+            ids(&session.search_entries("alpha.contoh", 5).unwrap()),
+            ["c"]
+        );
+        assert_eq!(
             session.search_entries("sandi", 6).unwrap(),
             Vec::<EntryMeta>::new()
         );
@@ -652,6 +689,81 @@ mod tests {
             session.search_entries("catatan", 7).unwrap(),
             Vec::<EntryMeta>::new()
         );
+    }
+
+    #[test]
+    fn url_tanpa_izin_dan_entry_tak_ada() {
+        let mut session = unlocked_session(0);
+        assert_eq!(session.url("a", 1_000).unwrap(), "https://bank.contoh.id");
+        assert_eq!(session.url("tidak-ada", 1_000), Err(VaultError::EntryNotFound));
+        assert!(matches!(
+            session.reveal_password("a", 1_000),
+            Err(VaultError::VerificationRequired)
+        ));
+    }
+
+    #[test]
+    fn favorit_di_stage_entry_naik_ke_atas_dan_bisa_dimatikan() {
+        let mut session = unlocked_session(0);
+        let mut rng = FakeRng::new(vec![0x11u8; 16]);
+        let (staged, meta) = session
+            .stage_entry(
+                input_lengkap(
+                    None,
+                    "Zebra",
+                    "zoe",
+                    "sandi-zebra",
+                    "",
+                    "https://zebra.contoh.id",
+                    true,
+                ),
+                1_000,
+                &mut rng,
+            )
+            .unwrap();
+        assert!(meta.favorite);
+        assert_eq!(meta.url, "https://zebra.contoh.id");
+        assert_eq!(
+            ids(&staged.sorted_meta()),
+            [meta.id.as_str(), "c", "a", "b"]
+        );
+
+        session.grant_secret("a", 1_500).unwrap();
+        let (staged, updated) = session
+            .stage_entry(
+                input_lengkap(
+                    Some("a"),
+                    "Bank",
+                    "budi",
+                    "sandi-bank",
+                    "catatan-bank",
+                    "https://bank.contoh.id",
+                    true,
+                ),
+                2_000,
+                &mut FakeRng::zeros(),
+            )
+            .unwrap();
+        assert!(updated.favorite);
+        assert_eq!(ids(&staged.sorted_meta()), ["a", "c", "b"]);
+
+        let (staged, updated) = session
+            .stage_entry(
+                input_lengkap(
+                    Some("a"),
+                    "Bank",
+                    "budi",
+                    "sandi-bank",
+                    "catatan-bank",
+                    "https://bank.contoh.id",
+                    false,
+                ),
+                3_000,
+                &mut FakeRng::zeros(),
+            )
+            .unwrap();
+        assert!(!updated.favorite);
+        assert_eq!(ids(&staged.sorted_meta()), ["c", "a", "b"]);
     }
 
     #[test]

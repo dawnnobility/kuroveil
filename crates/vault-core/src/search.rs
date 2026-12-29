@@ -14,9 +14,12 @@ pub fn search_meta(metas: &[EntryMeta], query: &str) -> Vec<EntryMeta> {
         .filter(|meta| {
             let title = meta.title.to_lowercase();
             let username = meta.username.to_lowercase();
-            tokens
-                .iter()
-                .all(|token| title.contains(token.as_str()) || username.contains(token.as_str()))
+            let url = meta.url.to_lowercase();
+            tokens.iter().all(|token| {
+                title.contains(token.as_str())
+                    || username.contains(token.as_str())
+                    || url.contains(token.as_str())
+            })
         })
         .cloned()
         .collect()
@@ -29,11 +32,24 @@ mod tests {
     use crate::model::{EntryInput, EntryMeta, Vault};
 
     fn meta(id: &str, title: &str, username: &str, has_notes: bool) -> EntryMeta {
+        meta_url(id, title, username, "", has_notes, false)
+    }
+
+    fn meta_url(
+        id: &str,
+        title: &str,
+        username: &str,
+        url: &str,
+        has_notes: bool,
+        favorite: bool,
+    ) -> EntryMeta {
         EntryMeta {
             id: id.to_string(),
             title: title.to_string(),
             username: username.to_string(),
             has_notes,
+            url: url.to_string(),
+            favorite,
         }
     }
 
@@ -103,6 +119,8 @@ mod tests {
                     username: "budi".to_string(),
                     password: "rahasia sekali".to_string(),
                     notes: "catatan rahasia".to_string(),
+                    url: "https://surel.contoh.id/masuk".to_string(),
+                    favorite: false,
                 },
                 &mut FakeRng::new(vec![1u8; 16]),
             )
@@ -112,6 +130,29 @@ mod tests {
         assert_eq!(ids(&search_meta(&metas, "catatan")), Vec::<&str>::new());
         assert_eq!(ids(&search_meta(&metas, "sekali")), Vec::<&str>::new());
         assert_eq!(ids(&search_meta(&metas, "surel")), [saved.id.as_str()]);
+        assert_eq!(ids(&search_meta(&metas, "contoh.id")), [saved.id.as_str()]);
+    }
+
+    #[test]
+    fn url_ikut_dicocokkan_tanpa_peduli_huruf_besar() {
+        let metas = vec![
+            meta_url(
+                "a",
+                "Bank BCA",
+                "budi",
+                "https://klikbca.example.id/masuk",
+                false,
+                true,
+            ),
+            meta_url("b", "Surel", "sari", "https://mail.contoh.id", false, false),
+            meta("c", "Kas", "sari", false),
+        ];
+        assert_eq!(ids(&search_meta(&metas, "klikbca")), ["a"]);
+        assert_eq!(ids(&search_meta(&metas, "KLIKBCA.EXAMPLE")), ["a"]);
+        assert_eq!(ids(&search_meta(&metas, "contoh.id")), ["b"]);
+        assert_eq!(ids(&search_meta(&metas, "bank klikbca")), ["a"]);
+        assert_eq!(ids(&search_meta(&metas, "sari contoh")), ["b"]);
+        assert_eq!(ids(&search_meta(&metas, "kas contoh")), Vec::<&str>::new());
     }
 
     #[test]
