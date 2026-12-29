@@ -93,6 +93,8 @@ export function VaultScreen() {
       match &&
       match.title === selectedFallback.title &&
       match.username === selectedFallback.username &&
+      match.url === selectedFallback.url &&
+      match.favorite === selectedFallback.favorite &&
       match.hasNotes === selectedFallback.hasNotes
     ) {
       setSelectedFallback(null);
@@ -269,7 +271,7 @@ export function VaultScreen() {
 
           <div className="flex flex-col gap-1.5">
             <label htmlFor={searchId} className="kv-label">
-              Cari judul atau nama pengguna
+              Cari judul, nama pengguna, atau URL
             </label>
             <div className="relative">
               <Search
@@ -315,14 +317,14 @@ export function VaultScreen() {
             <span className="min-w-0 flex-1">Buka dengan sidik jari</span>
             <span
               aria-hidden="true"
-              className={`flex h-6 w-11 shrink-0 items-center rounded-full border p-0.5 transition-colors duration-150 motion-reduce:transition-none ${
+              className={`flex h-6 w-11 shrink-0 items-center rounded-full border p-0.5 transition-colors duration-150 ${
                 biometricUnlock
                   ? "border-kv-amber bg-kv-amber/25"
                   : "border-kv-edge bg-kv-obsidian"
               }`}
             >
               <span
-                className={`block size-[18px] rounded-full transition-transform duration-150 motion-reduce:transition-none ${
+                className={`block size-[18px] rounded-full transition-transform duration-150 ${
                   biometricUnlock
                     ? "translate-x-[20px] bg-kv-amber"
                     : "translate-x-0 bg-kv-fog"
@@ -418,7 +420,7 @@ export function VaultScreen() {
       </div>
 
       {detailVisible && selected && (
-        <div className="fixed inset-0 z-40 flex items-end justify-center overflow-y-auto bg-kv-obsidian/[0.72] px-4 pt-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] backdrop-blur-[2px] sm:items-center sm:p-6 lg:items-stretch lg:justify-end lg:p-0">
+        <div className="kv-scrim fixed inset-0 z-40 flex items-end justify-center overflow-y-auto px-4 pt-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:items-center sm:p-6 lg:items-stretch lg:justify-end lg:p-0">
           <EntryDetail
             entry={selected}
             onClose={handleCloseDetail}

@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef } from "react";
 import { LoaderCircle, TriangleAlert } from "lucide-react";
-import { motion, useReducedMotion } from "motion/react";
+import { motion } from "motion/react";
+import { useMotionReduced } from "../store/usePrefs";
 
 const SHEET_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
 
@@ -21,7 +22,7 @@ export function ConfirmDialog({
   onCancel,
   busy = false,
 }: ConfirmDialogProps) {
-  const reducedMotion = useReducedMotion();
+  const reducedMotion = useMotionReduced();
   const titleId = useId();
   const messageId = useId();
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -59,7 +60,7 @@ export function ConfirmDialog({
     : { duration: 0.26, ease: SHEET_EASE };
 
   return (
-    <div className="fixed inset-0 z-40 flex items-end justify-center bg-kv-obsidian/[0.72] px-4 pt-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] backdrop-blur-[2px] sm:items-center sm:p-6">
+    <div className="kv-scrim fixed inset-0 z-40 flex items-end justify-center px-4 pt-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:items-center sm:p-6">
       <motion.div
         initial={initial}
         animate={animate}
@@ -73,7 +74,7 @@ export function ConfirmDialog({
           aria-labelledby={titleId}
           aria-describedby={messageId}
           data-testid="dialog-konfirmasi"
-          className="kv-panel kv-brackets relative flex flex-col gap-4 rounded-[6px] border border-kv-steel bg-kv-graphite p-5 sm:p-6"
+          className="kv-panel kv-brackets relative flex flex-col gap-4 p-5 sm:p-6"
         >
           <span className="kv-keyline" />
           <div className="flex items-start gap-3">
@@ -102,7 +103,7 @@ export function ConfirmDialog({
               }}
               disabled={busy}
               data-testid="tombol-konfirmasi"
-              className="kv-btn w-full border-kv-alert bg-kv-alert px-4 text-kv-obsidian hover:bg-kv-alert/90"
+              className="kv-btn kv-btn-solid-danger w-full px-4"
             >
               {busy && (
                 <LoaderCircle aria-hidden="true" className="kv-spin size-4" />

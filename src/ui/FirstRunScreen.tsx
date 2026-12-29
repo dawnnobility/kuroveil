@@ -61,7 +61,7 @@ export function FirstRunScreen() {
         <div className="flex flex-col gap-5">
           <p className="kv-eyebrow">Langkah pertama</p>
           <h1 className="max-w-[14ch] font-display text-[clamp(2.1rem,4.6vw,3.3rem)] leading-[1.06] text-kv-aluminium">
-            Buat kata sandi induk
+            Buat kata sandi <em className="kv-display-em">induk</em>
           </h1>
           <p
             id={hintId}
@@ -113,7 +113,7 @@ export function FirstRunScreen() {
                   {meterOn.map((on, index) => (
                     <span
                       key={index}
-                      className={`h-1 flex-1 rounded-full transition-colors duration-200 motion-reduce:transition-none ${
+                      className={`h-1 flex-1 rounded-full transition-colors duration-200 ${
                         on ? "bg-kv-amber" : "bg-kv-steel"
                       }`}
                     />

@@ -1,4 +1,5 @@
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
 import { ApiError } from "./lib/api";
@@ -137,6 +138,52 @@ describe("App", () => {
     expect(mocks.touchSession).not.toHaveBeenCalled();
   });
 
+  it.each([
+    {
+      nama: "layar buat",
+      status: { hasVault: false, unlocked: false, biometricUnlock: false },
+      layar: "layar-buat",
+    },
+    {
+      nama: "layar kunci",
+      status: { hasVault: true, unlocked: false, biometricUnlock: false },
+      layar: "layar-kunci",
+    },
+    {
+      nama: "brankas",
+      status: { hasVault: true, unlocked: true, biometricUnlock: false },
+      layar: "layar-brankas",
+    },
+  ])(
+    "tombol Pengaturan membuka dan menutup panel di $nama",
+    async ({ status, layar }) => {
+      const user = userEvent.setup();
+      installApiMock({
+        status: async () => status,
+        touchSession: async () => status,
+      });
+
+      render(<App />);
+      await screen.findByTestId(layar);
+
+      const tombol = screen.getByTestId("tombol-pengaturan");
+      expect(tombol).toHaveAttribute("aria-haspopup", "dialog");
+      expect(tombol).toHaveAttribute("aria-expanded", "false");
+
+      await user.click(tombol);
+      expect(screen.getByTestId("panel-pengaturan")).toBeInTheDocument();
+      expect(tombol).toHaveAttribute("aria-expanded", "true");
+
+      await user.click(screen.getByTestId("tombol-selesai-pengaturan"));
+      await waitFor(() =>
+        expect(
+          screen.queryByTestId("panel-pengaturan"),
+        ).not.toBeInTheDocument(),
+      );
+      expect(tombol).toHaveAttribute("aria-expanded", "false");
+    },
+  );
+
   it("menampilkan daftar brankas setelah unlock", async () => {
     installApiMock({
       status: async () => ({
@@ -145,7 +192,14 @@ describe("App", () => {
         biometricUnlock: false,
       }),
       listEntries: async () => [
-        { id: "e1", title: "Bank", username: "budi", hasNotes: false },
+        {
+          id: "e1",
+          title: "Bank",
+          username: "budi",
+          hasNotes: false,
+          url: "",
+          favorite: false,
+        },
       ],
     });
 

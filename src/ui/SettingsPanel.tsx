@@ -1,0 +1,504 @@
+import { useEffect, useId, useRef, useState } from "react";
+import {
+  Check,
+  FileText,
+  KeyRound,
+  Moon,
+  Palette,
+  RotateCcw,
+  Sun,
+  X,
+} from "lucide-react";
+import { motion } from "motion/react";
+import {
+  PASSPHRASE_WORDS_MAX,
+  PASSPHRASE_WORDS_MIN,
+  PASSWORD_LEN_MAX,
+  PASSWORD_LEN_MIN,
+} from "../lib/constants";
+import {
+  useMotionReduced,
+  usePrefs,
+  type AccentPref,
+  type MotionPref,
+  type ThemePref,
+} from "../store/usePrefs";
+
+const SHEET_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
+
+const THEME_OPTIONS: Array<{
+  id: ThemePref;
+  label: string;
+  hint: string;
+  preview: string;
+  icon: typeof Moon;
+}> = [
+  {
+    id: "malam",
+    label: "Malam",
+    hint: "Beludru hijau",
+    preview: "kv-preview-malam",
+    icon: Moon,
+  },
+  {
+    id: "fajar",
+    label: "Fajar",
+    hint: "Linen hangat",
+    preview: "kv-preview-fajar",
+    icon: Sun,
+  },
+];
+
+const ACCENT_OPTIONS: Array<{
+  id: AccentPref;
+  label: string;
+  swatch: string;
+}> = [
+  { id: "emas", label: "Emas", swatch: "bg-kv-swatch-emas" },
+  { id: "zamrud", label: "Zamrud", swatch: "bg-kv-swatch-zamrud" },
+  { id: "nilam", label: "Nilam", swatch: "bg-kv-swatch-nilam" },
+  { id: "delima", label: "Delima", swatch: "bg-kv-swatch-delima" },
+];
+
+const MOTION_OPTIONS: Array<{ id: MotionPref; label: string; hint: string }> =
+  [
+    { id: "system", label: "Ikuti sistem", hint: "Pakai setelan perangkat" },
+    { id: "full", label: "Penuh", hint: "Animasi dan transisi" },
+    { id: "reduced", label: "Dikurangi", hint: "Minim gerakan" },
+  ];
+
+const TOGGLES: Array<{ key: ToggleKey; label: string }> = [
+  { key: "lowercase", label: "Huruf kecil" },
+  { key: "uppercase", label: "Huruf besar" },
+  { key: "digits", label: "Angka" },
+  { key: "symbols", label: "Simbol" },
+];
+
+type ToggleKey = "lowercase" | "uppercase" | "digits" | "symbols";
+
+export interface SettingsPanelProps {
+  onClose(): void;
+}
+
+export function SettingsPanel({ onClose }: SettingsPanelProps) {
+  const reducedMotion = useMotionReduced();
+  const theme = usePrefs((state) => state.theme);
+  const accent = usePrefs((state) => state.accent);
+  const motionPref = usePrefs((state) => state.motion);
+  const generator = usePrefs((state) => state.generator);
+  const setTheme = usePrefs((state) => state.setTheme);
+  const setAccent = usePrefs((state) => state.setAccent);
+  const setMotion = usePrefs((state) => state.setMotion);
+  const setGeneratorMode = usePrefs((state) => state.setGeneratorMode);
+  const setGeneratorOptions = usePrefs((state) => state.setGeneratorOptions);
+  const setGeneratorWords = usePrefs((state) => state.setGeneratorWords);
+  const resetPrefs = usePrefs((state) => state.resetPrefs);
+
+  const titleId = useId();
+  const lengthId = useId();
+  const wordsId = useId();
+  const wordsHintId = useId();
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const [wordsText, setWordsText] = useState(() => String(generator.words));
+
+  useEffect(() => {
+    const active = document.activeElement;
+    if (active instanceof HTMLElement) {
+      previousFocusRef.current = active;
+    }
+    closeRef.current?.focus();
+    return () => {
+      const previous = previousFocusRef.current;
+      if (previous && previous.isConnected) {
+        previous.focus();
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        onClose();
+      }
+    }
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [onClose]);
+
+  useEffect(() => {
+    setWordsText(String(generator.words));
+  }, [generator.words]);
+
+  const parsedWords = Number(wordsText);
+  const wordsValid =
+    wordsText.trim() !== "" &&
+    Number.isInteger(parsedWords) &&
+    parsedWords >= PASSPHRASE_WORDS_MIN &&
+    parsedWords <= PASSPHRASE_WORDS_MAX;
+
+  function handleWordsChange(value: string) {
+    setWordsText(value);
+    const parsed = Number(value);
+    if (
+      value.trim() !== "" &&
+      Number.isInteger(parsed) &&
+      parsed >= PASSPHRASE_WORDS_MIN &&
+      parsed <= PASSPHRASE_WORDS_MAX
+    ) {
+      setGeneratorWords(parsed);
+    }
+  }
+
+  function handleWordsBlur() {
+    if (!wordsValid) {
+      setWordsText(String(generator.words));
+    }
+  }
+
+  const enabledCount = TOGGLES.filter(
+    ({ key }) => generator.options[key],
+  ).length;
+
+  function toggleOption(key: ToggleKey) {
+    if (generator.options[key] && enabledCount <= 1) return;
+    setGeneratorOptions({
+      ...generator.options,
+      [key]: !generator.options[key],
+    });
+  }
+
+  const tabClass = (active: boolean) =>
+    `inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-[3px] border px-3 py-2 text-sm font-medium transition-colors duration-150 ${
+      active
+        ? "border-kv-amber/60 bg-kv-amber/15 text-kv-amber"
+        : "border-transparent text-kv-fog hover:bg-kv-graphite hover:text-kv-aluminium"
+    }`;
+
+  const optionClass = "kv-option flex-col items-stretch gap-2 p-2.5";
+
+  const initial = reducedMotion ? { opacity: 0 } : { opacity: 0, y: 24 };
+  const animate = reducedMotion ? { opacity: 1 } : { opacity: 1, y: 0 };
+  const transition = reducedMotion
+    ? { duration: 0.24 }
+    : { duration: 0.24, ease: SHEET_EASE };
+
+  return (
+    <div className="kv-scrim fixed inset-0 z-50 flex items-end justify-center overflow-y-auto px-4 pt-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:items-center sm:p-6">
+      <motion.div
+        initial={initial}
+        animate={animate}
+        transition={transition}
+        className="w-full max-w-[520px]"
+      >
+        <section
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={titleId}
+          data-testid="panel-pengaturan"
+          className="kv-panel kv-brackets relative flex max-h-[calc(100dvh-2rem)] flex-col gap-5 overflow-y-auto p-5 sm:p-6"
+        >
+          <span className="kv-keyline" />
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <span className="kv-icon-badge" aria-hidden="true">
+                <Palette className="size-5" strokeWidth={1.75} />
+              </span>
+              <div className="flex min-w-0 flex-col gap-1">
+                <p className="kv-eyebrow">Ruang kendali</p>
+                <h2
+                  id={titleId}
+                  className="font-display text-2xl leading-tight text-kv-aluminium"
+                >
+                  Pengaturan
+                </h2>
+              </div>
+            </div>
+            <button
+              ref={closeRef}
+              type="button"
+              aria-label="Tutup pengaturan"
+              data-testid="tombol-tutup-pengaturan"
+              onClick={onClose}
+              className="kv-icon-btn"
+            >
+              <X aria-hidden="true" className="size-4" />
+            </button>
+          </div>
+
+          <fieldset className="min-w-0 border-t border-kv-line pt-3">
+            <legend className="kv-label px-1.5">Tema</legend>
+            <div className="mt-1 grid grid-cols-2 gap-2.5">
+              {THEME_OPTIONS.map(({ id, label, hint, preview, icon: Icon }) => {
+                const selected = theme === id;
+                return (
+                  <label
+                    key={id}
+                    data-selected={selected}
+                    className={optionClass}
+                  >
+                    <input
+                      type="radio"
+                      name="tema"
+                      value={id}
+                      checked={selected}
+                      onChange={() => setTheme(id)}
+                      data-testid={`pilih-tema-${id}`}
+                      className="sr-only"
+                    />
+                    <span
+                      aria-hidden="true"
+                      className={`${preview} block h-12 w-full rounded-[3px] border border-kv-line`}
+                    />
+                    <span className="flex items-center justify-between gap-2">
+                      <span className="flex min-w-0 flex-col gap-0.5">
+                        <span className="flex items-center gap-1.5 text-sm font-semibold text-kv-aluminium">
+                          <Icon
+                            aria-hidden="true"
+                            strokeWidth={1.75}
+                            className="size-3.5 text-kv-amber"
+                          />
+                          {label}
+                        </span>
+                        <span className="text-xs font-normal text-kv-fog">
+                          {hint}
+                        </span>
+                      </span>
+                      <span className="kv-radio-dot" aria-hidden="true" />
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+          </fieldset>
+
+          <fieldset className="min-w-0 border-t border-kv-line pt-3">
+            <legend className="kv-label px-1.5">Aksen</legend>
+            <div className="mt-1 grid grid-cols-2 gap-2">
+              {ACCENT_OPTIONS.map(({ id, label, swatch }) => {
+                const selected = accent === id;
+                return (
+                  <label
+                    key={id}
+                    data-selected={selected}
+                    className="kv-option min-w-0 gap-2 px-2.5 py-2"
+                  >
+                    <input
+                      type="radio"
+                      name="aksen"
+                      value={id}
+                      checked={selected}
+                      onChange={() => setAccent(id)}
+                      data-testid={`pilih-aksen-${id}`}
+                      className="sr-only"
+                    />
+                    <span
+                      aria-hidden="true"
+                      className={`size-4 shrink-0 rounded-full border border-kv-edge ${swatch}`}
+                    />
+                    <span className="min-w-0 flex-1 text-sm font-medium">
+                      {label}
+                    </span>
+                    <span className="kv-radio-dot" aria-hidden="true" />
+                  </label>
+                );
+              })}
+            </div>
+          </fieldset>
+
+          <fieldset className="min-w-0 border-t border-kv-line pt-3">
+            <legend className="kv-label px-1.5">Gerakan</legend>
+            <div className="mt-1 grid gap-2 sm:grid-cols-3">
+              {MOTION_OPTIONS.map(({ id, label, hint }) => {
+                const selected = motionPref === id;
+                return (
+                  <label
+                    key={id}
+                    data-selected={selected}
+                    className={optionClass}
+                  >
+                    <input
+                      type="radio"
+                      name="gerakan"
+                      value={id}
+                      checked={selected}
+                      onChange={() => setMotion(id)}
+                      data-testid={`pilih-gerakan-${id}`}
+                      className="sr-only"
+                    />
+                    <span className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-semibold text-kv-aluminium">
+                        {label}
+                      </span>
+                      <span className="kv-radio-dot" aria-hidden="true" />
+                    </span>
+                    <span className="text-xs font-normal text-kv-fog">
+                      {hint}
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+          </fieldset>
+
+          <fieldset className="min-w-0 border-t border-kv-line pt-3">
+            <legend className="kv-label px-1.5">Bawaan generator</legend>
+            <div className="mt-1 flex flex-col gap-3">
+            <p className="text-sm leading-relaxed text-kv-fog">
+              Dipakai saat generator dibuka di formulir entri.
+            </p>
+            <div
+              className="flex gap-1 rounded-[4px] border border-kv-steel bg-kv-graphite/70 p-1"
+              role="group"
+              aria-label="Mode bawaan generator"
+            >
+              <button
+                type="button"
+                aria-pressed={generator.mode === "password"}
+                data-testid="mode-bawaan-password"
+                onClick={() => setGeneratorMode("password")}
+                className={tabClass(generator.mode === "password")}
+              >
+                <KeyRound
+                  aria-hidden="true"
+                  strokeWidth={1.75}
+                  className="size-4 shrink-0"
+                />
+                Kata sandi
+              </button>
+              <button
+                type="button"
+                aria-pressed={generator.mode === "passphrase"}
+                data-testid="mode-bawaan-passphrase"
+                onClick={() => setGeneratorMode("passphrase")}
+                className={tabClass(generator.mode === "passphrase")}
+              >
+                <FileText
+                  aria-hidden="true"
+                  strokeWidth={1.75}
+                  className="size-4 shrink-0"
+                />
+                Frasa sandi
+              </button>
+            </div>
+
+            {generator.mode === "password" ? (
+              <div className="flex flex-col gap-2.5">
+                <div className="flex flex-col gap-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <label
+                      htmlFor={lengthId}
+                      className="text-sm font-medium text-kv-aluminium"
+                    >
+                      Panjang sandi
+                    </label>
+                    <span className="rounded-[3px] border border-kv-steel bg-kv-obsidian px-2 py-0.5 font-mono text-xs tabular-nums text-kv-aluminium">
+                      {generator.options.length}
+                    </span>
+                  </div>
+                  <input
+                    id={lengthId}
+                    data-testid="bawaan-panjang"
+                    type="range"
+                    min={PASSWORD_LEN_MIN}
+                    max={PASSWORD_LEN_MAX}
+                    value={generator.options.length}
+                    onChange={(event) =>
+                      setGeneratorOptions({
+                        ...generator.options,
+                        length: Number(event.target.value),
+                      })
+                    }
+                    className="min-h-11 w-full accent-kv-amber"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  {TOGGLES.map(({ key, label }) => {
+                    const lockedOn =
+                      generator.options[key] && enabledCount <= 1;
+                    return (
+                      <label
+                        key={key}
+                        className="flex min-h-11 cursor-pointer items-center gap-2.5 rounded-[4px] border border-kv-steel bg-kv-obsidian/70 px-3 text-sm text-kv-aluminium transition-colors hover:border-kv-edge has-[:checked]:border-kv-edge has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-70"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={generator.options[key]}
+                          disabled={lockedOn}
+                          onChange={() => toggleOption(key)}
+                          data-testid={`bawaan-${key}`}
+                          className="size-4 shrink-0 accent-kv-amber"
+                        />
+                        {label}
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : (
+              <div className="flex flex-col gap-1.5">
+                <label
+                  htmlFor={wordsId}
+                  className="text-sm font-medium text-kv-aluminium"
+                >
+                  Jumlah kata
+                </label>
+                <input
+                  id={wordsId}
+                  data-testid="bawaan-jumlah-kata"
+                  type="number"
+                  min={PASSPHRASE_WORDS_MIN}
+                  max={PASSPHRASE_WORDS_MAX}
+                  step={1}
+                  value={wordsText}
+                  onChange={(event) => handleWordsChange(event.target.value)}
+                  onBlur={handleWordsBlur}
+                  aria-invalid={wordsValid ? undefined : "true"}
+                  aria-describedby={wordsHintId}
+                  className="kv-input font-mono"
+                />
+                <p
+                  id={wordsHintId}
+                  className={`text-xs ${
+                    wordsValid ? "text-kv-fog" : "text-kv-alert"
+                  }`}
+                >
+                  {wordsValid
+                    ? `Antara ${PASSPHRASE_WORDS_MIN} dan ${PASSPHRASE_WORDS_MAX} kata.`
+                    : `Masukkan angka ${PASSPHRASE_WORDS_MIN}–${PASSPHRASE_WORDS_MAX}.`}
+                </p>
+              </div>
+            )}
+            </div>
+          </fieldset>
+
+          <div className="flex flex-col gap-2 border-t border-kv-line pt-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                data-testid="tombol-reset-pengaturan"
+                onClick={resetPrefs}
+                className="kv-btn kv-btn-quiet min-h-11 px-3"
+              >
+                <RotateCcw aria-hidden="true" className="size-4" />
+                Kembalikan bawaan
+              </button>
+              <button
+                type="button"
+                data-testid="tombol-selesai-pengaturan"
+                onClick={onClose}
+                className="kv-btn kv-btn-primary ml-auto min-h-11 px-4"
+              >
+                <Check aria-hidden="true" className="size-4" />
+                Selesai
+              </button>
+            </div>
+            <p className="text-xs text-kv-fog">
+              Preferensi tersimpan di perangkat ini.
+            </p>
+          </div>
+        </section>
+      </motion.div>
+    </div>
+  );
+}

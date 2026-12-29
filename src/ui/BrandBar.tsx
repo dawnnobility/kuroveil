@@ -1,4 +1,7 @@
-import { Vault } from "lucide-react";
+import { useState } from "react";
+import { Settings } from "lucide-react";
+import { BrandMark } from "./BrandMark";
+import { SettingsPanel } from "./SettingsPanel";
 
 export type BrandTone = "open" | "locked" | "starting";
 
@@ -9,35 +12,54 @@ export interface BrandBarProps {
 }
 
 const DOT: Record<BrandTone, string> = {
-  open: "bg-kv-amber shadow-[0_0_10px_rgb(242_163_58/0.75)]",
+  open: "bg-kv-amber ring-2 ring-kv-amber/30",
   locked: "bg-kv-fog",
   starting: "bg-kv-amber/60",
 };
 
 export function BrandBar({ status, tone, className = "" }: BrandBarProps) {
+  const [settingsOpen, setSettingsOpen] = useState(false);
+
   return (
-    <header
-      className={`flex items-center justify-between gap-3 border-b border-kv-line pb-3.5 ${className}`}
-    >
-      <div className="flex items-center gap-2.5">
-        <span
-          aria-hidden="true"
-          className="relative grid size-8 shrink-0 place-items-center rounded-[4px] border border-kv-edge/70 bg-kv-obsidian text-kv-amber"
-        >
-          <span className="absolute left-1 top-1 size-1.5 border-l border-t border-kv-amber" />
-          <Vault className="size-[18px]" strokeWidth={1.75} />
-        </span>
-        <span className="font-mono text-xs font-semibold uppercase tracking-[0.26em] text-kv-aluminium">
-          Kuroveil
-        </span>
-      </div>
-      <span className="inline-flex items-center gap-2 rounded-full border border-kv-steel bg-kv-graphite/80 px-2.5 py-1 font-mono text-xs uppercase tracking-[0.14em] text-kv-fog">
-        <span
-          aria-hidden="true"
-          className={`size-1.5 rounded-full ${DOT[tone]}`}
-        />
-        {status}
-      </span>
-    </header>
+    <>
+      <header
+        className={`flex items-center justify-between gap-3 border-b border-kv-line pb-3.5 ${className}`}
+      >
+        <div className="flex min-w-0 items-center gap-2.5">
+          <BrandMark className="size-8 shrink-0" />
+          <span className="flex min-w-0 flex-col">
+            <span className="font-display text-xl font-semibold leading-none tracking-[-0.01em] text-kv-aluminium">
+              Kuroveil
+            </span>
+            <span className="mt-1 hidden font-mono text-[0.625rem] uppercase tracking-[0.22em] text-kv-fog sm:block">
+              Brankas rahasia
+            </span>
+          </span>
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-kv-steel bg-kv-graphite/80 px-2 py-1 font-mono text-[0.6875rem] uppercase tracking-[0.12em] text-kv-fog sm:gap-2 sm:px-2.5 sm:text-xs">
+            <span
+              aria-hidden="true"
+              className={`size-1.5 rounded-full ${DOT[tone]}`}
+            />
+            {status}
+          </span>
+          <button
+            type="button"
+            data-testid="tombol-pengaturan"
+            aria-label="Pengaturan"
+            aria-haspopup="dialog"
+            aria-expanded={settingsOpen}
+            onClick={() => setSettingsOpen(true)}
+            className="kv-icon-btn"
+          >
+            <Settings aria-hidden="true" className="size-[18px]" />
+          </button>
+        </div>
+      </header>
+      {settingsOpen && (
+        <SettingsPanel onClose={() => setSettingsOpen(false)} />
+      )}
+    </>
   );
 }

@@ -20,7 +20,7 @@ export function Toast() {
       role="status"
       aria-live="polite"
       data-testid="toast"
-      className="kv-toast-in fixed inset-x-0 bottom-[max(1rem,env(safe-area-inset-bottom))] z-50 mx-auto flex w-fit max-w-[92%] items-center gap-2.5 rounded-[4px] border border-kv-steel border-l-2 border-l-kv-amber bg-kv-graphite px-4 py-2.5 text-sm text-kv-aluminium shadow-[0_18px_38px_-18px_rgb(0_0_0/0.9)]"
+      className="kv-panel kv-toast kv-toast-in fixed inset-x-0 bottom-[max(1rem,env(safe-area-inset-bottom))] z-50 mx-auto flex w-fit max-w-[92%] items-center gap-2.5 rounded-[4px] border-l-2 border-l-kv-amber px-4 py-2.5 text-sm text-kv-aluminium"
     >
       <CircleCheck
         aria-hidden="true"

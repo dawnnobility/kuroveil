@@ -7,14 +7,16 @@ import {
   EyeOff,
   KeyRound,
   Pencil,
+  Star,
   StickyNote,
   Trash2,
 } from "lucide-react";
-import { motion, useReducedMotion } from "motion/react";
+import { motion } from "motion/react";
 import { api, normalizeError, type ApiError } from "../lib/api";
 import { REVEAL_VISIBLE_MS } from "../lib/constants";
 import { attemptSecretAction } from "../lib/secretAction";
 import type { EntryMeta, SecretField } from "../lib/types";
+import { useMotionReduced } from "../store/usePrefs";
 import { useVault } from "../store/useVault";
 import { VerifySheet } from "./VerifySheet";
 
@@ -40,7 +42,7 @@ export function EntryDetail({
   onEdit,
   onDelete,
 }: EntryDetailProps) {
-  const reducedMotion = useReducedMotion();
+  const reducedMotion = useMotionReduced();
   const showToast = useVault((state) => state.showToast);
   const handleLocked = useVault((state) => state.handleLocked);
 
@@ -50,6 +52,7 @@ export function EntryDetail({
   const [notesReveal, setNotesReveal] = useState<RevealedSecret | null>(null);
   const [verifyOpen, setVerifyOpen] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [urlCopied, setUrlCopied] = useState(false);
   const [passwordCopied, setPasswordCopied] = useState(false);
 
   const backRef = useRef<HTMLButtonElement>(null);
@@ -58,6 +61,7 @@ export function EntryDetail({
   const passwordTimerRef = useRef<number | null>(null);
   const notesTimerRef = useRef<number | null>(null);
   const copyTimerRef = useRef<number | null>(null);
+  const copyUrlTimerRef = useRef<number | null>(null);
   const copyPasswordTimerRef = useRef<number | null>(null);
   const busyActionsRef = useRef(0);
   const currentEntryIdRef = useRef(entry.id);
@@ -109,11 +113,13 @@ export function EntryDetail({
     setNotesReveal(null);
     setVerifyOpen(false);
     setCopied(false);
+    setUrlCopied(false);
     setPasswordCopied(false);
     pendingActionRef.current = null;
     clearTimer(passwordTimerRef);
     clearTimer(notesTimerRef);
     clearTimer(copyTimerRef);
+    clearTimer(copyUrlTimerRef);
     clearTimer(copyPasswordTimerRef);
     return () => {
       generationRef.current += 1;
@@ -121,6 +127,7 @@ export function EntryDetail({
       clearTimer(passwordTimerRef);
       clearTimer(notesTimerRef);
       clearTimer(copyTimerRef);
+      clearTimer(copyUrlTimerRef);
       clearTimer(copyPasswordTimerRef);
     };
   }, [entry.id]);
@@ -298,6 +305,37 @@ export function EntryDetail({
     }
   }
 
+  async function handleCopyUrl() {
+    busyActionsRef.current += 1;
+    const entryId = entry.id;
+    const generation = generationRef.current;
+    try {
+      await api.copyUrl(entryId);
+      if (!isActionCurrent(entryId, generation)) {
+        return;
+      }
+      showToast("URL disalin");
+      setUrlCopied(true);
+      clearTimer(copyUrlTimerRef);
+      copyUrlTimerRef.current = window.setTimeout(() => {
+        copyUrlTimerRef.current = null;
+        setUrlCopied(false);
+      }, COPY_FEEDBACK_MS);
+    } catch (err) {
+      if (!isActionCurrent(entryId, generation)) {
+        return;
+      }
+      const normalized = normalizeError(err);
+      if (normalized.code === "LOCKED") {
+        handleLocked();
+        return;
+      }
+      showToast(normalized.message);
+    } finally {
+      busyActionsRef.current -= 1;
+    }
+  }
+
   const passwordValue =
     passwordReveal && passwordReveal.entryId === entry.id
       ? passwordReveal.value
@@ -323,7 +361,7 @@ export function EntryDetail({
       >
         <section
           data-testid="detail-entri"
-          className="kv-panel kv-brackets relative flex max-h-[calc(100dvh-2rem)] flex-col gap-5 overflow-y-auto rounded-[6px] border border-kv-steel bg-kv-graphite p-5 sm:p-6 lg:h-full lg:max-h-none lg:rounded-none lg:border-y-0 lg:border-r-0 lg:border-l lg:p-7 lg:shadow-[-32px_0_64px_-32px_rgb(0_0_0/0.95)]"
+          className="kv-panel kv-brackets kv-drawer-shadow relative flex max-h-[calc(100dvh-2rem)] flex-col gap-5 overflow-y-auto p-5 sm:p-6 lg:h-full lg:max-h-none lg:rounded-none lg:border-y-0 lg:border-r-0 lg:border-l lg:p-7"
         >
           <div className="flex items-center justify-between gap-3">
             <button
@@ -347,7 +385,22 @@ export function EntryDetail({
               <KeyRound className="size-5" strokeWidth={1.75} />
             </span>
             <div className="flex min-w-0 flex-col gap-1">
-              <p className="kv-eyebrow">Rahasia tersimpan</p>
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <p className="kv-eyebrow">Rahasia tersimpan</p>
+                {entry.favorite && (
+                  <span
+                    data-testid="lencana-favorit"
+                    className="kv-chip border-kv-amber/60 text-kv-amber"
+                  >
+                    <Star
+                      aria-hidden="true"
+                      strokeWidth={1.75}
+                      className="size-3 fill-current"
+                    />
+                    Favorit
+                  </span>
+                )}
+              </div>
               <h2 className="break-words font-display text-2xl leading-tight text-kv-aluminium">
                 {entry.title}
               </h2>
@@ -383,6 +436,41 @@ export function EntryDetail({
               </button>
             </div>
           </div>
+
+          {entry.url !== "" && (
+            <div className="flex flex-col gap-1.5">
+              <p className="font-mono text-xs uppercase tracking-[0.18em] text-kv-fog">
+                URL
+              </p>
+              <div className="kv-inset flex items-center justify-between gap-3 rounded-[4px] py-1 pl-3 pr-1">
+                <p
+                  data-testid="nilai-url"
+                  className="min-w-0 break-all font-mono text-sm text-kv-aluminium"
+                >
+                  {entry.url}
+                </p>
+                <button
+                  type="button"
+                  data-testid="tombol-salin-url-detail"
+                  data-copied={urlCopied ? "true" : "false"}
+                  aria-label="Salin URL"
+                  onClick={() => void handleCopyUrl()}
+                  className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-[3px] border border-kv-edge bg-kv-graphite px-3 py-2 text-sm font-medium text-kv-aluminium transition-colors hover:border-kv-fog hover:text-kv-amber"
+                >
+                  {urlCopied ? (
+                    <Check
+                      key="check"
+                      aria-hidden="true"
+                      className="kv-pop size-4 text-kv-amber"
+                    />
+                  ) : (
+                    <Copy key="copy" aria-hidden="true" className="size-4" />
+                  )}
+                  Salin
+                </button>
+              </div>
+            </div>
+          )}
 
           <section
             aria-label="Kata sandi"

@@ -6,8 +6,9 @@ import {
   LoaderCircle,
   ShieldCheck,
 } from "lucide-react";
-import { motion, useReducedMotion } from "motion/react";
+import { motion } from "motion/react";
 import { api, normalizeError } from "../lib/api";
+import { useMotionReduced } from "../store/usePrefs";
 import { useVault } from "../store/useVault";
 
 const SHEET_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
@@ -19,7 +20,7 @@ export interface VerifySheetProps {
 }
 
 export function VerifySheet({ entryId, onClose, onVerified }: VerifySheetProps) {
-  const reducedMotion = useReducedMotion();
+  const reducedMotion = useMotionReduced();
   const handleLocked = useVault((state) => state.handleLocked);
   const titleId = useId();
   const passwordId = useId();
@@ -134,7 +135,7 @@ export function VerifySheet({ entryId, onClose, onVerified }: VerifySheetProps) 
     : { duration: 0.26, ease: SHEET_EASE };
 
   return (
-    <div className="fixed inset-0 z-40 flex items-end justify-center bg-kv-obsidian/[0.72] px-4 pt-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] backdrop-blur-[2px] sm:items-center sm:p-6">
+    <div className="kv-scrim fixed inset-0 z-40 flex items-end justify-center px-4 pt-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:items-center sm:p-6">
       <motion.div
         initial={initial}
         animate={animate}
@@ -146,7 +147,7 @@ export function VerifySheet({ entryId, onClose, onVerified }: VerifySheetProps) 
           aria-modal="true"
           aria-labelledby={titleId}
           data-testid="lembar-verifikasi"
-          className="kv-panel kv-brackets relative flex flex-col gap-4 rounded-[6px] border border-kv-steel bg-kv-graphite p-5 sm:p-6"
+          className="kv-panel kv-brackets relative flex flex-col gap-4 p-5 sm:p-6"
         >
           <span className="kv-keyline" />
           <div className="flex items-start gap-3">

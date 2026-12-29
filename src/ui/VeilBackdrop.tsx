@@ -1,4 +1,5 @@
-import { motion, useReducedMotion } from "motion/react";
+import { motion } from "motion/react";
+import { useMotionReduced } from "../store/usePrefs";
 
 export function veilPanelMotion(
   open: boolean,
@@ -51,7 +52,7 @@ function panelInnerClass(index: number): string {
 }
 
 export function VeilBackdrop({ open }: { open: boolean }) {
-  const reducedMotion = useReducedMotion();
+  const reducedMotion = useMotionReduced();
 
   return (
     <div
@@ -62,7 +63,7 @@ export function VeilBackdrop({ open }: { open: boolean }) {
     >
       <div className="absolute inset-0 flex">
         {PANELS.map((index) => {
-          const panelMotion = veilPanelMotion(open, reducedMotion ?? false, index);
+          const panelMotion = veilPanelMotion(open, reducedMotion, index);
           return (
             <motion.div
               key={index}
@@ -83,12 +84,12 @@ export function VeilBackdrop({ open }: { open: boolean }) {
         })}
       </div>
       <div
-        className={`absolute inset-x-0 top-0 h-44 bg-gradient-to-b from-kv-obsidian/90 to-transparent transition-opacity duration-500 motion-reduce:transition-none ${
+        className={`absolute inset-x-0 top-0 h-44 bg-gradient-to-b from-kv-obsidian/90 to-transparent transition-opacity duration-500 ${
           open ? "opacity-0" : "opacity-100"
         }`}
       />
       <div
-        className={`absolute inset-x-0 bottom-0 h-60 bg-gradient-to-t from-kv-obsidian via-kv-obsidian/70 to-transparent transition-opacity duration-500 motion-reduce:transition-none ${
+        className={`absolute inset-x-0 bottom-0 h-60 bg-gradient-to-t from-kv-obsidian via-kv-obsidian/70 to-transparent transition-opacity duration-500 ${
           open ? "opacity-0" : "opacity-100"
         }`}
       />

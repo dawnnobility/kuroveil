@@ -47,7 +47,7 @@ describe("VerifySheet", () => {
     const { container } = renderSheet();
 
     const scrim = container.firstElementChild;
-    expect(scrim).toHaveClass("fixed", "inset-0", "bg-kv-obsidian/[0.72]");
+    expect(scrim).toHaveClass("fixed", "inset-0", "kv-scrim");
 
     const dialog = screen.getByRole("dialog");
     expect(dialog).toBe(screen.getByTestId("lembar-verifikasi"));

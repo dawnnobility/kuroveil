@@ -22,6 +22,8 @@ const ENTRY: EntryMeta = {
   title: "Bank",
   username: "budi",
   hasNotes: false,
+  url: "",
+  favorite: false,
 };
 
 function resetStore() {
@@ -782,6 +784,8 @@ describe("EntryDetail", () => {
       title: "Surel",
       username: "sari",
       hasNotes: false,
+      url: "",
+      favorite: false,
     };
     rerender(<EntryDetail entry={other} onClose={vi.fn()} />);
 
@@ -827,7 +831,14 @@ describe("EntryDetail", () => {
 
     rerender(
       <EntryDetail
-        entry={{ id: "e2", title: "Surel", username: "sari", hasNotes: false }}
+        entry={{
+          id: "e2",
+          title: "Surel",
+          username: "sari",
+          hasNotes: false,
+          url: "",
+          favorite: false,
+        }}
         onClose={vi.fn()}
       />,
     );
@@ -952,5 +963,81 @@ describe("EntryDetail", () => {
 
     expect(button).toHaveAttribute("data-copied", "false");
     expect(useVault.getState().toast).toBeNull();
+  });
+
+  it("menampilkan URL, lencana favorit, dan menyalin URL tanpa verifikasi", async () => {
+    vi.useFakeTimers();
+    const entry: EntryMeta = {
+      ...ENTRY,
+      url: "https://bank.contoh.id/masuk",
+      favorite: true,
+    };
+    render(<EntryDetail entry={entry} onClose={vi.fn()} />);
+
+    expect(screen.getByTestId("lencana-favorit")).toHaveTextContent("Favorit");
+    expect(screen.getByTestId("nilai-url")).toHaveTextContent(
+      "https://bank.contoh.id/masuk",
+    );
+    const button = screen.getByTestId("tombol-salin-url-detail");
+    expect(button).toHaveAttribute("aria-label", "Salin URL");
+    expect(button).toHaveAttribute("data-copied", "false");
+
+    await clickAndFlush(button);
+
+    expect(mocks.copyUrl).toHaveBeenCalledWith("e1");
+    expect(useVault.getState().toast?.message).toBe("URL disalin");
+    expect(button).toHaveAttribute("data-copied", "true");
+    expect(mocks.verifyBiometric).not.toHaveBeenCalled();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1499);
+    });
+    expect(button).toHaveAttribute("data-copied", "true");
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(button).toHaveAttribute("data-copied", "false");
+  });
+
+  it("tidak menampilkan bagian URL dan lencana favorit bila entri tidak memilikinya", () => {
+    render(<EntryDetail entry={ENTRY} onClose={vi.fn()} />);
+
+    expect(screen.queryByTestId("nilai-url")).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId("tombol-salin-url-detail"),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByTestId("lencana-favorit")).not.toBeInTheDocument();
+  });
+
+  it("mengunci brankas saat salin URL mendapat LOCKED dan menampilkan toast untuk galat lain", async () => {
+    const entry: EntryMeta = { ...ENTRY, url: "https://bank.contoh.id" };
+    mocks.copyUrl.mockRejectedValueOnce(
+      new ApiError("LOCKED", "Brankas terkunci."),
+    );
+    const { unmount } = render(<EntryDetail entry={entry} onClose={vi.fn()} />);
+
+    fireEvent.click(screen.getByTestId("tombol-salin-url-detail"));
+
+    await waitFor(() => expect(useVault.getState().phase).toBe("locked"));
+    unmount();
+    resetStore();
+
+    mocks.copyUrl.mockRejectedValueOnce(
+      new ApiError("CLIPBOARD_FAILED", "Gagal menulis ke papan klip."),
+    );
+    render(<EntryDetail entry={entry} onClose={vi.fn()} />);
+    fireEvent.click(screen.getByTestId("tombol-salin-url-detail"));
+
+    await waitFor(() =>
+      expect(useVault.getState().toast?.message).toBe(
+        "Gagal menulis ke papan klip.",
+      ),
+    );
+    expect(useVault.getState().phase).toBe("unlocked");
+    expect(screen.getByTestId("tombol-salin-url-detail")).toHaveAttribute(
+      "data-copied",
+      "false",
+    );
   });
 });

@@ -54,7 +54,7 @@ export function LockScreen() {
         <div className="flex flex-col gap-5">
           <p className="kv-eyebrow">Brankas pribadi</p>
           <h1 className="max-w-[12ch] font-display text-[clamp(2.25rem,5.4vw,3.9rem)] leading-[1.04] text-kv-aluminium">
-            Buka brankas
+            Buka <em className="kv-display-em">brankas</em>
           </h1>
           <p className="max-w-md text-base leading-relaxed text-kv-fog">
             Rahasia tersimpan hanya di perangkat ini. Buka dengan kata sandi
@@ -73,7 +73,7 @@ export function LockScreen() {
                   data-testid="tombol-buka-sidik-jari"
                   onClick={() => void handleBiometric()}
                   disabled={submitting}
-                  className="kv-btn kv-btn-secondary w-full border-kv-amber/50 bg-kv-obsidian px-4 text-kv-aluminium hover:border-kv-amber hover:text-kv-amber"
+                  className="kv-btn kv-btn-secondary w-full px-4"
                 >
                   {submitting ? (
                     <LoaderCircle

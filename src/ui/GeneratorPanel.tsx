@@ -14,14 +14,14 @@ import {
   PASSWORD_LEN_MAX,
   PASSWORD_LEN_MIN,
 } from "../lib/constants";
-import { PASSWORD_DEFAULTS, type PasswordOptions } from "../lib/types";
+import type { PasswordOptions } from "../lib/types";
+import { usePrefs, type GeneratorMode } from "../store/usePrefs";
 import { useVault } from "../store/useVault";
 
 export interface GeneratorPanelProps {
   onUse(password: string): void;
 }
 
-type GeneratorMode = "password" | "passphrase";
 type ToggleKey = "lowercase" | "uppercase" | "digits" | "symbols";
 
 const TOGGLES: Array<{ key: ToggleKey; label: string }> = [
@@ -34,10 +34,19 @@ const TOGGLES: Array<{ key: ToggleKey; label: string }> = [
 export function GeneratorPanel({ onUse }: GeneratorPanelProps) {
   const showToast = useVault((state) => state.showToast);
   const handleLocked = useVault((state) => state.handleLocked);
+  const setGeneratorMode = usePrefs((state) => state.setGeneratorMode);
+  const setGeneratorOptions = usePrefs((state) => state.setGeneratorOptions);
+  const setGeneratorWords = usePrefs((state) => state.setGeneratorWords);
 
-  const [mode, setMode] = useState<GeneratorMode>("password");
-  const [options, setOptions] = useState<PasswordOptions>(PASSWORD_DEFAULTS);
-  const [wordsText, setWordsText] = useState(String(6));
+  const [mode, setMode] = useState<GeneratorMode>(
+    () => usePrefs.getState().generator.mode,
+  );
+  const [options, setOptions] = useState<PasswordOptions>(() => ({
+    ...usePrefs.getState().generator.options,
+  }));
+  const [wordsText, setWordsText] = useState(() =>
+    String(usePrefs.getState().generator.words),
+  );
   const [result, setResult] = useState("");
   const [error, setError] = useState<string | null>(null);
 
@@ -105,8 +114,34 @@ export function GeneratorPanel({ onUse }: GeneratorPanelProps) {
     void runGenerate();
   }, [mode, options, wordsText]);
 
+  const enabledCount = TOGGLES.filter(({ key }) => options[key]).length;
+
+  function updateMode(next: GeneratorMode) {
+    setMode(next);
+    setGeneratorMode(next);
+  }
+
+  function updateOptions(next: PasswordOptions) {
+    setOptions(next);
+    setGeneratorOptions(next);
+  }
+
   function toggleOption(key: ToggleKey) {
-    setOptions((prev) => ({ ...prev, [key]: !prev[key] }));
+    if (options[key] && enabledCount <= 1) return;
+    updateOptions({ ...options, [key]: !options[key] });
+  }
+
+  function updateWordsText(value: string) {
+    setWordsText(value);
+    const parsed = Number(value);
+    if (
+      value.trim() !== "" &&
+      Number.isInteger(parsed) &&
+      parsed >= PASSPHRASE_WORDS_MIN &&
+      parsed <= PASSPHRASE_WORDS_MAX
+    ) {
+      setGeneratorWords(parsed);
+    }
   }
 
   async function handleCopy() {
@@ -127,7 +162,7 @@ export function GeneratorPanel({ onUse }: GeneratorPanelProps) {
   }
 
   const tabClass = (active: boolean) =>
-    `inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-[3px] border px-3 py-2 text-sm font-medium transition-colors duration-150 motion-reduce:transition-none ${
+    `inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-[3px] border px-3 py-2 text-sm font-medium transition-colors duration-150 ${
       active
         ? "border-kv-amber/60 bg-kv-amber/15 text-kv-amber"
         : "border-transparent text-kv-fog hover:bg-kv-graphite hover:text-kv-aluminium"
@@ -146,7 +181,7 @@ export function GeneratorPanel({ onUse }: GeneratorPanelProps) {
         <button
           type="button"
           aria-pressed={mode === "password"}
-          onClick={() => setMode("password")}
+          onClick={() => updateMode("password")}
           className={tabClass(mode === "password")}
         >
           <KeyRound
@@ -159,7 +194,7 @@ export function GeneratorPanel({ onUse }: GeneratorPanelProps) {
         <button
           type="button"
           aria-pressed={mode === "passphrase"}
-          onClick={() => setMode("passphrase")}
+          onClick={() => updateMode("passphrase")}
           className={tabClass(mode === "passphrase")}
         >
           <FileText
@@ -193,29 +228,33 @@ export function GeneratorPanel({ onUse }: GeneratorPanelProps) {
               max={PASSWORD_LEN_MAX}
               value={options.length}
               onChange={(event) =>
-                setOptions((prev) => ({
-                  ...prev,
+                updateOptions({
+                  ...options,
                   length: Number(event.target.value),
-                }))
+                })
               }
               className="min-h-11 w-full accent-kv-amber"
             />
           </div>
           <div className="grid grid-cols-2 gap-2">
-            {TOGGLES.map(({ key, label }) => (
-              <label
-                key={key}
-                className="flex min-h-11 cursor-pointer items-center gap-2.5 rounded-[4px] border border-kv-steel bg-kv-obsidian/70 px-3 text-sm text-kv-aluminium transition-colors hover:border-kv-edge has-[:checked]:border-kv-edge"
-              >
-                <input
-                  type="checkbox"
-                  checked={options[key]}
-                  onChange={() => toggleOption(key)}
-                  className="size-4 shrink-0 accent-kv-amber"
-                />
-                {label}
-              </label>
-            ))}
+            {TOGGLES.map(({ key, label }) => {
+              const lockedOn = options[key] && enabledCount <= 1;
+              return (
+                <label
+                  key={key}
+                  className="flex min-h-11 cursor-pointer items-center gap-2.5 rounded-[4px] border border-kv-steel bg-kv-obsidian/70 px-3 text-sm text-kv-aluminium transition-colors hover:border-kv-edge has-[:checked]:border-kv-edge has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-70"
+                >
+                  <input
+                    type="checkbox"
+                    checked={options[key]}
+                    disabled={lockedOn}
+                    onChange={() => toggleOption(key)}
+                    className="size-4 shrink-0 accent-kv-amber"
+                  />
+                  {label}
+                </label>
+              );
+            })}
           </div>
         </div>
       ) : (
@@ -234,7 +273,7 @@ export function GeneratorPanel({ onUse }: GeneratorPanelProps) {
             max={PASSPHRASE_WORDS_MAX}
             step={1}
             value={wordsText}
-            onChange={(event) => setWordsText(event.target.value)}
+            onChange={(event) => updateWordsText(event.target.value)}
             className="kv-input font-mono"
           />
         </div>

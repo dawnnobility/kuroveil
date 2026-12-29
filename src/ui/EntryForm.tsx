@@ -12,15 +12,21 @@ import {
   EyeOff,
   FileText,
   KeyRound,
+  Link2,
   LoaderCircle,
   RefreshCw,
   SquarePen,
+  Star,
   StickyNote,
   UserRound,
   Wand2,
 } from "lucide-react";
-import { motion, useReducedMotion } from "motion/react";
+import { motion } from "motion/react";
 import { api, type ApiError } from "../lib/api";
+import {
+  passwordStrength,
+  type StrengthScore,
+} from "../lib/passwordStrength";
 import { attemptSecretAction } from "../lib/secretAction";
 import type { EntryInput, EntryMeta } from "../lib/types";
 import {
@@ -28,6 +34,7 @@ import {
   validateEntryInput,
   type EntryFieldErrors,
 } from "../lib/validation";
+import { useMotionReduced } from "../store/usePrefs";
 import { useVault } from "../store/useVault";
 import { GeneratorPanel } from "./GeneratorPanel";
 import { VerifySheet } from "./VerifySheet";
@@ -42,13 +49,28 @@ const HIDDEN_LOAD_CANCELLED =
 
 type FieldName = keyof EntryFieldErrors;
 
-const FIELD_ORDER: FieldName[] = ["title", "username", "password", "notes"];
+const FIELD_ORDER: FieldName[] = [
+  "title",
+  "username",
+  "password",
+  "url",
+  "notes",
+];
 
 const ERROR_IDS: Record<FieldName, string> = {
   title: "galat-judul",
   username: "galat-username",
   password: "galat-password",
+  url: "galat-url",
   notes: "galat-notes",
+};
+
+const STRENGTH_BAR: Record<StrengthScore, string> = {
+  0: "bg-kv-steel",
+  1: "bg-kv-alert",
+  2: "bg-kv-fog",
+  3: "bg-kv-amber",
+  4: "bg-kv-amber",
 };
 
 export interface EntryFormProps {
@@ -61,16 +83,20 @@ interface EntryPayload {
   title: string;
   username: string;
   password: string;
+  url: string;
+  favorite: boolean;
   notes: string;
 }
 
 export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
-  const reducedMotion = useReducedMotion();
+  const reducedMotion = useMotionReduced();
   const handleLocked = useVault((state) => state.handleLocked);
 
   const [title, setTitle] = useState(entry ? entry.title : "");
   const [username, setUsername] = useState(entry ? entry.username : "");
   const [password, setPassword] = useState("");
+  const [url, setUrl] = useState(entry ? entry.url : "");
+  const [favorite, setFavorite] = useState(entry ? entry.favorite : false);
   const [notes, setNotes] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [generatorOpen, setGeneratorOpen] = useState(false);
@@ -88,12 +114,14 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
   const titleFieldId = useId();
   const usernameFieldId = useId();
   const passwordFieldId = useId();
+  const urlFieldId = useId();
   const notesFieldId = useId();
   const dialogTitleId = useId();
 
   const titleRef = useRef<HTMLInputElement>(null);
   const usernameRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
+  const urlRef = useRef<HTMLInputElement>(null);
   const notesRef = useRef<HTMLTextAreaElement>(null);
   const saveRef = useRef<HTMLButtonElement>(null);
   const retryPasswordRef = useRef<HTMLButtonElement>(null);
@@ -331,6 +359,8 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
     const generation = generationRef.current;
     setTitle(entry.title);
     setUsername(entry.username);
+    setUrl(entry.url);
+    setFavorite(entry.favorite);
     setPassword("");
     setNotes("");
     setPasswordLoadError(null);
@@ -345,6 +375,7 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
     if (field === "title") titleRef.current?.focus();
     else if (field === "username") usernameRef.current?.focus();
     else if (field === "password") passwordRef.current?.focus();
+    else if (field === "url") urlRef.current?.focus();
     else notesRef.current?.focus();
   }
 
@@ -365,6 +396,8 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
       title: values.title,
       username: values.username,
       password: values.password,
+      url: values.url,
+      favorite: values.favorite,
       notes: values.notes,
     };
     const result = await attemptSecretAction(() => api.saveEntry(input));
@@ -411,6 +444,7 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
       title,
       username,
       password,
+      url,
       notes,
     });
     setErrors(nextErrors);
@@ -423,6 +457,8 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
       title: trimWhitespace(title),
       username: trimWhitespace(username),
       password,
+      url: trimWhitespace(url),
+      favorite,
       notes,
     };
     await runSave(values, generationRef.current);
@@ -442,6 +478,8 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
     ? { duration: 0.26 }
     : { duration: 0.26, ease: SHEET_EASE };
 
+  const strength = password === "" ? null : passwordStrength(password);
+
   const fieldError = (field: FieldName) =>
     errors[field] ? (
       <p
@@ -459,7 +497,7 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
       <div
         inert={verifyOpen}
         aria-hidden={verifyOpen ? true : undefined}
-        className="fixed inset-0 z-40 flex items-end justify-center overflow-y-auto bg-kv-obsidian/[0.72] px-4 pt-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] backdrop-blur-[2px] sm:items-center sm:p-6"
+        className="kv-scrim fixed inset-0 z-40 flex items-end justify-center overflow-y-auto px-4 pt-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:items-center sm:p-6"
       >
         <motion.div
           initial={initial}
@@ -472,7 +510,7 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
             aria-modal={verifyOpen ? undefined : "true"}
             aria-labelledby={dialogTitleId}
             data-testid="formulir-entri"
-            className="kv-panel kv-brackets relative flex max-h-[calc(100dvh-2rem)] flex-col gap-4 overflow-y-auto rounded-[6px] border border-kv-steel bg-kv-graphite p-5 sm:p-6"
+            className="kv-panel kv-brackets relative flex max-h-[calc(100dvh-2rem)] flex-col gap-4 overflow-y-auto p-5 sm:p-6"
           >
             <span className="kv-keyline" />
             <div className="flex items-start gap-3">
@@ -664,6 +702,38 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
                       className="kv-input kv-input-icon font-mono"
                     />
                   </div>
+                  {strength && (
+                    <div
+                      data-testid="kekuatan-sandi"
+                      data-score={strength.score}
+                      className="flex items-center gap-2.5 pt-0.5"
+                    >
+                      <span
+                        aria-hidden="true"
+                        className="flex flex-1 items-center gap-1"
+                      >
+                        {[1, 2, 3, 4].map((step) => (
+                          <span
+                            key={step}
+                            className={`h-1 flex-1 rounded-full transition-colors duration-200 ${
+                              step <= strength.score
+                                ? STRENGTH_BAR[strength.score]
+                                : "bg-kv-steel"
+                            }`}
+                          />
+                        ))}
+                      </span>
+                      <span
+                        aria-live="polite"
+                        className="font-mono text-xs text-kv-fog"
+                      >
+                        Kekuatan:{" "}
+                        <span className="text-kv-aluminium">
+                          {strength.label}
+                        </span>
+                      </span>
+                    </div>
+                  )}
                   <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
@@ -697,6 +767,61 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
                     />
                   )}
                 </div>
+
+                <div className="flex flex-col gap-1.5">
+                  <label htmlFor={urlFieldId} className="kv-label">
+                    URL{" "}
+                    <span className="font-normal text-kv-fog">(opsional)</span>
+                  </label>
+                  <div className="relative">
+                    <Link2
+                      aria-hidden="true"
+                      strokeWidth={1.75}
+                      className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-kv-fog"
+                    />
+                    <input
+                      ref={urlRef}
+                      id={urlFieldId}
+                      data-testid="input-url"
+                      type="url"
+                      inputMode="url"
+                      value={url}
+                      onChange={(event) => {
+                        setUrl(event.target.value);
+                        clearFieldError("url");
+                      }}
+                      placeholder="https://contoh.id"
+                      aria-invalid={invalid("url")}
+                      aria-describedby={errorId("url")}
+                      autoComplete="url"
+                      autoCapitalize="off"
+                      autoCorrect="off"
+                      spellCheck={false}
+                      className="kv-input kv-input-icon font-mono"
+                    />
+                  </div>
+                  {fieldError("url")}
+                </div>
+
+                <label className="flex min-h-11 cursor-pointer items-center gap-3 rounded-[4px] border border-kv-steel bg-kv-obsidian/60 px-3 py-2 text-sm text-kv-aluminium transition-colors has-[:checked]:border-kv-amber/70 has-[:checked]:bg-kv-amber/10">
+                  <input
+                    type="checkbox"
+                    data-testid="input-favorit"
+                    checked={favorite}
+                    onChange={(event) => setFavorite(event.target.checked)}
+                    className="size-4 shrink-0 accent-kv-amber"
+                  />
+                  <Star
+                    aria-hidden="true"
+                    strokeWidth={1.75}
+                    className={`size-4 shrink-0 ${
+                      favorite ? "fill-current text-kv-amber" : "text-kv-fog"
+                    }`}
+                  />
+                  <span className="min-w-0 flex-1">
+                    Tandai sebagai favorit
+                  </span>
+                </label>
 
                 <div className="flex flex-col gap-1.5">
                   <label htmlFor={notesFieldId} className="kv-label">

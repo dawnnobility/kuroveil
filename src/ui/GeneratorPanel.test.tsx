@@ -10,6 +10,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../lib/api";
 import { PASSWORD_DEFAULTS } from "../lib/types";
+import { defaultPrefs, usePrefs } from "../store/usePrefs";
 import { useVault } from "../store/useVault";
 import { installApiMock, type ApiMock } from "../test/api.mock";
 import { GeneratorPanel } from "./GeneratorPanel";
@@ -30,6 +31,8 @@ let mocks: ApiMock;
 
 beforeEach(() => {
   resetStore();
+  usePrefs.setState(defaultPrefs());
+  localStorage.clear();
   mocks = installApiMock();
 });
 
@@ -38,6 +41,8 @@ afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
   resetStore();
+  usePrefs.setState(defaultPrefs());
+  localStorage.clear();
 });
 
 describe("GeneratorPanel", () => {
@@ -317,5 +322,100 @@ describe("GeneratorPanel", () => {
     expect(screen.getByTestId("hasil-generator")).toHaveTextContent(
       "hasil-baru",
     );
+  });
+
+  it("memulai dari generator bawaan di prefs lalu menyimpan perubahan opsi", async () => {
+    usePrefs.setState({
+      generator: {
+        mode: "passphrase",
+        options: {
+          ...PASSWORD_DEFAULTS,
+          length: 24,
+          symbols: false,
+        },
+        words: 9,
+      },
+    });
+    const user = userEvent.setup();
+    render(<GeneratorPanel onUse={vi.fn()} />);
+
+    await waitFor(() => expect(mocks.generatePassphrase).toHaveBeenCalledWith(9));
+    expect(mocks.generatePassword).not.toHaveBeenCalled();
+    expect(screen.getByTestId("input-jumlah-kata")).toHaveValue(9);
+    expect(
+      screen.getByRole("button", { name: "Frasa sandi" }),
+    ).toHaveAttribute("aria-pressed", "true");
+
+    await user.click(screen.getByRole("button", { name: "Kata sandi" }));
+
+    await waitFor(() =>
+      expect(mocks.generatePassword).toHaveBeenCalledWith({
+        ...PASSWORD_DEFAULTS,
+        length: 24,
+        symbols: false,
+      }),
+    );
+    expect(usePrefs.getState().generator.mode).toBe("password");
+    expect(screen.getByTestId("slider-panjang")).toHaveValue("24");
+    expect(screen.getByLabelText("Simbol")).not.toBeChecked();
+
+    fireEvent.change(screen.getByTestId("slider-panjang"), {
+      target: { value: "36" },
+    });
+    await waitFor(() =>
+      expect(usePrefs.getState().generator.options.length).toBe(36),
+    );
+
+    await user.click(screen.getByLabelText("Simbol"));
+    expect(usePrefs.getState().generator.options.symbols).toBe(true);
+    expect(usePrefs.getState().generator.mode).toBe("password");
+  });
+
+  it("jumlah kata di luar 4–12 tidak mengubah prefs", async () => {
+    usePrefs.getState().setGeneratorMode("passphrase");
+    const user = userEvent.setup();
+    render(<GeneratorPanel onUse={vi.fn()} />);
+    await waitFor(() => expect(mocks.generatePassphrase).toHaveBeenCalledWith(6));
+
+    const input = screen.getByTestId("input-jumlah-kata");
+    await user.clear(input);
+    fireEvent.change(input, { target: { value: "13" } });
+    expect(usePrefs.getState().generator.words).toBe(6);
+
+    fireEvent.change(input, { target: { value: "8" } });
+    expect(usePrefs.getState().generator.words).toBe(8);
+    await waitFor(() => expect(mocks.generatePassphrase).toHaveBeenCalledWith(8));
+  });
+
+  it("opsi karakter terakhir yang aktif tidak bisa dimatikan", async () => {
+    usePrefs.getState().setGeneratorOptions({
+      ...PASSWORD_DEFAULTS,
+      lowercase: true,
+      uppercase: false,
+      digits: false,
+      symbols: false,
+    });
+    const user = userEvent.setup();
+    render(<GeneratorPanel onUse={vi.fn()} />);
+    await waitFor(() =>
+      expect(mocks.generatePassword).toHaveBeenCalledWith({
+        ...PASSWORD_DEFAULTS,
+        lowercase: true,
+        uppercase: false,
+        digits: false,
+        symbols: false,
+      }),
+    );
+
+    const lowercase = screen.getByLabelText("Huruf kecil");
+    expect(lowercase).toBeDisabled();
+
+    await user.click(screen.getByLabelText("Huruf besar"));
+    expect(usePrefs.getState().generator.options.uppercase).toBe(true);
+    expect(lowercase).toBeEnabled();
+
+    await user.click(lowercase);
+    expect(usePrefs.getState().generator.options.lowercase).toBe(false);
+    expect(lowercase).not.toBeChecked();
   });
 });

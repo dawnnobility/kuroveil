@@ -31,8 +31,22 @@ function resetStore() {
 }
 
 const ENTRI: EntryMeta[] = [
-  { id: "e1", title: "Bank", username: "budi", hasNotes: false },
-  { id: "e2", title: "Surel", username: "budi@contoh.id", hasNotes: true },
+  {
+    id: "e1",
+    title: "Bank",
+    username: "budi",
+    hasNotes: false,
+    url: "",
+    favorite: false,
+  },
+  {
+    id: "e2",
+    title: "Surel",
+    username: "budi@contoh.id",
+    hasNotes: true,
+    url: "",
+    favorite: false,
+  },
 ];
 
 let mocks: ApiMock;
@@ -323,7 +337,7 @@ describe("VaultScreen", () => {
       const input = screen.getByTestId("input-cari");
       expect(input).toHaveAttribute("type", "search");
       expect(
-        screen.getByLabelText("Cari judul atau nama pengguna"),
+        screen.getByLabelText("Cari judul, nama pengguna, atau URL"),
       ).toBe(input);
 
       fireEvent.change(input, { target: { value: "bank" } });
@@ -463,7 +477,14 @@ describe("VaultScreen", () => {
     act(() => {
       useVault.setState({
         entries: [
-          { id: "e1", title: "Bank Baru", username: "budi.baru", hasNotes: true },
+          {
+            id: "e1",
+            title: "Bank Baru",
+            username: "budi.baru",
+            hasNotes: true,
+            url: "",
+            favorite: false,
+          },
           ENTRI[1],
         ],
       });
@@ -607,6 +628,91 @@ describe("EntryCard", () => {
     );
     expect(useVault.getState().phase).toBe("unlocked");
   });
+
+  it("menampilkan favorit, domain URL, dan menyalin URL tanpa membuka detail", async () => {
+    const onOpen = vi.fn();
+    const entry: EntryMeta = {
+      ...ENTRI[0],
+      url: "https://www.bank.contoh.id/masuk",
+      favorite: true,
+    };
+    const user = userEvent.setup();
+    render(
+      <ul>
+        <EntryCard entry={entry} index={0} onOpen={onOpen} />
+      </ul>,
+    );
+
+    expect(screen.getByRole("img", { name: "Favorit" })).toBeInTheDocument();
+    expect(screen.getByText("bank.contoh.id")).toBeInTheDocument();
+    const kartu = screen.getByTestId("kartu-entri");
+    const tombol = within(kartu).getAllByRole("button");
+    expect(tombol).toHaveLength(3);
+    expect(tombol[0]).toHaveAccessibleName(/Bank/);
+    const tombolUrl = screen.getByTestId("tombol-salin-url");
+    expect(tombolUrl).toHaveAccessibleName("Salin URL Bank");
+    expect(tombolUrl).toHaveAttribute("data-copied", "false");
+
+    await user.click(tombolUrl);
+
+    expect(onOpen).not.toHaveBeenCalled();
+    expect(mocks.copyUrl).toHaveBeenCalledWith("e1");
+    expect(mocks.copyUsername).not.toHaveBeenCalled();
+    expect(useVault.getState().toast?.message).toBe("URL disalin");
+    expect(tombolUrl).toHaveAttribute("data-copied", "true");
+  });
+
+  it("tanpa URL tidak menampilkan tombol salin URL maupun ikon favorit", () => {
+    render(
+      <ul>
+        <EntryCard entry={ENTRI[0]} index={0} onOpen={vi.fn()} />
+      </ul>,
+    );
+
+    expect(screen.queryByTestId("tombol-salin-url")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("img", { name: "Favorit" }),
+    ).not.toBeInTheDocument();
+    expect(within(screen.getByTestId("kartu-entri")).getAllByRole("button")).toHaveLength(2);
+  });
+
+  it("salin URL dengan LOCKED mengunci brankas dan galat lain menampilkan toast", async () => {
+    const entry: EntryMeta = { ...ENTRI[0], url: "https://contoh.id" };
+    mocks.copyUrl.mockRejectedValueOnce(
+      new ApiError("LOCKED", "Brankas terkunci."),
+    );
+    const { unmount } = render(
+      <ul>
+        <EntryCard entry={entry} index={0} onOpen={vi.fn()} />
+      </ul>,
+    );
+
+    fireEvent.click(screen.getByTestId("tombol-salin-url"));
+    await waitFor(() => expect(useVault.getState().phase).toBe("locked"));
+    unmount();
+    resetStore();
+
+    mocks.copyUrl.mockRejectedValueOnce(
+      new ApiError("CLIPBOARD_FAILED", "Papan klip tidak bisa ditulis."),
+    );
+    render(
+      <ul>
+        <EntryCard entry={entry} index={0} onOpen={vi.fn()} />
+      </ul>,
+    );
+
+    fireEvent.click(screen.getByTestId("tombol-salin-url"));
+    await waitFor(() =>
+      expect(useVault.getState().toast?.message).toBe(
+        "Papan klip tidak bisa ditulis.",
+      ),
+    );
+    expect(useVault.getState().phase).toBe("unlocked");
+    expect(screen.getByTestId("tombol-salin-url")).toHaveAttribute(
+      "data-copied",
+      "false",
+    );
+  });
 });
 
 describe("ConfirmDialog", () => {
@@ -645,7 +751,7 @@ describe("ConfirmDialog", () => {
     expect(onCancel).toHaveBeenCalledTimes(1);
 
     const konfirmasi = within(dialog).getByRole("button", { name: "Hapus" });
-    expect(konfirmasi.className).toContain("kv-alert");
+    expect(konfirmasi.className).toContain("kv-btn-solid-danger");
     await user.click(konfirmasi);
     expect(onConfirm).toHaveBeenCalledTimes(1);
 
@@ -700,6 +806,8 @@ describe("VaultScreen alur tambah, ubah, hapus", () => {
       title: "Baru",
       username: "sari",
       hasNotes: false,
+      url: "",
+      favorite: false,
     };
     mocks.listEntries
       .mockResolvedValueOnce(ENTRI)
@@ -730,6 +838,8 @@ describe("VaultScreen alur tambah, ubah, hapus", () => {
         username: "sari",
         password: "rahasia",
         notes: "",
+        url: "",
+        favorite: false,
       }),
     );
     await waitFor(() =>
@@ -752,6 +862,8 @@ describe("VaultScreen alur tambah, ubah, hapus", () => {
       title: "Segar",
       username: "sari",
       hasNotes: true,
+      url: "",
+      favorite: false,
     };
     mocks.listEntries.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
     mocks.saveEntry.mockResolvedValue(metaBaru);
@@ -783,6 +895,8 @@ describe("VaultScreen alur tambah, ubah, hapus", () => {
       title: "Surel Baru",
       username: "budi@contoh.id",
       hasNotes: true,
+      url: "",
+      favorite: false,
     };
     mocks.listEntries
       .mockResolvedValueOnce(ENTRI)
@@ -846,6 +960,8 @@ describe("VaultScreen alur tambah, ubah, hapus", () => {
         username: "budi@contoh.id",
         password: "rahasia",
         notes: "catatan",
+        url: "",
+        favorite: false,
       }),
     );
     await waitFor(() =>

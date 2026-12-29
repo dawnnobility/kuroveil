@@ -20,6 +20,8 @@ const META: EntryMeta = {
   title: "Bank",
   username: "budi",
   hasNotes: false,
+  url: "",
+  favorite: false,
 };
 
 const TITLE_ERROR =
@@ -30,6 +32,7 @@ const PASSWORD_ERROR =
   "Kata sandi wajib diisi (1–512 karakter) tanpa karakter kontrol.";
 const NOTES_ERROR =
   "Catatan maks. 10.000 karakter; hanya baris baru dan tab yang boleh sebagai karakter kontrol.";
+const URL_ERROR = "URL maks. 2048 karakter tanpa karakter kontrol.";
 
 function resetStore() {
   useVault.setState({
@@ -215,6 +218,8 @@ describe("EntryForm mode tambah", () => {
         username: "budi",
         password: "rahasia",
         notes: "",
+        url: "",
+        favorite: false,
       }),
     );
     await waitFor(() => expect(onSaved).toHaveBeenCalledWith(META));
@@ -436,6 +441,8 @@ describe("EntryForm mode ubah", () => {
         username: "budi",
         password: "rahasia",
         notes: "",
+        url: "",
+        favorite: false,
       }),
     );
   });
@@ -469,6 +476,8 @@ describe("EntryForm mode ubah", () => {
         username: "budi",
         password: "rahasia",
         notes: "catatan lama",
+        url: "",
+        favorite: false,
       }),
     );
     await waitFor(() =>
@@ -601,6 +610,8 @@ describe("EntryForm mode ubah", () => {
         username: "budi",
         password: "rahasia",
         notes: "catatan asli",
+        url: "",
+        favorite: false,
       }),
     );
   });
@@ -820,6 +831,8 @@ describe("EntryForm saat dokumen tersembunyi", () => {
         username: "budi",
         password: "baru",
         notes: "catatan baru",
+        url: "",
+        favorite: false,
       }),
     );
   });
@@ -1013,8 +1026,135 @@ describe("EntryForm fokus dan percobaan ulang", () => {
         username: "\uFEFFbudi\uFEFF",
         password: "rahasia",
         notes: "",
+        url: "",
+        favorite: false,
       }),
     );
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+});
+
+describe("EntryForm URL, favorit, dan kekuatan sandi", () => {
+  it("menyimpan URL yang di-trim dan status favorit", async () => {
+    const user = userEvent.setup();
+    mocks.saveEntry.mockResolvedValue(META);
+    render(<EntryForm entry={null} onClose={vi.fn()} onSaved={vi.fn()} />);
+
+    fillValid();
+    fireEvent.change(screen.getByTestId("input-url"), {
+      target: { value: "  https://bank.contoh.id/masuk  " },
+    });
+    await user.click(screen.getByTestId("input-favorit"));
+    expect(screen.getByTestId("input-favorit")).toBeChecked();
+    await user.click(screen.getByTestId("tombol-simpan"));
+
+    await waitFor(() =>
+      expect(mocks.saveEntry).toHaveBeenCalledWith({
+        id: null,
+        title: "Bank",
+        username: "budi",
+        password: "rahasia",
+        notes: "",
+        url: "https://bank.contoh.id/masuk",
+        favorite: true,
+      }),
+    );
+  });
+
+  it("URL berkarakter kontrol menampilkan galat URL, aria-invalid, dan fokus ke URL", async () => {
+    const user = userEvent.setup();
+    render(<EntryForm entry={null} onClose={vi.fn()} onSaved={vi.fn()} />);
+    fillValid();
+    fireEvent.change(screen.getByTestId("input-url"), {
+      target: { value: "https://contoh.id/\u0007" },
+    });
+    await user.click(screen.getByTestId("tombol-simpan"));
+
+    const url = screen.getByTestId("input-url");
+    expect(url).toHaveFocus();
+    expect(url).toHaveAttribute("aria-invalid", "true");
+    expect(url).toHaveAccessibleDescription(URL_ERROR);
+    expect(screen.getByRole("alert")).toHaveTextContent(URL_ERROR);
+    expect(mocks.saveEntry).not.toHaveBeenCalled();
+
+    fireEvent.change(url, { target: { value: "https://contoh.id" } });
+    expect(url).not.toHaveAttribute("aria-invalid");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("meter kekuatan sandi mengikuti isi sandi dan diumumkan lewat aria-live", () => {
+    render(<EntryForm entry={null} onClose={vi.fn()} onSaved={vi.fn()} />);
+    expect(screen.queryByTestId("kekuatan-sandi")).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByTestId("input-password"), {
+      target: { value: "rahasia" },
+    });
+    expect(screen.getByTestId("kekuatan-sandi")).toHaveAttribute(
+      "data-score",
+      "1",
+    );
+    expect(screen.getByTestId("kekuatan-sandi")).toHaveTextContent(
+      "Kekuatan: Lemah",
+    );
+    expect(screen.getByText("Lemah").closest("[aria-live]")).toHaveAttribute(
+      "aria-live",
+      "polite",
+    );
+
+    fireEvent.change(screen.getByTestId("input-password"), {
+      target: { value: "Rahasia1234!" },
+    });
+    expect(screen.getByTestId("kekuatan-sandi")).toHaveAttribute(
+      "data-score",
+      "3",
+    );
+    expect(screen.getByTestId("kekuatan-sandi")).toHaveTextContent(
+      "Kekuatan: Kuat",
+    );
+
+    fireEvent.change(screen.getByTestId("input-password"), {
+      target: { value: "" },
+    });
+    expect(screen.queryByTestId("kekuatan-sandi")).not.toBeInTheDocument();
+  });
+
+  it("mode ubah memuat URL dan favorit dari entri lalu menyimpan perubahannya", async () => {
+    const user = userEvent.setup();
+    const entry: EntryMeta = {
+      ...META,
+      url: "https://bank.contoh.id",
+      favorite: true,
+    };
+    mocks.reveal.mockImplementation(async (_entryId, field) =>
+      field === "password" ? "rahasia" : "",
+    );
+    mocks.saveEntry.mockResolvedValue(entry);
+    render(<EntryForm entry={entry} onClose={vi.fn()} onSaved={vi.fn()} />);
+
+    await waitFor(() =>
+      expect(screen.getByTestId("input-password")).toHaveValue("rahasia"),
+    );
+    expect(screen.getByTestId("input-url")).toHaveValue(
+      "https://bank.contoh.id",
+    );
+    expect(screen.getByTestId("input-favorit")).toBeChecked();
+
+    fireEvent.change(screen.getByTestId("input-url"), {
+      target: { value: "https://bank.contoh.id/baru" },
+    });
+    await user.click(screen.getByTestId("input-favorit"));
+    await user.click(screen.getByTestId("tombol-simpan"));
+
+    await waitFor(() =>
+      expect(mocks.saveEntry).toHaveBeenCalledWith({
+        id: "e1",
+        title: "Bank",
+        username: "budi",
+        password: "rahasia",
+        notes: "",
+        url: "https://bank.contoh.id/baru",
+        favorite: false,
+      }),
+    );
   });
 });
