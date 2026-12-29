@@ -15,6 +15,7 @@ import {
   Link2,
   LoaderCircle,
   RefreshCw,
+  ShieldCheck,
   SquarePen,
   Star,
   StickyNote,
@@ -24,13 +25,26 @@ import {
 import { motion } from "motion/react";
 import { api, type ApiError } from "../lib/api";
 import { useBackButton } from "../lib/backButton";
+import {
+  DEFAULT_TOTP_ALGORITHM,
+  DEFAULT_TOTP_DIGITS,
+  TOTP_ALGORITHMS,
+  TOTP_DIGITS,
+  TOTP_PERIOD_SECONDS,
+} from "../lib/constants";
 import { translate } from "../lib/i18n";
 import {
   passwordStrength,
   type StrengthScore,
 } from "../lib/passwordStrength";
 import { attemptSecretAction } from "../lib/secretAction";
-import type { EntryInput, EntryMeta } from "../lib/types";
+import type {
+  EntryInput,
+  EntryMeta,
+  TotpAlgorithm,
+  TotpChange,
+  TotpDigits,
+} from "../lib/types";
 import { useI18n } from "../lib/useI18n";
 import {
   trimWhitespace,
@@ -89,7 +103,12 @@ interface EntryPayload {
   url: string;
   favorite: boolean;
   notes: string;
+  totp: TotpChange;
 }
+
+type TotpChoice = "keep" | "remove" | "set";
+
+const TOTP_CHOICES: TotpChoice[] = ["keep", "set", "remove"];
 
 export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
   const { language, t } = useI18n();
@@ -102,6 +121,13 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
   const [url, setUrl] = useState(entry ? entry.url : "");
   const [favorite, setFavorite] = useState(entry ? entry.favorite : false);
   const [notes, setNotes] = useState("");
+  const [totpChoice, setTotpChoice] = useState<TotpChoice>("keep");
+  const [totpSecret, setTotpSecret] = useState("");
+  const [totpAlgorithm, setTotpAlgorithm] = useState<TotpAlgorithm>(
+    DEFAULT_TOTP_ALGORITHM,
+  );
+  const [totpDigits, setTotpDigits] = useState<TotpDigits>(DEFAULT_TOTP_DIGITS);
+  const [totpError, setTotpError] = useState<string | null>(null);
   const [showPassword, setShowPassword] = useState(false);
   const [generatorOpen, setGeneratorOpen] = useState(false);
   const [loading, setLoading] = useState(entry !== null);
@@ -120,13 +146,18 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
   const passwordFieldId = useId();
   const urlFieldId = useId();
   const notesFieldId = useId();
+  const totpSecretId = useId();
+  const totpAlgorithmId = useId();
+  const totpDigitsId = useId();
   const dialogTitleId = useId();
+  const totpErrorId = "galat-totp";
 
   const titleRef = useRef<HTMLInputElement>(null);
   const usernameRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
   const urlRef = useRef<HTMLInputElement>(null);
   const notesRef = useRef<HTMLTextAreaElement>(null);
+  const totpSecretRef = useRef<HTMLInputElement>(null);
   const saveRef = useRef<HTMLButtonElement>(null);
   const retryPasswordRef = useRef<HTMLButtonElement>(null);
   const retryNotesRef = useRef<HTMLButtonElement>(null);
@@ -210,6 +241,11 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
       setNotesLoading(false);
       setPassword("");
       setNotes("");
+      setTotpChoice("keep");
+      setTotpSecret("");
+      setTotpAlgorithm(DEFAULT_TOTP_ALGORITHM);
+      setTotpDigits(DEFAULT_TOTP_DIGITS);
+      setTotpError(null);
       setShowPassword(false);
       setGeneratorOpen(false);
       setSubmitError(null);
@@ -372,6 +408,11 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
     setFavorite(entry.favorite);
     setPassword("");
     setNotes("");
+    setTotpChoice("keep");
+    setTotpSecret("");
+    setTotpAlgorithm(DEFAULT_TOTP_ALGORITHM);
+    setTotpDigits(DEFAULT_TOTP_DIGITS);
+    setTotpError(null);
     setPasswordLoadError(null);
     setNotesLoadError(null);
     setNotesLoading(false);
@@ -408,7 +449,7 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
       url: values.url,
       favorite: values.favorite,
       notes: values.notes,
-      totp: { action: "keep" },
+      totp: values.totp,
     };
     const result = await attemptSecretAction(() => api.saveEntry(input));
     if (!isCurrent(generation)) {
@@ -466,6 +507,26 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
       focusField(firstInvalid);
       return;
     }
+    if (totpChoice === "set" && trimWhitespace(totpSecret) === "") {
+      setTotpError(t.errors.totpSecretRequired);
+      totpSecretRef.current?.focus();
+      return;
+    }
+    setTotpError(null);
+    const totp: TotpChange =
+      totpChoice === "remove"
+        ? { action: "remove" }
+        : totpChoice === "set"
+          ? {
+              action: "set",
+              value: {
+                secret: trimWhitespace(totpSecret),
+                algorithm: totpAlgorithm,
+                digits: totpDigits,
+                period: TOTP_PERIOD_SECONDS,
+              },
+            }
+          : { action: "keep" };
     const values: EntryPayload = {
       title: trimWhitespace(title),
       username: trimWhitespace(username),
@@ -473,6 +534,7 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
       url: trimWhitespace(url),
       favorite,
       notes,
+      totp,
     };
     await runSave(values, generationRef.current);
   }
@@ -838,6 +900,178 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
                     {t.entryForm.favorite}
                   </span>
                 </label>
+
+                <fieldset className="flex min-w-0 flex-col gap-2.5 rounded-[4px] border border-kv-steel bg-kv-obsidian/60 px-3 py-3">
+                  <legend className="kv-label px-1.5">
+                    {t.entryForm.totpLegend}
+                  </legend>
+                  {entry?.hasTotp ? (
+                    <>
+                      <p className="text-sm leading-relaxed text-kv-fog">
+                        {t.entryForm.totpExisting}
+                      </p>
+                      <div className="grid gap-2 sm:grid-cols-3">
+                        {TOTP_CHOICES.map((choice) => {
+                          const selected = totpChoice === choice;
+                          const label =
+                            choice === "keep"
+                              ? t.entryForm.totpKeep
+                              : choice === "set"
+                                ? t.entryForm.totpReplace
+                                : t.entryForm.totpRemove;
+                          return (
+                            <label
+                              key={choice}
+                              data-selected={selected}
+                              className="kv-option min-w-0 gap-2 px-2.5 py-2"
+                            >
+                              <input
+                                type="radio"
+                                name="totp-pilihan"
+                                value={choice}
+                                checked={selected}
+                                onChange={() => {
+                                  setTotpChoice(choice);
+                                  setTotpError(null);
+                                }}
+                                data-testid={`pilih-totp-${choice}`}
+                                className="sr-only"
+                              />
+                              <span className="min-w-0 flex-1 text-sm font-medium">
+                                {label}
+                              </span>
+                              <span className="kv-radio-dot" aria-hidden="true" />
+                            </label>
+                          );
+                        })}
+                      </div>
+                      {totpChoice === "remove" && (
+                        <p className="text-sm text-kv-alert">
+                          {t.entryForm.totpRemoveHint}
+                        </p>
+                      )}
+                    </>
+                  ) : (
+                    <label className="flex min-h-11 cursor-pointer items-center gap-3 text-sm text-kv-aluminium">
+                      <input
+                        type="checkbox"
+                        data-testid="input-totp-aktif"
+                        checked={totpChoice === "set"}
+                        onChange={(event) => {
+                          setTotpChoice(event.target.checked ? "set" : "keep");
+                          setTotpError(null);
+                        }}
+                        className="size-4 shrink-0 accent-kv-amber"
+                      />
+                      <ShieldCheck
+                        aria-hidden="true"
+                        strokeWidth={1.75}
+                        className={`size-4 shrink-0 ${
+                          totpChoice === "set" ? "text-kv-amber" : "text-kv-fog"
+                        }`}
+                      />
+                      <span className="min-w-0 flex-1">
+                        {t.entryForm.totpEnable}
+                      </span>
+                    </label>
+                  )}
+                  {totpChoice === "set" && (
+                    <div className="flex flex-col gap-3">
+                      <p className="text-xs text-kv-fog">
+                        {t.entryForm.totpIntro}
+                      </p>
+                      <div className="flex flex-col gap-1.5">
+                        <label htmlFor={totpSecretId} className="kv-label">
+                          {t.entryForm.totpSecret}
+                        </label>
+                        <input
+                          ref={totpSecretRef}
+                          id={totpSecretId}
+                          data-testid="input-totp-rahasia"
+                          type="text"
+                          value={totpSecret}
+                          onChange={(event) => {
+                            setTotpSecret(event.target.value);
+                            setTotpError(null);
+                          }}
+                          placeholder={t.entryForm.totpSecretPlaceholder}
+                          aria-invalid={totpError ? "true" : undefined}
+                          aria-describedby={totpError ? totpErrorId : undefined}
+                          autoComplete="off"
+                          autoCapitalize="characters"
+                          autoCorrect="off"
+                          spellCheck={false}
+                          className="kv-input font-mono"
+                        />
+                        {totpError && (
+                          <p
+                            role="alert"
+                            id={totpErrorId}
+                            className="flex items-start gap-2 text-sm text-kv-alert"
+                          >
+                            <CircleAlert
+                              aria-hidden="true"
+                              className="mt-0.5 size-4 shrink-0"
+                            />
+                            <span>{totpError}</span>
+                          </p>
+                        )}
+                      </div>
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        <div className="flex flex-col gap-1.5">
+                          <label htmlFor={totpAlgorithmId} className="kv-label">
+                            {t.entryForm.totpAlgorithm}
+                          </label>
+                          <select
+                            id={totpAlgorithmId}
+                            data-testid="input-totp-algoritma"
+                            value={totpAlgorithm}
+                            onChange={(event) =>
+                              setTotpAlgorithm(
+                                event.target.value as TotpAlgorithm,
+                              )
+                            }
+                            className="kv-input font-mono"
+                          >
+                            {TOTP_ALGORITHMS.map((algorithm) => (
+                              <option key={algorithm} value={algorithm}>
+                                {algorithm}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div className="flex flex-col gap-1.5">
+                          <label htmlFor={totpDigitsId} className="kv-label">
+                            {t.entryForm.totpDigits}
+                          </label>
+                          <select
+                            id={totpDigitsId}
+                            data-testid="input-totp-digit"
+                            value={totpDigits}
+                            onChange={(event) =>
+                              setTotpDigits(
+                                Number(event.target.value) === 8 ? 8 : 6,
+                              )
+                            }
+                            className="kv-input font-mono"
+                          >
+                            {TOTP_DIGITS.map((digits) => (
+                              <option key={digits} value={digits}>
+                                {digits}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+                      <p className="text-xs text-kv-fog">
+                        {t.entryForm.totpPeriod}:{" "}
+                        <span className="text-kv-aluminium">
+                          {t.entryForm.totpPeriodValue}
+                        </span>
+                      </p>
+                    </div>
+                  )}
+                </fieldset>
 
                 <div className="flex flex-col gap-1.5">
                   <label htmlFor={notesFieldId} className="kv-label">

@@ -1,7 +1,8 @@
 import { useState } from "react";
-import { Settings } from "lucide-react";
+import { ClipboardCheck, Settings } from "lucide-react";
 import { useI18n } from "../lib/useI18n";
 import { BrandMark } from "./BrandMark";
+import { HealthCheckDialog } from "./HealthCheckDialog";
 import { SettingsPanel } from "./SettingsPanel";
 
 export type BrandTone = "open" | "locked" | "starting";
@@ -10,6 +11,7 @@ export interface BrandBarProps {
   status: string;
   tone: BrandTone;
   className?: string;
+  onOpenEntry?: (id: string) => void;
 }
 
 const DOT: Record<BrandTone, string> = {
@@ -18,9 +20,15 @@ const DOT: Record<BrandTone, string> = {
   starting: "bg-kv-amber/60",
 };
 
-export function BrandBar({ status, tone, className = "" }: BrandBarProps) {
+export function BrandBar({
+  status,
+  tone,
+  className = "",
+  onOpenEntry,
+}: BrandBarProps) {
   const { t } = useI18n();
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [healthOpen, setHealthOpen] = useState(false);
 
   return (
     <>
@@ -46,6 +54,19 @@ export function BrandBar({ status, tone, className = "" }: BrandBarProps) {
             />
             {status}
           </span>
+          {tone === "open" && (
+            <button
+              type="button"
+              data-testid="tombol-buku-periksa"
+              aria-label={t.health.buttonAria}
+              aria-haspopup="dialog"
+              aria-expanded={healthOpen}
+              onClick={() => setHealthOpen(true)}
+              className="kv-icon-btn"
+            >
+              <ClipboardCheck aria-hidden="true" className="size-[18px]" />
+            </button>
+          )}
           <button
             type="button"
             data-testid="tombol-pengaturan"
@@ -61,6 +82,19 @@ export function BrandBar({ status, tone, className = "" }: BrandBarProps) {
       </header>
       {settingsOpen && (
         <SettingsPanel onClose={() => setSettingsOpen(false)} />
+      )}
+      {healthOpen && (
+        <HealthCheckDialog
+          onClose={() => setHealthOpen(false)}
+          onOpenEntry={
+            onOpenEntry
+              ? (id) => {
+                  setHealthOpen(false);
+                  onOpenEntry(id);
+                }
+              : undefined
+          }
+        />
       )}
     </>
   );

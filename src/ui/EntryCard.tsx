@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, Copy, Link2, Star, StickyNote } from "lucide-react";
+import { Check, Copy, Link2, ShieldCheck, Star, StickyNote } from "lucide-react";
 import { motion } from "motion/react";
 import { api, normalizeError } from "../lib/api";
 import type { EntryMeta } from "../lib/types";
@@ -124,6 +124,14 @@ export function EntryCard({ entry, index, onOpen }: EntryCardProps) {
             <StickyNote
               role="img"
               aria-label={t.entryCard.hasNotes}
+              strokeWidth={1.75}
+              className="size-4 shrink-0 text-kv-amber/80"
+            />
+          )}
+          {entry.hasTotp && (
+            <ShieldCheck
+              role="img"
+              aria-label={t.entryCard.hasTotp}
               strokeWidth={1.75}
               className="size-4 shrink-0 text-kv-amber/80"
             />

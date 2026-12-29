@@ -7,6 +7,7 @@ import {
   EyeOff,
   KeyRound,
   Pencil,
+  ShieldCheck,
   Star,
   StickyNote,
   Trash2,
@@ -17,6 +18,7 @@ import { useBackButton } from "../lib/backButton";
 import { REVEAL_VISIBLE_MS } from "../lib/constants";
 import { attemptSecretAction } from "../lib/secretAction";
 import type { EntryMeta, SecretField } from "../lib/types";
+import { useCountdown } from "../lib/useCountdown";
 import { useI18n } from "../lib/useI18n";
 import { useMotionReduced } from "../store/usePrefs";
 import { useVault } from "../store/useVault";
@@ -29,6 +31,12 @@ const SHEET_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
 interface RevealedSecret {
   entryId: string;
   value: string;
+}
+
+interface RevealedTotp {
+  entryId: string;
+  code: string;
+  expiresAt: number;
 }
 
 export interface EntryDetailProps {
@@ -53,10 +61,12 @@ export function EntryDetail({
     null,
   );
   const [notesReveal, setNotesReveal] = useState<RevealedSecret | null>(null);
+  const [totpReveal, setTotpReveal] = useState<RevealedTotp | null>(null);
   const [verifyOpen, setVerifyOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const [urlCopied, setUrlCopied] = useState(false);
   const [passwordCopied, setPasswordCopied] = useState(false);
+  const [totpCopied, setTotpCopied] = useState(false);
 
   const backRef = useRef<HTMLButtonElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
@@ -66,6 +76,7 @@ export function EntryDetail({
   const copyTimerRef = useRef<number | null>(null);
   const copyUrlTimerRef = useRef<number | null>(null);
   const copyPasswordTimerRef = useRef<number | null>(null);
+  const copyTotpTimerRef = useRef<number | null>(null);
   const busyActionsRef = useRef(0);
   const currentEntryIdRef = useRef(entry.id);
   const mountedRef = useRef(true);
@@ -119,16 +130,19 @@ export function EntryDetail({
   useEffect(() => {
     setPasswordReveal(null);
     setNotesReveal(null);
+    setTotpReveal(null);
     setVerifyOpen(false);
     setCopied(false);
     setUrlCopied(false);
     setPasswordCopied(false);
+    setTotpCopied(false);
     pendingActionRef.current = null;
     clearTimer(passwordTimerRef);
     clearTimer(notesTimerRef);
     clearTimer(copyTimerRef);
     clearTimer(copyUrlTimerRef);
     clearTimer(copyPasswordTimerRef);
+    clearTimer(copyTotpTimerRef);
     return () => {
       generationRef.current += 1;
       pendingActionRef.current = null;
@@ -137,6 +151,7 @@ export function EntryDetail({
       clearTimer(copyTimerRef);
       clearTimer(copyUrlTimerRef);
       clearTimer(copyPasswordTimerRef);
+      clearTimer(copyTotpTimerRef);
     };
   }, [entry.id]);
 
@@ -146,10 +161,13 @@ export function EntryDetail({
         generationRef.current += 1;
         hideField("password");
         hideField("notes");
+        setTotpReveal(null);
         pendingActionRef.current = null;
         setVerifyOpen(false);
         clearTimer(copyPasswordTimerRef);
         setPasswordCopied(false);
+        clearTimer(copyTotpTimerRef);
+        setTotpCopied(false);
       }
     }
     document.addEventListener("visibilitychange", handleVisibilityChange);
@@ -191,6 +209,7 @@ export function EntryDetail({
   function requestVerification(action: () => Promise<void>) {
     hideField("password");
     hideField("notes");
+    setTotpReveal(null);
     pendingActionRef.current = action;
     setVerifyOpen(true);
   }
@@ -342,14 +361,91 @@ export function EntryDetail({
     }
   }
 
+  async function runRevealTotp() {
+    busyActionsRef.current += 1;
+    try {
+      const entryId = entry.id;
+      const generation = generationRef.current;
+      const result = await attemptSecretAction(() => api.entryTotp(entryId));
+      if (!isActionCurrent(entryId, generation)) {
+        return;
+      }
+      if (result.ok) {
+        setTotpReveal({
+          entryId,
+          code: result.value.code,
+          expiresAt:
+            Date.now() + Math.max(1, result.value.secondsRemaining) * 1000,
+        });
+        return;
+      }
+      if (result.verificationRequired) {
+        requestVerification(() => runRevealTotp());
+        return;
+      }
+      setTotpReveal(null);
+      handleSecretError(result.error);
+    } finally {
+      busyActionsRef.current -= 1;
+    }
+  }
+
+  async function runCopyTotp(codeOverride?: string) {
+    const code =
+      codeOverride ??
+      (totpReveal !== null && totpReveal.entryId === entry.id
+        ? totpReveal.code
+        : null);
+    if (code === null) return;
+    busyActionsRef.current += 1;
+    try {
+      const entryId = entry.id;
+      const generation = generationRef.current;
+      const result = await attemptSecretAction(() =>
+        api.copyGenerated(code),
+      );
+      if (!isActionCurrent(entryId, generation)) {
+        return;
+      }
+      if (result.ok) {
+        showToast(t.entryDetail.totpCopied);
+        setTotpCopied(true);
+        clearTimer(copyTotpTimerRef);
+        copyTotpTimerRef.current = window.setTimeout(() => {
+          copyTotpTimerRef.current = null;
+          setTotpCopied(false);
+        }, COPY_FEEDBACK_MS);
+        return;
+      }
+      if (result.verificationRequired) {
+        requestVerification(() => runCopyTotp(code));
+        return;
+      }
+      handleSecretError(result.error);
+    } finally {
+      busyActionsRef.current -= 1;
+    }
+  }
+
   const passwordValue =
     passwordReveal && passwordReveal.entryId === entry.id
       ? passwordReveal.value
       : null;
   const notesValue =
     notesReveal && notesReveal.entryId === entry.id ? notesReveal.value : null;
+  const totpValue =
+    totpReveal && totpReveal.entryId === entry.id ? totpReveal.code : null;
   const showPassword = !verifyOpen && passwordValue !== null;
   const showNotes = !verifyOpen && notesValue !== null;
+  const showTotp = !verifyOpen && totpValue !== null;
+  const totpSeconds = useCountdown(
+    showTotp && totpReveal !== null ? totpReveal.expiresAt : null,
+  );
+
+  useEffect(() => {
+    if (!showTotp || totpSeconds > 0) return;
+    void runRevealTotp();
+  }, [showTotp, totpSeconds]);
 
   const initial = reducedMotion ? { opacity: 0 } : { opacity: 0, y: 24 };
   const animate = reducedMotion ? { opacity: 1 } : { opacity: 1, y: 0 };
@@ -603,6 +699,88 @@ export function EntryDetail({
                   >
                     <Eye aria-hidden="true" className="size-4" />
                     {t.common.show}
+                  </button>
+                )}
+              </div>
+            </section>
+          )}
+
+          {entry.hasTotp && (
+            <section
+              aria-label={t.entryDetail.totp}
+              className="kv-inset flex flex-col gap-2.5 rounded-[4px] p-3.5"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="flex items-center gap-2 text-sm font-medium text-kv-aluminium">
+                  <ShieldCheck
+                    aria-hidden="true"
+                    strokeWidth={1.75}
+                    className="size-4 text-kv-amber"
+                  />
+                  {t.entryDetail.totp}
+                </h3>
+                {showTotp && (
+                  <span
+                    data-testid="sisa-totp"
+                    className="font-mono text-xs uppercase tracking-[0.14em] text-kv-amber"
+                  >
+                    {t.entryDetail.totpSeconds(totpSeconds)}
+                  </span>
+                )}
+              </div>
+              {showTotp ? (
+                <output
+                  data-testid="nilai-totp"
+                  className="kv-fade block rounded-[4px] border border-kv-steel bg-kv-obsidian px-3 py-2.5 text-center font-mono text-xl tracking-[0.28em] text-kv-amber"
+                >
+                  {totpValue}
+                </output>
+              ) : (
+                <p className="rounded-[4px] border border-kv-line bg-kv-obsidian px-3 py-2.5 text-center font-mono text-sm tracking-[0.28em] text-kv-fog">
+                  {"•".repeat(6)}
+                </p>
+              )}
+              <div className="flex flex-wrap items-center gap-2">
+                {showTotp ? (
+                  <>
+                    <button
+                      type="button"
+                      data-testid="tombol-sembunyikan-totp"
+                      onClick={() => setTotpReveal(null)}
+                      className="kv-btn kv-btn-secondary min-h-11 px-3"
+                    >
+                      <EyeOff aria-hidden="true" className="size-4" />
+                      {t.common.hide}
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="tombol-salin-totp"
+                      data-copied={totpCopied ? "true" : "false"}
+                      aria-label={t.entryDetail.totpCopyAria}
+                      onClick={() => void runCopyTotp()}
+                      className="kv-btn kv-btn-quiet min-h-11 px-3"
+                    >
+                      {totpCopied ? (
+                        <Check
+                          key="check"
+                          aria-hidden="true"
+                          className="kv-pop size-4 text-kv-amber"
+                        />
+                      ) : (
+                        <Copy key="copy" aria-hidden="true" className="size-4" />
+                      )}
+                      {t.common.copy}
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    data-testid="tombol-tampilkan-totp"
+                    onClick={() => void runRevealTotp()}
+                    className="kv-btn kv-btn-secondary min-h-11 px-3"
+                  >
+                    <Eye aria-hidden="true" className="size-4" />
+                    {t.entryDetail.totpShow}
                   </button>
                 )}
               </div>

@@ -21,5 +21,5 @@ export function useCountdown(untilMs: number | null): number {
     return () => window.clearInterval(timer);
   }, [untilMs]);
 
-  return secondsUntil(untilMs, now);
+  return secondsUntil(untilMs, Math.max(now, Date.now()));
 }

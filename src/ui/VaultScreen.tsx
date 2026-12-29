@@ -9,14 +9,16 @@ import {
   Plus,
   ScanSearch,
   Search,
+  Star,
 } from "lucide-react";
 import { api } from "../lib/api";
 import { SEARCH_DEBOUNCE_MS } from "../lib/constants";
 import { translate } from "../lib/i18n";
 import { attemptSecretAction } from "../lib/secretAction";
-import type { EntryMeta } from "../lib/types";
+import type { EntryFilter, EntryMeta, EntrySort } from "../lib/types";
 import { useI18n } from "../lib/useI18n";
 import { trimWhitespace } from "../lib/validation";
+import { ENTRY_FILTERS, ENTRY_SORTS, usePrefs } from "../store/usePrefs";
 import { useVault } from "../store/useVault";
 import { BrandBar } from "./BrandBar";
 import { ConfirmDialog } from "./ConfirmDialog";
@@ -44,6 +46,10 @@ export function VaultScreen() {
   const showToast = useVault((state) => state.showToast);
   const handleLocked = useVault((state) => state.handleLocked);
   const error = useVault((state) => state.error);
+  const entryFilter = usePrefs((state) => state.entryFilter);
+  const entrySort = usePrefs((state) => state.entrySort);
+  const setEntryFilter = usePrefs((state) => state.setEntryFilter);
+  const setEntrySort = usePrefs((state) => state.setEntrySort);
 
   const [inputValue, setInputValue] = useState(query);
   const [biometricSaving, setBiometricSaving] = useState(false);
@@ -56,12 +62,14 @@ export function VaultScreen() {
   const [verifyEdit, setVerifyEdit] = useState<EntryMeta | null>(null);
   const [verifyDelete, setVerifyDelete] = useState<EntryMeta | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [pendingOpenId, setPendingOpenId] = useState<string | null>(null);
 
   const debounceTimer = useRef<number | null>(null);
   const deletingRef = useRef(false);
   const biometricSavingRef = useRef(false);
   const mountedRef = useRef(true);
   const searchId = useId();
+  const sortId = useId();
 
   const selectedFromEntries =
     selectedId === null
@@ -88,6 +96,19 @@ export function VaultScreen() {
       setSelectedId(null);
     }
   }, [selectedId, selected]);
+
+  useEffect(() => {
+    if (pendingOpenId === null) return;
+    const match = entries.find((entry) => entry.id === pendingOpenId);
+    if (match) {
+      setPendingOpenId(null);
+      handleOpenEntry(match.id);
+      return;
+    }
+    if (!entriesLoading && query === "") {
+      setPendingOpenId(null);
+    }
+  }, [entries, entriesLoading, pendingOpenId, query]);
 
   useEffect(() => {
     if (selectedFallback === null) return;
@@ -151,6 +172,25 @@ export function VaultScreen() {
   function handleCloseDetail() {
     setSelectedFallback(null);
     setSelectedId(null);
+  }
+
+  function handleFilterChange(filter: EntryFilter) {
+    setEntryFilter(filter);
+    void reloadEntries();
+  }
+
+  function handleSortChange(sort: EntrySort) {
+    setEntrySort(sort);
+    void reloadEntries();
+  }
+
+  function handleOpenFromHealth(id: string) {
+    setPendingOpenId(id);
+    setInputValue("");
+    if (usePrefs.getState().entryFilter !== "all") {
+      usePrefs.getState().setEntryFilter("all");
+    }
+    void setQuery("");
   }
 
   function handleEditVerified() {
@@ -225,7 +265,11 @@ export function VaultScreen() {
       data-testid="layar-brankas"
       className="flex w-full flex-1 flex-col gap-5 py-4 lg:gap-6 lg:py-6"
     >
-      <BrandBar status={t.common.status.open} tone="open" />
+      <BrandBar
+        status={t.common.status.open}
+        tone="open"
+        onOpenEntry={handleOpenFromHealth}
+      />
 
       <div className="grid gap-7 lg:flex-1 lg:grid-cols-[minmax(0,330px)_minmax(0,1fr)] lg:gap-10 xl:grid-cols-[minmax(0,360px)_minmax(0,1fr)] xl:gap-14">
         <div className="flex flex-col gap-5 lg:sticky lg:top-6 lg:self-start">
@@ -354,6 +398,72 @@ export function VaultScreen() {
             </p>
           )}
 
+          <div className="flex flex-wrap items-end gap-3">
+            <div className="flex flex-col gap-1.5">
+              <span id="label-saring-daerah" className="kv-label">
+                {t.vault.filterLabel}
+              </span>
+              <div
+                role="group"
+                aria-labelledby="label-saring-daerah"
+                className="flex gap-1 rounded-[4px] border border-kv-steel bg-kv-graphite/70 p-1"
+              >
+                {ENTRY_FILTERS.map((filter) => {
+                  const active = entryFilter === filter;
+                  return (
+                    <button
+                      key={filter}
+                      type="button"
+                      aria-pressed={active}
+                      data-testid={`saring-${filter}`}
+                      onClick={() => handleFilterChange(filter)}
+                      className={`inline-flex min-h-11 items-center justify-center gap-1.5 rounded-[3px] border px-3 py-2 text-sm font-medium transition-colors duration-150 ${
+                        active
+                          ? "border-kv-amber/60 bg-kv-amber/15 text-kv-amber"
+                          : "border-transparent text-kv-fog hover:bg-kv-graphite hover:text-kv-aluminium"
+                      }`}
+                    >
+                      {filter === "favorite" && (
+                        <Star
+                          aria-hidden="true"
+                          strokeWidth={1.75}
+                          className={`size-3.5 ${active ? "fill-current" : ""}`}
+                        />
+                      )}
+                      {filter === "all"
+                        ? t.vault.filterAll
+                        : t.vault.filterFavorite}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            <div className="flex min-w-0 flex-1 flex-col gap-1.5 sm:flex-none">
+              <label htmlFor={sortId} className="kv-label">
+                {t.vault.sortLabel}
+              </label>
+              <select
+                id={sortId}
+                data-testid="pilih-urutan"
+                value={entrySort}
+                onChange={(event) =>
+                  handleSortChange(event.target.value as EntrySort)
+                }
+                className="kv-input min-h-11 font-mono text-sm"
+              >
+                {ENTRY_SORTS.map((sort) => (
+                  <option key={sort} value={sort}>
+                    {sort === "titleAsc"
+                      ? t.vault.sortTitleAsc
+                      : sort === "titleDesc"
+                        ? t.vault.sortTitleDesc
+                        : t.vault.sortUpdatedDesc}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
           <div className="flex items-center justify-between gap-3 border-b border-kv-line pb-2.5">
             <h2 className="font-mono text-xs font-medium uppercase tracking-[0.2em] text-kv-fog">
               {t.vault.listHeading}
@@ -401,6 +511,12 @@ export function VaultScreen() {
                     className="size-5"
                     strokeWidth={1.75}
                   />
+                ) : entryFilter === "favorite" ? (
+                  <Star
+                    aria-hidden="true"
+                    className="size-5"
+                    strokeWidth={1.75}
+                  />
                 ) : (
                   <KeyRound
                     aria-hidden="true"
@@ -413,7 +529,11 @@ export function VaultScreen() {
                 data-testid="daftar-kosong"
                 className="max-w-xs text-sm leading-relaxed text-kv-fog"
               >
-                {hasQuery ? t.vault.emptySearch : t.vault.emptyVault}
+                {hasQuery
+                  ? t.vault.emptySearch
+                  : entryFilter === "favorite"
+                    ? t.vault.emptyFavorite
+                    : t.vault.emptyVault}
               </p>
             </div>
           )}
