@@ -39,7 +39,7 @@ pub struct EntryMeta {
     pub has_notes: bool,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EntryInput {
     pub id: Option<String>,
@@ -144,6 +144,10 @@ impl Vault {
                 .iter_mut()
                 .find(|entry| entry.id == id)
                 .ok_or(VaultError::EntryNotFound)?;
+            entry.title.zeroize();
+            entry.username.zeroize();
+            entry.password.zeroize();
+            entry.notes.zeroize();
             entry.title = title;
             entry.username = username;
             entry.password = password;

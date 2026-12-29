@@ -21,12 +21,38 @@ val keystoreProperties = Properties().apply {
     }
 }
 
-if (!keystorePropertiesFile.exists() &&
-    gradle.startParameter.taskNames.any { it.contains("release", ignoreCase = true) }
-) {
-    throw GradleException(
-        "keystore.properties tidak ditemukan di ${keystorePropertiesFile.path}. Buat berkas itu di src-tauri/gen/android sebelum build rilis."
-    )
+val keystoreRequiredProperties = listOf("storeFile", "storePassword", "keyAlias", "keyPassword")
+
+if (keystorePropertiesFile.exists()) {
+    val missingProperties = keystoreRequiredProperties.filter {
+        keystoreProperties.getProperty(it).isNullOrBlank()
+    }
+    if (missingProperties.isNotEmpty()) {
+        throw GradleException(
+            "keystore.properties tidak lengkap: properti ${missingProperties.joinToString(", ")} wajib diisi."
+        )
+    }
+    val storeFilePath = keystoreProperties.getProperty("storeFile").trim()
+    if (!file(storeFilePath).isFile) {
+        throw GradleException(
+            "Berkas keystore untuk properti storeFile tidak ditemukan: ${file(storeFilePath).path}"
+        )
+    }
+}
+
+if (!keystorePropertiesFile.exists()) {
+    if (gradle.startParameter.taskNames.any { it.contains("release", ignoreCase = true) }) {
+        throw GradleException(
+            "keystore.properties tidak ditemukan di ${keystorePropertiesFile.path}. Buat berkas itu di src-tauri/gen/android sebelum build rilis."
+        )
+    }
+    gradle.taskGraph.whenReady {
+        if (allTasks.any { task -> task.name.contains("Release", ignoreCase = true) }) {
+            throw GradleException(
+                "keystore.properties tidak ditemukan di ${keystorePropertiesFile.path}; build rilis dibatalkan. Buat berkas itu di src-tauri/gen/android sebelum build rilis."
+            )
+        }
+    }
 }
 
 android {
@@ -43,7 +69,7 @@ android {
     signingConfigs {
         if (keystorePropertiesFile.exists()) {
             create("release") {
-                storeFile = file(keystoreProperties.getProperty("storeFile"))
+                storeFile = file(keystoreProperties.getProperty("storeFile").trim())
                 storePassword = keystoreProperties.getProperty("storePassword")
                 keyAlias = keystoreProperties.getProperty("keyAlias")
                 keyPassword = keystoreProperties.getProperty("keyPassword")

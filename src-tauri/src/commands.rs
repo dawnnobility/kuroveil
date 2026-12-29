@@ -3,6 +3,7 @@ use std::sync::Arc;
 use tauri::State;
 use vault_core::PasswordOptions;
 use vault_core::model::{EntryInput, EntryMeta};
+use zeroize::Zeroizing;
 
 use crate::error::CommandError;
 use crate::service::{SecretField, StatusView, UnlockResult, VaultService};
@@ -31,6 +32,7 @@ pub async fn vault_create(
     master_password: String,
 ) -> Result<StatusView, CommandError> {
     let service = Arc::clone(service.inner());
+    let master_password = Zeroizing::new(master_password);
     run_blocking(move || service.create_vault(&master_password)).await
 }
 
@@ -40,6 +42,7 @@ pub async fn vault_unlock(
     master_password: String,
 ) -> Result<UnlockResult, CommandError> {
     let service = Arc::clone(service.inner());
+    let master_password = Zeroizing::new(master_password);
     run_blocking(move || service.unlock(&master_password)).await
 }
 
@@ -109,6 +112,7 @@ pub async fn verify_master_password(
     password: String,
 ) -> Result<(), CommandError> {
     let service = Arc::clone(service.inner());
+    let password = Zeroizing::new(password);
     run_blocking(move || service.verify_master_password(&entry_id, &password)).await
 }
 
@@ -199,5 +203,6 @@ pub async fn generator_copy(
     text: String,
 ) -> Result<(), CommandError> {
     let service = Arc::clone(service.inner());
+    let text = Zeroizing::new(text);
     run_blocking(move || service.copy_generated(&text)).await
 }

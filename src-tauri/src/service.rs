@@ -101,6 +101,9 @@ impl VaultService {
         let cost = self.resolve_kdf_cost();
         let now = self.clock.now_ms();
         let mut session = self.lock_session();
+        if vault_exists(&self.dir) {
+            return Err(CommandError::from_vault(VaultError::AlreadyExists));
+        }
         let (envelope, dek) = Envelope::create(master_password, cost, &mut OsRandom)
             .map_err(CommandError::from_vault)?;
         session
@@ -494,7 +497,7 @@ mod tests {
     use std::fs;
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-    use std::sync::{Arc, Mutex, MutexGuard};
+    use std::sync::{Arc, Barrier, Mutex, MutexGuard};
 
     use base64::{Engine as _, engine::general_purpose::STANDARD};
     use serde_json::{Value, json};
@@ -815,6 +818,69 @@ mod tests {
         let error = expect_err(h.service.create_vault(MASTER), "ALREADY_EXISTS");
         assert_eq!(error.message, "Brankas sudah ada.");
         assert!(h.dir.join(VAULT_FILE).is_file());
+    }
+
+    #[test]
+    fn create_vault_kedua_tidak_mengubah_berkas_dan_tidak_mengganggu_sesi() {
+        let h = Harness::new();
+        h.create();
+        h.save_sample("Bank");
+        let vault_before = fs::read(h.dir.join(VAULT_FILE)).unwrap();
+        let backup_before = fs::read(h.dir.join(BACKUP_FILE)).unwrap();
+
+        let error = expect_err(h.service.create_vault(MASTER), "ALREADY_EXISTS");
+        assert_eq!(error.message, "Brankas sudah ada.");
+        assert_eq!(fs::read(h.dir.join(VAULT_FILE)).unwrap(), vault_before);
+        assert_eq!(fs::read(h.dir.join(BACKUP_FILE)).unwrap(), backup_before);
+
+        let status = h.service.status();
+        assert!(status.has_vault);
+        assert!(status.unlocked);
+        assert_eq!(h.service.list_entries().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn create_vault_bersamaan_hanya_satu_sukses_tanpa_tulis_ulang() {
+        let tmp = tempdir().unwrap();
+        let dir = tmp.path().to_path_buf();
+        let service = Arc::new(VaultService::new(
+            dir.clone(),
+            Arc::new(FakeClock::new(0)),
+            Arc::new(FakeBiometric::default()),
+            Arc::new(FakeClipboard::default()),
+            fixed_kdf(),
+        ));
+        let barrier = Arc::new(Barrier::new(2));
+        let results: Vec<_> = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..2)
+                .map(|_| {
+                    let service = Arc::clone(&service);
+                    let barrier = Arc::clone(&barrier);
+                    scope.spawn(move || {
+                        barrier.wait();
+                        service.create_vault(MASTER)
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|handle| handle.join().unwrap())
+                .collect()
+        });
+
+        let successes = results.iter().filter(|result| result.is_ok()).count();
+        let already_exists = results
+            .iter()
+            .filter(|result| matches!(result, Err(error) if error.code == "ALREADY_EXISTS"))
+            .count();
+        assert_eq!((successes, already_exists), (1, 1));
+
+        assert!(Envelope::from_json(&fs::read_to_string(dir.join(VAULT_FILE)).unwrap()).is_some());
+        assert!(!dir.join(BACKUP_FILE).exists());
+        assert!(!dir.join("vault.tmp").exists());
+        let status = service.status();
+        assert!(status.has_vault);
+        assert!(status.unlocked);
     }
 
     #[test]

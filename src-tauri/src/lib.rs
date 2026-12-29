@@ -3,6 +3,7 @@ pub mod clock;
 mod clipboard;
 mod commands;
 pub mod error;
+mod lifecycle;
 pub mod service;
 pub mod storage;
 
@@ -14,6 +15,7 @@ use tauri::Manager;
 use crate::biometric::PluginBiometric;
 use crate::clipboard::PluginClipboard;
 use crate::clock::SystemClock;
+use crate::lifecycle::{LifecycleEvent, LifecycleQueue};
 use crate::service::{KdfChoice, VaultService};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -34,6 +36,13 @@ pub fn run() {
             ));
             app.manage(service.clone());
 
+            let lifecycle_service = Arc::clone(&service);
+            let lifecycle = LifecycleQueue::start(move |event| match event {
+                LifecycleEvent::Suspended => lifecycle_service.on_background(),
+                LifecycleEvent::Resumed => lifecycle_service.on_foreground(),
+            });
+            app.manage(lifecycle);
+
             tauri::async_runtime::spawn(async move {
                 let mut interval = tokio::time::interval(Duration::from_millis(1000));
                 loop {
@@ -48,22 +57,14 @@ pub fn run() {
         .on_window_event(|_window, event| match event {
             #[cfg(mobile)]
             tauri::WindowEvent::Suspended => {
-                if let Some(service) = _window
-                    .app_handle()
-                    .try_state::<Arc<VaultService>>()
-                    .map(|state| Arc::clone(state.inner()))
-                {
-                    let _ = tauri::async_runtime::spawn_blocking(move || service.on_background());
+                if let Some(queue) = _window.app_handle().try_state::<LifecycleQueue>() {
+                    queue.send(LifecycleEvent::Suspended);
                 }
             }
             #[cfg(mobile)]
             tauri::WindowEvent::Resumed => {
-                if let Some(service) = _window
-                    .app_handle()
-                    .try_state::<Arc<VaultService>>()
-                    .map(|state| Arc::clone(state.inner()))
-                {
-                    let _ = tauri::async_runtime::spawn_blocking(move || service.on_foreground());
+                if let Some(queue) = _window.app_handle().try_state::<LifecycleQueue>() {
+                    queue.send(LifecycleEvent::Resumed);
                 }
             }
             _ => {}

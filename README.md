@@ -95,7 +95,7 @@ Jalankan di emulator API 24 atau perangkat fisik:
 
 - Buat brankas, buka, lalu tambah, ubah, dan hapus entri.
 - Salin nama pengguna dan kata sandi; tempel ke aplikasi lain sebelum dan sesudah 20 detik untuk memastikan papan klip dibersihkan.
-- Verifikasi sidik jari untuk aksi rahasia (atau kredensial perangkat bila emulator tanpa sensor).
+- Verifikasi sidik jari untuk aksi rahasia (atau kata sandi induk bila emulator tanpa sensor atau biometrik gagal).
 - Biarkan aplikasi di latar 30 detik sampai terkunci, lalu buka lagi dengan sidik jari.
 - Ganti enrollment sidik jari, lalu pastikan fallback kata sandi induk tetap membuka brankas.
 - Pastikan screenshot dan rekaman layar diblokir, pratinjau recent apps kosong, dan `vault.json` di penyimpanan aplikasi hanya berisi ciphertext.
