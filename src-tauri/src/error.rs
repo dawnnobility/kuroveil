@@ -44,6 +44,14 @@ impl CommandError {
         Self::fixed("CLIPBOARD_FAILED", "Gagal menulis ke papan klip.")
     }
 
+    pub fn backup_write_failed() -> Self {
+        Self::fixed("BACKUP_WRITE_FAILED", "Gagal menulis berkas cadangan.")
+    }
+
+    pub fn backup_read_failed() -> Self {
+        Self::fixed("BACKUP_READ_FAILED", "Gagal membaca berkas cadangan.")
+    }
+
     pub fn internal() -> Self {
         Self::fixed("INTERNAL", "Terjadi kesalahan internal.")
     }
@@ -56,7 +64,7 @@ mod tests {
 
     #[test]
     fn from_vault_memetakan_semua_varian_ke_kode_dan_pesan() {
-        let cases: [(VaultError, &str, &str); 10] = [
+        let cases: [(VaultError, &str, &str); 12] = [
             (
                 VaultError::InvalidCredentials,
                 "INVALID_CREDENTIALS",
@@ -97,6 +105,16 @@ mod tests {
                 VaultError::StorageFailed,
                 "STORAGE_FAILED",
                 "Gagal menyimpan brankas.",
+            ),
+            (
+                VaultError::InvalidBackup,
+                "INVALID_BACKUP",
+                "Berkas cadangan tidak valid.",
+            ),
+            (
+                VaultError::TooManyAttempts(2),
+                "TOO_MANY_ATTEMPTS",
+                "Terlalu banyak percobaan. Coba lagi dalam 2 detik.",
             ),
             (
                 VaultError::Internal,
@@ -145,6 +163,20 @@ mod tests {
             CommandError {
                 code: "CLIPBOARD_FAILED".to_string(),
                 message: "Gagal menulis ke papan klip.".to_string(),
+            }
+        );
+        assert_eq!(
+            CommandError::backup_write_failed(),
+            CommandError {
+                code: "BACKUP_WRITE_FAILED".to_string(),
+                message: "Gagal menulis berkas cadangan.".to_string(),
+            }
+        );
+        assert_eq!(
+            CommandError::backup_read_failed(),
+            CommandError {
+                code: "BACKUP_READ_FAILED".to_string(),
+                message: "Gagal membaca berkas cadangan.".to_string(),
             }
         );
         assert_eq!(

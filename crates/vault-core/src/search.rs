@@ -29,7 +29,7 @@ pub fn search_meta(metas: &[EntryMeta], query: &str) -> Vec<EntryMeta> {
 mod tests {
     use super::search_meta;
     use crate::key::FakeRng;
-    use crate::model::{EntryInput, EntryMeta, Vault};
+    use crate::model::{EntryInput, EntryMeta, TotpChange, Vault};
 
     fn meta(id: &str, title: &str, username: &str, has_notes: bool) -> EntryMeta {
         meta_url(id, title, username, "", has_notes, false)
@@ -50,6 +50,8 @@ mod tests {
             has_notes,
             url: url.to_string(),
             favorite,
+            has_totp: false,
+            updated_at: None,
         }
     }
 
@@ -121,7 +123,9 @@ mod tests {
                     notes: "catatan rahasia".to_string(),
                     url: "https://surel.contoh.id/masuk".to_string(),
                     favorite: false,
+                    totp: TotpChange::Keep,
                 },
+                0,
                 &mut FakeRng::new(vec![1u8; 16]),
             )
             .unwrap();

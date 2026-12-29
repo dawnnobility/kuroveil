@@ -22,6 +22,10 @@ pub enum VaultError {
     UnsupportedKdf,
     #[error("Gagal menyimpan brankas.")]
     StorageFailed,
+    #[error("Berkas cadangan tidak valid.")]
+    InvalidBackup,
+    #[error("Terlalu banyak percobaan. Coba lagi dalam {0} detik.")]
+    TooManyAttempts(u64),
     #[error("Terjadi kesalahan internal.")]
     Internal,
 }
@@ -39,6 +43,8 @@ impl VaultError {
             Self::InvalidMasterPassword => "INVALID_MASTER_PASSWORD",
             Self::UnsupportedKdf => "UNSUPPORTED_KDF",
             Self::StorageFailed => "STORAGE_FAILED",
+            Self::InvalidBackup => "INVALID_BACKUP",
+            Self::TooManyAttempts(_) => "TOO_MANY_ATTEMPTS",
             Self::Internal => "INTERNAL",
         }
     }
@@ -50,7 +56,7 @@ mod tests {
 
     #[test]
     fn kode_dan_pesan_galat_sesuai_kontrak() {
-        let cases: [(VaultError, &str, &str); 10] = [
+        let cases: [(VaultError, &str, &str); 12] = [
             (
                 VaultError::InvalidCredentials,
                 "INVALID_CREDENTIALS",
@@ -91,6 +97,16 @@ mod tests {
                 VaultError::StorageFailed,
                 "STORAGE_FAILED",
                 "Gagal menyimpan brankas.",
+            ),
+            (
+                VaultError::InvalidBackup,
+                "INVALID_BACKUP",
+                "Berkas cadangan tidak valid.",
+            ),
+            (
+                VaultError::TooManyAttempts(2),
+                "TOO_MANY_ATTEMPTS",
+                "Terlalu banyak percobaan. Coba lagi dalam 2 detik.",
             ),
             (
                 VaultError::Internal,

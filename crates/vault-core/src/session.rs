@@ -2,13 +2,19 @@ use std::collections::HashMap;
 
 use secrecy::SecretString;
 
-use crate::constants::{BACKGROUND_GRACE_MS, CLIPBOARD_CLEAR_MS, IDLE_LOCK_MS, REVEAL_GRACE_MS};
-use crate::crypto::{derive_kek, unwrap_key};
+use crate::constants::{
+    CLIPBOARD_CLEAR_MS, REVEAL_GRACE_MS, THROTTLE_FREE_ATTEMPTS, THROTTLE_MAX_DELAY_MS,
+};
+use crate::crypto::{KdfCost, derive_kek, unwrap_key};
 use crate::envelope::Envelope;
 use crate::error::VaultError;
+use crate::health::{HealthReport, analyze};
 use crate::key::{Key, RandomSource};
-use crate::model::{EntryInput, EntryMeta, Vault};
+use crate::model::{
+    EntryFilter, EntryInput, EntryMeta, EntrySort, Vault, VaultSettings,
+};
 use crate::search::search_meta;
+use crate::totp::generate_code;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LockReason {
@@ -31,6 +37,8 @@ pub struct Session {
     clipboard_expires_at: Option<u64>,
     background_since: Option<u64>,
     last_activity_ms: u64,
+    failed_attempts: u32,
+    throttle_until_ms: u64,
 }
 
 impl Session {
@@ -71,6 +79,30 @@ impl Session {
         Ok(())
     }
 
+    /// Menolak percobaan baru selama jeda setelah salah berulang masih berjalan.
+    pub fn check_unlock_throttle(&self, now_ms: u64) -> Result<(), VaultError> {
+        if now_ms < self.throttle_until_ms {
+            let remaining_ms = self.throttle_until_ms - now_ms;
+            let seconds = remaining_ms.div_ceil(1000).max(1);
+            return Err(VaultError::TooManyAttempts(seconds));
+        }
+        Ok(())
+    }
+
+    pub fn register_unlock_failure(&mut self, now_ms: u64) {
+        self.failed_attempts = self.failed_attempts.saturating_add(1);
+        if self.failed_attempts >= THROTTLE_FREE_ATTEMPTS {
+            let exponent = (self.failed_attempts - THROTTLE_FREE_ATTEMPTS).min(5);
+            let delay_ms = (2000u64 << exponent).min(THROTTLE_MAX_DELAY_MS);
+            self.throttle_until_ms = now_ms.saturating_add(delay_ms);
+        }
+    }
+
+    pub fn reset_unlock_failures(&mut self) {
+        self.failed_attempts = 0;
+        self.throttle_until_ms = 0;
+    }
+
     pub fn lock(&mut self, _now_ms: u64) -> bool {
         self.clear_session()
     }
@@ -79,13 +111,14 @@ impl Session {
         if !self.is_unlocked() {
             return None;
         }
+        let settings = self.lock_policy();
         if let Some(since) = self.background_since {
-            if now_ms.saturating_sub(since) >= BACKGROUND_GRACE_MS {
+            if now_ms.saturating_sub(since) >= settings.background_grace_ms {
                 return Some(self.lock_with(LockReason::Background));
             }
             return None;
         }
-        if now_ms.saturating_sub(self.last_activity_ms) >= IDLE_LOCK_MS {
+        if now_ms.saturating_sub(self.last_activity_ms) >= settings.idle_lock_ms {
             return Some(self.lock_with(LockReason::Idle));
         }
         None
@@ -109,7 +142,8 @@ impl Session {
             return None;
         }
         if let Some(since) = self.background_since {
-            if now_ms.saturating_sub(since) >= BACKGROUND_GRACE_MS {
+            let grace = self.lock_policy().background_grace_ms;
+            if now_ms.saturating_sub(since) >= grace {
                 return Some(self.lock_with(LockReason::Background));
             }
             self.background_since = None;
@@ -122,13 +156,18 @@ impl Session {
         self.touch_activity(now_ms);
     }
 
-    pub fn list_entries(&mut self, now_ms: u64) -> Result<Vec<EntryMeta>, VaultError> {
+    pub fn list_entries(
+        &mut self,
+        filter: EntryFilter,
+        sort: EntrySort,
+        now_ms: u64,
+    ) -> Result<Vec<EntryMeta>, VaultError> {
         self.require_unlocked(now_ms)?;
         let metas = self
             .vault
             .as_ref()
             .ok_or(VaultError::Locked)?
-            .sorted_meta();
+            .sorted_meta_by(filter, sort);
         self.touch_activity(now_ms);
         Ok(metas)
     }
@@ -136,12 +175,14 @@ impl Session {
     pub fn search_entries(
         &mut self,
         query: &str,
+        filter: EntryFilter,
+        sort: EntrySort,
         now_ms: u64,
     ) -> Result<Vec<EntryMeta>, VaultError> {
         self.require_unlocked(now_ms)?;
         let metas = {
             let vault = self.vault.as_ref().ok_or(VaultError::Locked)?;
-            search_meta(&vault.sorted_meta(), query)
+            search_meta(&vault.sorted_meta_by(filter, sort), query)
         };
         self.touch_activity(now_ms);
         Ok(metas)
@@ -171,18 +212,36 @@ impl Session {
         now_ms: u64,
     ) -> Result<(), VaultError> {
         self.require_unlocked(now_ms)?;
-        let matches = {
-            let header = self.envelope.as_ref().ok_or(VaultError::Locked)?;
-            let dek = self.dek.as_ref().ok_or(VaultError::Locked)?;
-            let kek = derive_kek(password, &header.kdf)?;
-            let derived = unwrap_key(&kek, &header.key_wrap)
-                .map_err(|_| VaultError::InvalidCredentials)?;
-            derived.expose() == dek.expose()
-        };
-        if !matches {
+        self.check_unlock_throttle(now_ms)?;
+        if !self.password_matches(password)? {
+            self.register_unlock_failure(now_ms);
             return Err(VaultError::InvalidCredentials);
         }
+        self.reset_unlock_failures();
         self.grant_secret(id, now_ms)
+    }
+
+    /// Memeriksa kata sandi induk tanpa memberi izin membuka rahasia entri.
+    pub fn verify_master_password(&mut self, password: &str, now_ms: u64) -> Result<(), VaultError> {
+        self.require_unlocked(now_ms)?;
+        self.check_unlock_throttle(now_ms)?;
+        if !self.password_matches(password)? {
+            self.register_unlock_failure(now_ms);
+            return Err(VaultError::InvalidCredentials);
+        }
+        self.reset_unlock_failures();
+        self.touch_activity(now_ms);
+        Ok(())
+    }
+
+    fn password_matches(&self, password: &str) -> Result<bool, VaultError> {
+        let header = self.envelope.as_ref().ok_or(VaultError::Locked)?;
+        let dek = self.dek.as_ref().ok_or(VaultError::Locked)?;
+        let kek = derive_kek(password, &header.kdf)?;
+        Ok(match unwrap_key(&kek, &header.key_wrap) {
+            Ok(derived) => derived.expose() == dek.expose(),
+            Err(_) => false,
+        })
     }
 
     pub fn reveal_password(
@@ -249,6 +308,97 @@ impl Session {
         self.reveal_password(id, now_ms)
     }
 
+    pub fn reveal_totp(&mut self, id: &str, now_ms: u64) -> Result<(String, u32), VaultError> {
+        self.require_entry_and_secret(id, now_ms)?;
+        let config = self
+            .vault
+            .as_ref()
+            .and_then(|vault| vault.entry(id))
+            .and_then(|entry| entry.totp.as_ref())
+            .cloned()
+            .ok_or_else(|| VaultError::InvalidEntry("Entri ini tidak memiliki kode 2FA.".into()))?;
+        let result = generate_code(&config, now_ms)?;
+        self.touch_activity(now_ms);
+        Ok(result)
+    }
+
+    pub fn health_report(&mut self, now_ms: u64) -> Result<HealthReport, VaultError> {
+        self.require_unlocked(now_ms)?;
+        let report = analyze(self.vault.as_ref().ok_or(VaultError::Locked)?, now_ms);
+        self.touch_activity(now_ms);
+        Ok(report)
+    }
+
+    pub fn lock_settings(&mut self, now_ms: u64) -> Result<VaultSettings, VaultError> {
+        self.require_unlocked(now_ms)?;
+        let settings = self.vault.as_ref().ok_or(VaultError::Locked)?.settings;
+        self.touch_activity(now_ms);
+        Ok(settings)
+    }
+
+    pub fn stage_settings(
+        &mut self,
+        settings: VaultSettings,
+        now_ms: u64,
+    ) -> Result<Vault, VaultError> {
+        self.require_unlocked(now_ms)?;
+        settings.validate()?;
+        let mut staged = self.vault.as_ref().ok_or(VaultError::Locked)?.clone();
+        staged.settings = settings;
+        self.touch_activity(now_ms);
+        Ok(staged)
+    }
+
+    pub fn change_master_password(
+        &mut self,
+        current_password: &str,
+        new_password: &str,
+        cost: KdfCost,
+        now_ms: u64,
+        rng: &mut dyn RandomSource,
+    ) -> Result<Envelope, VaultError> {
+        self.require_unlocked(now_ms)?;
+        self.check_unlock_throttle(now_ms)?;
+        if !self.password_matches(current_password)? {
+            self.register_unlock_failure(now_ms);
+            return Err(VaultError::InvalidCredentials);
+        }
+        let wrapped = {
+            let header = self.envelope.as_ref().ok_or(VaultError::Locked)?;
+            let dek = self.dek.as_ref().ok_or(VaultError::Locked)?;
+            header.rewrap_with_password(dek, new_password, cost, rng)?
+        };
+        self.touch_activity(now_ms);
+        Ok(wrapped)
+    }
+
+    pub fn commit_master_password(
+        &mut self,
+        envelope: Envelope,
+        now_ms: u64,
+    ) -> Result<(), VaultError> {
+        self.require_unlocked(now_ms)?;
+        self.envelope = Some(envelope);
+        self.reset_unlock_failures();
+        self.touch_activity(now_ms);
+        Ok(())
+    }
+
+    pub fn current_envelope_json(&self) -> Result<String, VaultError> {
+        if !self.is_unlocked() {
+            return Err(VaultError::Locked);
+        }
+        self.envelope
+            .as_ref()
+            .ok_or(VaultError::Locked)?
+            .to_json()
+    }
+
+    /// Memasang brankas yang sudah dibuka dan diverifikasi, misalnya setelah memulihkan cadangan.
+    pub fn install_restored(&mut self, envelope: &Envelope, dek: Key, vault: Vault, now_ms: u64) {
+        self.install(envelope, dek, vault, now_ms);
+    }
+
     pub fn stage_entry(
         &mut self,
         input: EntryInput,
@@ -270,7 +420,7 @@ impl Session {
             .as_ref()
             .ok_or(VaultError::Locked)?
             .clone();
-        let meta = staged.upsert(input, rng)?;
+        let meta = staged.upsert(input, now_ms, rng)?;
         self.touch_activity(now_ms);
         Ok((staged, meta))
     }
@@ -350,6 +500,13 @@ impl Session {
             .ok_or(VaultError::Locked)
     }
 
+    fn lock_policy(&self) -> VaultSettings {
+        self.vault
+            .as_ref()
+            .map(|vault| vault.settings)
+            .unwrap_or_default()
+    }
+
     fn install(&mut self, envelope: &Envelope, dek: Key, vault: Vault, now_ms: u64) {
         self.envelope = Some(envelope.clone());
         self.dek = Some(dek);
@@ -358,6 +515,8 @@ impl Session {
         self.clipboard_expires_at = None;
         self.background_since = None;
         self.last_activity_ms = now_ms;
+        self.failed_attempts = 0;
+        self.throttle_until_ms = 0;
     }
 
     fn require_unlocked(&mut self, now_ms: u64) -> Result<(), VaultError> {
@@ -433,7 +592,9 @@ mod tests {
     use crate::envelope::Envelope;
     use crate::error::VaultError;
     use crate::key::{FakeRng, Key, key_from_base64};
-    use crate::model::{Entry, EntryInput, EntryMeta, Vault};
+    use crate::model::{
+        Entry, EntryFilter, EntryInput, EntryMeta, EntrySort, TotpChange, Vault, VaultSettings,
+    };
 
     const MASTER: &str = "frasa induk yang benar";
     const WRONG_MASTER: &str = "frasa induk yang salah";
@@ -456,6 +617,10 @@ mod tests {
                 notes: String::new(),
                 url: "https://surel.contoh.id".to_string(),
                 favorite: false,
+                created_at: None,
+                updated_at: None,
+                password_changed_at: None,
+                totp: None,
             },
             Entry {
                 id: "a".to_string(),
@@ -465,6 +630,10 @@ mod tests {
                 notes: "catatan-bank".to_string(),
                 url: "https://bank.contoh.id".to_string(),
                 favorite: false,
+                created_at: None,
+                updated_at: None,
+                password_changed_at: None,
+                totp: None,
             },
             Entry {
                 id: "c".to_string(),
@@ -474,6 +643,10 @@ mod tests {
                 notes: "catatan alpha".to_string(),
                 url: "https://alpha.contoh.id".to_string(),
                 favorite: false,
+                created_at: None,
+                updated_at: None,
+                password_changed_at: None,
+                totp: None,
             },
         ]
     }
@@ -484,6 +657,7 @@ mod tests {
         let vault = Vault {
             schema: SCHEMA_VERSION,
             entries: sample_entries(),
+            settings: VaultSettings::default(),
         };
         base.seal_payload(&dek, &vault, &mut FakeRng::new([0x5au8; NONCE_LEN]))
             .unwrap()
@@ -523,6 +697,7 @@ mod tests {
             notes: notes.to_string(),
             url: url.to_string(),
             favorite,
+            totp: TotpChange::Keep,
         }
     }
 
@@ -549,12 +724,12 @@ mod tests {
         ));
         assert!(!session.is_unlocked());
         assert_eq!(session.vault_id(), None);
-        assert_eq!(session.list_entries(0), Err(VaultError::Locked));
+        assert_eq!(session.list_entries(EntryFilter::All, EntrySort::TitleAsc, 0), Err(VaultError::Locked));
 
         session.unlock(&envelope, MASTER, 1_000).unwrap();
         assert!(session.is_unlocked());
         assert_eq!(session.vault_id(), Some(envelope.vault_id.as_str()));
-        assert_eq!(ids(&session.list_entries(1_000).unwrap()), ["c", "a", "b"]);
+        assert_eq!(ids(&session.list_entries(EntryFilter::All, EntrySort::TitleAsc, 1_000).unwrap()), ["c", "a", "b"]);
     }
 
     #[test]
@@ -576,7 +751,7 @@ mod tests {
             session.export_dek_base64().unwrap().expose_secret().len(),
             44
         );
-        assert_eq!(session.list_entries(500).unwrap(), Vec::<EntryMeta>::new());
+        assert_eq!(session.list_entries(EntryFilter::All, EntrySort::TitleAsc, 500).unwrap(), Vec::<EntryMeta>::new());
     }
 
     #[test]
@@ -590,7 +765,7 @@ mod tests {
         );
         assert!(session.is_unlocked());
         assert_eq!(session.vault_id(), Some(envelope.vault_id.as_str()));
-        assert_eq!(ids(&session.list_entries(100).unwrap()), ["c", "a", "b"]);
+        assert_eq!(ids(&session.list_entries(EntryFilter::All, EntrySort::TitleAsc, 100).unwrap()), ["c", "a", "b"]);
     }
 
     #[test]
@@ -602,8 +777,8 @@ mod tests {
 
         assert!(!session.is_unlocked());
         assert_eq!(session.vault_id(), None);
-        assert_eq!(session.list_entries(0), Err(VaultError::Locked));
-        assert_eq!(session.search_entries("bank", 0), Err(VaultError::Locked));
+        assert_eq!(session.list_entries(EntryFilter::All, EntrySort::TitleAsc, 0), Err(VaultError::Locked));
+        assert_eq!(session.search_entries("bank", EntryFilter::All, EntrySort::TitleAsc, 0), Err(VaultError::Locked));
         assert_eq!(session.grant_secret("a", 0), Err(VaultError::Locked));
         assert_eq!(
             session.verify_master_password_and_grant("a", MASTER, 0),
@@ -661,7 +836,7 @@ mod tests {
     #[test]
     fn daftar_terurut_dan_cari_hanya_metadata() {
         let mut session = unlocked_session(0);
-        let all = session.list_entries(1).unwrap();
+        let all = session.list_entries(EntryFilter::All, EntrySort::TitleAsc, 1).unwrap();
         assert_eq!(ids(&all), ["c", "a", "b"]);
         assert_eq!(all[0].title, "alpha");
         assert!(all[0].has_notes);
@@ -671,22 +846,22 @@ mod tests {
         assert!(!all[2].has_notes);
 
         assert_eq!(
-            ids(&session.search_entries("", 2).unwrap()),
+            ids(&session.search_entries("", EntryFilter::All, EntrySort::TitleAsc, 2).unwrap()),
             ["c", "a", "b"]
         );
-        assert_eq!(ids(&session.search_entries("bank", 3).unwrap()), ["a"]);
-        assert_eq!(ids(&session.search_entries("surel", 4).unwrap()), ["b"]);
-        assert_eq!(ids(&session.search_entries("citra", 5).unwrap()), ["c"]);
+        assert_eq!(ids(&session.search_entries("bank", EntryFilter::All, EntrySort::TitleAsc, 3).unwrap()), ["a"]);
+        assert_eq!(ids(&session.search_entries("surel", EntryFilter::All, EntrySort::TitleAsc, 4).unwrap()), ["b"]);
+        assert_eq!(ids(&session.search_entries("citra", EntryFilter::All, EntrySort::TitleAsc, 5).unwrap()), ["c"]);
         assert_eq!(
-            ids(&session.search_entries("alpha.contoh", 5).unwrap()),
+            ids(&session.search_entries("alpha.contoh", EntryFilter::All, EntrySort::TitleAsc, 5).unwrap()),
             ["c"]
         );
         assert_eq!(
-            session.search_entries("sandi", 6).unwrap(),
+            session.search_entries("sandi", EntryFilter::All, EntrySort::TitleAsc, 6).unwrap(),
             Vec::<EntryMeta>::new()
         );
         assert_eq!(
-            session.search_entries("catatan", 7).unwrap(),
+            session.search_entries("catatan", EntryFilter::All, EntrySort::TitleAsc, 7).unwrap(),
             Vec::<EntryMeta>::new()
         );
     }
@@ -939,7 +1114,7 @@ mod tests {
             session.enforce_lock(120_000),
             Some(outcome(LockReason::Idle, false))
         );
-        assert_eq!(session.list_entries(120_000), Err(VaultError::Locked));
+        assert_eq!(session.list_entries(EntryFilter::All, EntrySort::TitleAsc, 120_000), Err(VaultError::Locked));
         assert!(!session.is_unlocked());
         assert_eq!(session.vault_id(), None);
         assert!(matches!(
@@ -951,7 +1126,7 @@ mod tests {
     #[test]
     fn metode_sukses_menggeser_batas_diam() {
         let mut session = unlocked_session(0);
-        assert!(session.list_entries(119_999).is_ok());
+        assert!(session.list_entries(EntryFilter::All, EntrySort::TitleAsc, 119_999).is_ok());
         assert_eq!(session.enforce_lock(239_998), None);
         assert_eq!(
             session.enforce_lock(239_999),
@@ -998,7 +1173,7 @@ mod tests {
             Some(outcome(LockReason::Background, false))
         );
         assert!(!session.is_unlocked());
-        assert_eq!(session.list_entries(40_000), Err(VaultError::Locked));
+        assert_eq!(session.list_entries(EntryFilter::All, EntrySort::TitleAsc, 40_000), Err(VaultError::Locked));
         assert_eq!(session.on_foreground(41_000), None);
     }
 
@@ -1141,7 +1316,7 @@ mod tests {
             session.export_dek_base64(),
             Err(VaultError::Locked)
         ));
-        assert_eq!(session.list_entries(1_000), Err(VaultError::Locked));
+        assert_eq!(session.list_entries(EntryFilter::All, EntrySort::TitleAsc, 1_000), Err(VaultError::Locked));
     }
 
     #[test]
@@ -1186,7 +1361,7 @@ mod tests {
         assert_eq!(staged.entry(&meta.id).unwrap().title, "Baru");
         assert_eq!(staged.entries.len(), 4);
         assert_eq!(staged.entry("a").unwrap().title, "Bank");
-        assert_eq!(ids(&session.list_entries(1_000).unwrap()), ["c", "a", "b"]);
+        assert_eq!(ids(&session.list_entries(EntryFilter::All, EntrySort::TitleAsc, 1_000).unwrap()), ["c", "a", "b"]);
     }
 
     #[test]
@@ -1210,7 +1385,7 @@ mod tests {
             ),
             Err(VaultError::VerificationRequired)
         );
-        assert_eq!(ids(&session.list_entries(1_000).unwrap()), ["c", "a", "b"]);
+        assert_eq!(ids(&session.list_entries(EntryFilter::All, EntrySort::TitleAsc, 1_000).unwrap()), ["c", "a", "b"]);
 
         session.grant_secret("a", 2_000).unwrap();
         let (staged, meta) = session
@@ -1225,7 +1400,7 @@ mod tests {
         assert_eq!(meta.username, "budi2");
         assert_eq!(staged.entry("a").unwrap().password, "sandi2");
         assert_eq!(staged.entries.len(), 3);
-        assert_eq!(session.list_entries(3_000).unwrap()[1].title, "Bank");
+        assert_eq!(session.list_entries(EntryFilter::All, EntrySort::TitleAsc, 3_000).unwrap()[1].title, "Bank");
     }
 
     #[test]
@@ -1239,7 +1414,7 @@ mod tests {
             session.stage_delete("a", 1_000),
             Err(VaultError::VerificationRequired)
         );
-        assert_eq!(ids(&session.list_entries(1_000).unwrap()), ["c", "a", "b"]);
+        assert_eq!(ids(&session.list_entries(EntryFilter::All, EntrySort::TitleAsc, 1_000).unwrap()), ["c", "a", "b"]);
 
         session.grant_secret("a", 2_000).unwrap();
         let staged = session.stage_delete("a", 3_000).unwrap();
@@ -1247,7 +1422,7 @@ mod tests {
         assert_eq!(staged.entries.len(), 2);
         assert!(staged.entry("b").is_some());
         assert!(staged.entry("c").is_some());
-        assert_eq!(ids(&session.list_entries(3_000).unwrap()), ["c", "a", "b"]);
+        assert_eq!(ids(&session.list_entries(EntryFilter::All, EntrySort::TitleAsc, 3_000).unwrap()), ["c", "a", "b"]);
     }
 
     #[test]
@@ -1280,20 +1455,20 @@ mod tests {
         assert_eq!(sealed.unlock(MASTER).unwrap().0, staged);
         assert_eq!(envelope.unlock(MASTER).unwrap().0.entries.len(), 3);
 
-        assert_eq!(ids(&session.list_entries(2_000).unwrap()), ["c", "a", "b"]);
+        assert_eq!(ids(&session.list_entries(EntryFilter::All, EntrySort::TitleAsc, 2_000).unwrap()), ["c", "a", "b"]);
         assert_eq!(session.vault_id(), Some(envelope.vault_id.as_str()));
 
         session
             .commit_staged(staged.clone(), sealed.clone(), 3_000)
             .unwrap();
-        let list = session.list_entries(3_000).unwrap();
+        let list = session.list_entries(EntryFilter::All, EntrySort::TitleAsc, 3_000).unwrap();
         assert_eq!(list.len(), 4);
         assert!(list.iter().any(|item| item.id == meta.id && item.title == "Baru"));
         assert_eq!(session.vault_id(), Some(envelope.vault_id.as_str()));
 
         let mut reopened = Session::new();
         reopened.unlock(&sealed, MASTER, 0).unwrap();
-        let reopened_list = reopened.list_entries(0).unwrap();
+        let reopened_list = reopened.list_entries(EntryFilter::All, EntrySort::TitleAsc, 0).unwrap();
         assert_eq!(reopened_list.len(), 4);
         assert!(
             reopened_list

@@ -7,8 +7,11 @@ use serde::{Deserialize, Serialize};
 use vault_core::calibration::calibrate_kdf;
 use vault_core::crypto::{KdfCost, KdfParams, derive_kek};
 use vault_core::envelope::Envelope;
+use vault_core::health::HealthReport;
 use vault_core::key::{OsRandom, key_from_base64};
-use vault_core::model::{EntryInput, EntryMeta};
+use vault_core::model::{
+    EntryFilter, EntryInput, EntryMeta, EntrySort, VaultSettings,
+};
 use vault_core::{
     PasswordOptions, Session, VaultError, generate_passphrase, generate_password,
 };
@@ -17,8 +20,9 @@ use zeroize::Zeroize;
 use crate::clock::Clock;
 use crate::error::CommandError;
 use crate::storage::{
-    BiometricRecord, EnvelopeSource, load_candidates, read_biometric, remove_biometric,
-    restore_primary, save_envelope, vault_exists, write_biometric,
+    BiometricRecord, EnvelopeSource, load_candidates, parse_backup_envelope, read_biometric,
+    remove_biometric, restore_primary, save_envelope, save_envelope_everywhere, vault_exists,
+    write_biometric,
 };
 
 pub trait BiometricGate: Send + Sync {
@@ -56,6 +60,13 @@ pub struct StatusView {
 #[serde(rename_all = "camelCase")]
 pub struct UnlockResult {
     pub restored_from_backup: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TotpView {
+    pub code: String,
+    pub seconds_remaining: u32,
 }
 
 pub struct VaultService {
@@ -127,6 +138,9 @@ impl VaultService {
         }
         let now = self.clock.now_ms();
         let mut session = self.lock_session();
+        session
+            .check_unlock_throttle(now)
+            .map_err(CommandError::from_vault)?;
         let mut last_error = None;
         for candidate in candidates {
             match session.unlock(&candidate.envelope, master_password, now) {
@@ -144,6 +158,7 @@ impl VaultService {
                 }
             }
         }
+        session.register_unlock_failure(now);
         Err(last_error.unwrap_or_else(|| CommandError::from_vault(VaultError::InvalidCredentials)))
     }
 
@@ -375,20 +390,125 @@ impl VaultService {
         Ok(())
     }
 
-    pub fn list_entries(&self) -> Result<Vec<EntryMeta>, CommandError> {
-        let now = self.clock.now_ms();
-        let mut session = self.lock_session();
-        self.enforce(&mut session, now);
-        session.list_entries(now).map_err(CommandError::from_vault)
-    }
-
-    pub fn search_entries(&self, query: &str) -> Result<Vec<EntryMeta>, CommandError> {
+    pub fn list_entries(
+        &self,
+        filter: EntryFilter,
+        sort: EntrySort,
+    ) -> Result<Vec<EntryMeta>, CommandError> {
         let now = self.clock.now_ms();
         let mut session = self.lock_session();
         self.enforce(&mut session, now);
         session
-            .search_entries(query, now)
+            .list_entries(filter, sort, now)
             .map_err(CommandError::from_vault)
+    }
+
+    pub fn search_entries(
+        &self,
+        query: &str,
+        filter: EntryFilter,
+        sort: EntrySort,
+    ) -> Result<Vec<EntryMeta>, CommandError> {
+        let now = self.clock.now_ms();
+        let mut session = self.lock_session();
+        self.enforce(&mut session, now);
+        session
+            .search_entries(query, filter, sort, now)
+            .map_err(CommandError::from_vault)
+    }
+
+    pub fn entry_totp(&self, entry_id: &str) -> Result<TotpView, CommandError> {
+        let now = self.clock.now_ms();
+        let mut session = self.lock_session();
+        self.enforce(&mut session, now);
+        let (code, seconds_remaining) = session
+            .reveal_totp(entry_id, now)
+            .map_err(CommandError::from_vault)?;
+        Ok(TotpView {
+            code,
+            seconds_remaining,
+        })
+    }
+
+    pub fn health_report(&self) -> Result<HealthReport, CommandError> {
+        let now = self.clock.now_ms();
+        let mut session = self.lock_session();
+        self.enforce(&mut session, now);
+        session
+            .health_report(now)
+            .map_err(CommandError::from_vault)
+    }
+
+    pub fn lock_settings(&self) -> Result<VaultSettings, CommandError> {
+        let now = self.clock.now_ms();
+        let mut session = self.lock_session();
+        self.enforce(&mut session, now);
+        session.lock_settings(now).map_err(CommandError::from_vault)
+    }
+
+    pub fn save_settings(&self, settings: VaultSettings) -> Result<VaultSettings, CommandError> {
+        let now = self.clock.now_ms();
+        let mut session = self.lock_session();
+        self.enforce(&mut session, now);
+        let staged = session
+            .stage_settings(settings, now)
+            .map_err(CommandError::from_vault)?;
+        let sealed = session
+            .seal_staged(&staged, now, &mut OsRandom)
+            .map_err(CommandError::from_vault)?;
+        save_envelope(&self.dir, &sealed).map_err(CommandError::from_vault)?;
+        session
+            .commit_staged(staged, sealed, now)
+            .map_err(CommandError::from_vault)?;
+        Ok(settings)
+    }
+
+    pub fn change_master_password(
+        &self,
+        current_password: &str,
+        new_password: &str,
+    ) -> Result<(), CommandError> {
+        let cost = self.resolve_kdf_cost();
+        let now = self.clock.now_ms();
+        let mut session = self.lock_session();
+        self.enforce(&mut session, now);
+        let wrapped = session
+            .change_master_password(current_password, new_password, cost, now, &mut OsRandom)
+            .map_err(CommandError::from_vault)?;
+        save_envelope_everywhere(&self.dir, &wrapped).map_err(CommandError::from_vault)?;
+        session
+            .commit_master_password(wrapped, now)
+            .map_err(CommandError::from_vault)
+    }
+
+    pub fn export_backup(&self, master_password: &str) -> Result<String, CommandError> {
+        let now = self.clock.now_ms();
+        let mut session = self.lock_session();
+        self.enforce(&mut session, now);
+        session
+            .verify_master_password(master_password, now)
+            .map_err(CommandError::from_vault)?;
+        session
+            .current_envelope_json()
+            .map_err(CommandError::from_vault)
+    }
+
+    pub fn restore_backup(
+        &self,
+        backup_json: &str,
+        master_password: &str,
+    ) -> Result<StatusView, CommandError> {
+        let envelope =
+            parse_backup_envelope(backup_json).map_err(CommandError::from_vault)?;
+        let now = self.clock.now_ms();
+        let (vault, dek) = envelope
+            .unlock(master_password)
+            .map_err(CommandError::from_vault)?;
+        save_envelope_everywhere(&self.dir, &envelope).map_err(CommandError::from_vault)?;
+        remove_biometric(&self.dir);
+        let mut session = self.lock_session();
+        session.install_restored(&envelope, dek, vault, now);
+        Ok(self.status_view(&session))
     }
 
     pub fn save_entry(&self, input: EntryInput) -> Result<EntryMeta, CommandError> {
@@ -522,11 +642,15 @@ mod tests {
     use serde_json::{Value, json};
     use tempfile::{TempDir, tempdir};
     use vault_core::PasswordOptions;
-    use vault_core::constants::{KDF_FLOOR_M_KIB, KDF_FLOOR_T, SYMBOLS};
+    use vault_core::constants::{
+        BACKUP_MAX_BYTES, KDF_FLOOR_M_KIB, KDF_FLOOR_T, MS_PER_DAY, STALE_PASSWORD_DAYS, SYMBOLS,
+    };
     use vault_core::crypto::KdfCost;
     use vault_core::eff_wordlist;
     use vault_core::envelope::Envelope;
-    use vault_core::model::{EntryInput, EntryMeta};
+    use vault_core::model::{
+        EntryFilter, EntryInput, EntryMeta, EntrySort, TotpChange, TotpInput, VaultSettings,
+    };
 
     use super::{
         BiometricGate, ClipboardWriter, KdfChoice, SecretField, StatusView, UnlockResult,
@@ -537,6 +661,7 @@ mod tests {
     use crate::storage::read_biometric;
 
     const MASTER: &str = "frasa induk yang benar";
+    const NEW_MASTER: &str = "frasa induk yang baru";
     const WRONG_MASTER: &str = "frasa induk yang salah";
     const VAULT_FILE: &str = "vault.json";
     const BACKUP_FILE: &str = "vault.bak.json";
@@ -753,6 +878,7 @@ mod tests {
             notes: notes.to_string(),
             url: String::new(),
             favorite: false,
+            totp: Default::default(),
         }
     }
 
@@ -850,7 +976,7 @@ mod tests {
         assert_eq!(envelope.kdf.m_cost_kib, KDF_FLOOR_M_KIB);
         assert_eq!(envelope.kdf.t_cost, KDF_FLOOR_T);
         assert_eq!(envelope.kdf.p_cost, 1);
-        assert_eq!(h.service.list_entries().unwrap(), Vec::<EntryMeta>::new());
+        assert_eq!(h.service.list_entries(EntryFilter::All, EntrySort::TitleAsc).unwrap(), Vec::<EntryMeta>::new());
     }
 
     #[test]
@@ -878,7 +1004,7 @@ mod tests {
         let status = h.service.status();
         assert!(status.has_vault);
         assert!(status.unlocked);
-        assert_eq!(h.service.list_entries().unwrap().len(), 1);
+        assert_eq!(h.service.list_entries(EntryFilter::All, EntrySort::TitleAsc).unwrap().len(), 1);
     }
 
     #[test]
@@ -940,7 +1066,7 @@ mod tests {
         let status = h.service.status();
         assert!(!status.has_vault);
         assert!(!status.unlocked);
-        expect_err(h.service.list_entries(), "LOCKED");
+        expect_err(h.service.list_entries(EntryFilter::All, EntrySort::TitleAsc), "LOCKED");
     }
 
     #[test]
@@ -974,8 +1100,8 @@ mod tests {
                 biometric_unlock: false,
             }
         );
-        expect_err(h.service.list_entries(), "LOCKED");
-        expect_err(h.service.search_entries("bank"), "LOCKED");
+        expect_err(h.service.list_entries(EntryFilter::All, EntrySort::TitleAsc), "LOCKED");
+        expect_err(h.service.search_entries("bank", EntryFilter::All, EntrySort::TitleAsc), "LOCKED");
 
         let error = expect_err(h.service.unlock(WRONG_MASTER), "INVALID_CREDENTIALS");
         assert_eq!(error.message, "Kata sandi induk salah atau berkas rusak.");
@@ -993,7 +1119,7 @@ mod tests {
             }
         );
         assert!(h.service.status().unlocked);
-        assert!(h.service.list_entries().unwrap().is_empty());
+        assert!(h.service.list_entries(EntryFilter::All, EntrySort::TitleAsc).unwrap().is_empty());
     }
 
     #[test]
@@ -1009,7 +1135,7 @@ mod tests {
         h.create();
         h.save_sample("Bank");
         assert!(h.dir.join(BACKUP_FILE).is_file());
-        assert_eq!(h.service.list_entries().unwrap().len(), 1);
+        assert_eq!(h.service.list_entries(EntryFilter::All, EntrySort::TitleAsc).unwrap().len(), 1);
 
         let backup_before = fs::read(h.dir.join(BACKUP_FILE)).unwrap();
         fs::write(h.dir.join(VAULT_FILE), "rusak").unwrap();
@@ -1023,7 +1149,7 @@ mod tests {
             }
         );
         assert!(h.service.status().unlocked);
-        assert_eq!(h.service.list_entries().unwrap(), Vec::<EntryMeta>::new());
+        assert_eq!(h.service.list_entries(EntryFilter::All, EntrySort::TitleAsc).unwrap(), Vec::<EntryMeta>::new());
 
         let restored =
             Envelope::from_json(&fs::read_to_string(h.dir.join(VAULT_FILE)).unwrap()).unwrap();
@@ -1051,7 +1177,7 @@ mod tests {
             }
         );
         assert!(h.service.status().unlocked);
-        assert!(h.service.list_entries().unwrap().is_empty());
+        assert!(h.service.list_entries(EntryFilter::All, EntrySort::TitleAsc).unwrap().is_empty());
         assert_eq!(fs::read_to_string(h.dir.join(VAULT_FILE)).unwrap(), "rusak");
         assert_eq!(fs::read(h.dir.join(BACKUP_FILE)).unwrap(), backup_before);
         assert!(h.dir.join("vault.tmp").is_dir());
@@ -1163,7 +1289,7 @@ mod tests {
         );
         assert_eq!(h.bio.decrypt_call_count(), 1);
         assert!(h.service.status().unlocked);
-        assert_eq!(h.service.list_entries().unwrap().len(), 1);
+        assert_eq!(h.service.list_entries(EntryFilter::All, EntrySort::TitleAsc).unwrap().len(), 1);
     }
 
     #[test]
@@ -1245,7 +1371,7 @@ mod tests {
                 restored_from_backup: true,
             }
         );
-        assert!(h.service.list_entries().unwrap().is_empty());
+        assert!(h.service.list_entries(EntryFilter::All, EntrySort::TitleAsc).unwrap().is_empty());
         assert!(
             Envelope::from_json(&fs::read_to_string(h.dir.join(VAULT_FILE)).unwrap()).is_some()
         );
@@ -1331,7 +1457,7 @@ mod tests {
         assert_eq!(updated.id, meta.id);
         assert_eq!(updated.title, "Bank Baru");
         assert_eq!(updated.username, "budi2");
-        assert_eq!(h.service.list_entries().unwrap().len(), 1);
+        assert_eq!(h.service.list_entries(EntryFilter::All, EntrySort::TitleAsc).unwrap().len(), 1);
     }
 
     #[test]
@@ -1381,12 +1507,12 @@ mod tests {
         assert!(meta.has_notes);
         assert_eq!(meta.id.len(), 32);
 
-        assert_eq!(h.service.list_entries().unwrap(), vec![meta.clone()]);
-        assert_eq!(h.service.search_entries("bank").unwrap(), vec![meta.clone()]);
-        assert_eq!(h.service.search_entries("BUDI").unwrap(), vec![meta.clone()]);
-        assert!(h.service.search_entries("tidak-ada").unwrap().is_empty());
-        assert!(h.service.search_entries("rahasia-bank").unwrap().is_empty());
-        assert!(h.service.search_entries("catatan").unwrap().is_empty());
+        assert_eq!(h.service.list_entries(EntryFilter::All, EntrySort::TitleAsc).unwrap(), vec![meta.clone()]);
+        assert_eq!(h.service.search_entries("bank", EntryFilter::All, EntrySort::TitleAsc).unwrap(), vec![meta.clone()]);
+        assert_eq!(h.service.search_entries("BUDI", EntryFilter::All, EntrySort::TitleAsc).unwrap(), vec![meta.clone()]);
+        assert!(h.service.search_entries("tidak-ada", EntryFilter::All, EntrySort::TitleAsc).unwrap().is_empty());
+        assert!(h.service.search_entries("rahasia-bank", EntryFilter::All, EntrySort::TitleAsc).unwrap().is_empty());
+        assert!(h.service.search_entries("catatan", EntryFilter::All, EntrySort::TitleAsc).unwrap().is_empty());
     }
 
     #[test]
@@ -1412,7 +1538,7 @@ mod tests {
             "ENTRY_NOT_FOUND",
         );
         assert_eq!(error.message, "Entri tidak ditemukan.");
-        assert_eq!(h.service.list_entries().unwrap(), vec![meta]);
+        assert_eq!(h.service.list_entries(EntryFilter::All, EntrySort::TitleAsc).unwrap(), vec![meta]);
     }
 
     #[test]
@@ -1430,7 +1556,7 @@ mod tests {
             "STORAGE_FAILED",
         );
         assert_eq!(error.message, "Gagal menyimpan brankas.");
-        assert_eq!(h.service.list_entries().unwrap(), vec![first.clone()]);
+        assert_eq!(h.service.list_entries(EntryFilter::All, EntrySort::TitleAsc).unwrap(), vec![first.clone()]);
         assert_eq!(fs::read(h.dir.join(VAULT_FILE)).unwrap(), primary_before);
         assert_eq!(fs::read(h.dir.join(BACKUP_FILE)).unwrap(), backup_before);
         assert!(h.dir.join("vault.tmp").is_dir());
@@ -1438,11 +1564,11 @@ mod tests {
         fs::remove_dir(h.dir.join("vault.tmp")).unwrap();
         let second = h.save_sample("Surel");
         assert_ne!(second.id, first.id);
-        assert_eq!(h.service.list_entries().unwrap().len(), 2);
+        assert_eq!(h.service.list_entries(EntryFilter::All, EntrySort::TitleAsc).unwrap().len(), 2);
 
         h.service.lock().unwrap();
         h.service.unlock(MASTER).unwrap();
-        let reopened = h.service.list_entries().unwrap();
+        let reopened = h.service.list_entries(EntryFilter::All, EntrySort::TitleAsc).unwrap();
         assert_eq!(reopened.len(), 2);
         assert!(reopened.iter().any(|meta| meta.id == first.id));
         assert!(reopened.iter().any(|meta| meta.id == second.id));
@@ -1458,15 +1584,15 @@ mod tests {
         assert_eq!(error.message, "Entri tidak ditemukan.");
         let error = expect_err(h.service.delete_entry(&meta.id), "VERIFICATION_REQUIRED");
         assert_eq!(error.message, "Verifikasi sidik jari diperlukan.");
-        assert_eq!(h.service.list_entries().unwrap().len(), 1);
+        assert_eq!(h.service.list_entries(EntryFilter::All, EntrySort::TitleAsc).unwrap().len(), 1);
 
         h.service.verify_biometric(&meta.id).unwrap();
         h.service.delete_entry(&meta.id).unwrap();
-        assert!(h.service.list_entries().unwrap().is_empty());
+        assert!(h.service.list_entries(EntryFilter::All, EntrySort::TitleAsc).unwrap().is_empty());
 
         h.service.lock().unwrap();
         h.service.unlock(MASTER).unwrap();
-        assert!(h.service.list_entries().unwrap().is_empty());
+        assert!(h.service.list_entries(EntryFilter::All, EntrySort::TitleAsc).unwrap().is_empty());
     }
 
     #[test]
@@ -1481,13 +1607,13 @@ mod tests {
 
         let error = expect_err(h.service.delete_entry(&meta.id), "STORAGE_FAILED");
         assert_eq!(error.message, "Gagal menyimpan brankas.");
-        assert_eq!(h.service.list_entries().unwrap().len(), 1);
+        assert_eq!(h.service.list_entries(EntryFilter::All, EntrySort::TitleAsc).unwrap().len(), 1);
         assert_eq!(fs::read(h.dir.join(VAULT_FILE)).unwrap(), primary_before);
         assert_eq!(fs::read(h.dir.join(BACKUP_FILE)).unwrap(), backup_before);
 
         fs::remove_dir(h.dir.join("vault.tmp")).unwrap();
         h.service.delete_entry(&meta.id).unwrap();
-        assert!(h.service.list_entries().unwrap().is_empty());
+        assert!(h.service.list_entries(EntryFilter::All, EntrySort::TitleAsc).unwrap().is_empty());
     }
 
     #[test]
@@ -1515,7 +1641,7 @@ mod tests {
         let status = h.service.check_session();
         assert!(!status.unlocked);
         assert!(status.has_vault);
-        expect_err(h.service.list_entries(), "LOCKED");
+        expect_err(h.service.list_entries(EntryFilter::All, EntrySort::TitleAsc), "LOCKED");
     }
 
     #[test]
@@ -1528,7 +1654,7 @@ mod tests {
         assert!(h.service.check_session().unlocked);
         h.clock.set(220_000);
         assert!(!h.service.check_session().unlocked);
-        expect_err(h.service.list_entries(), "LOCKED");
+        expect_err(h.service.list_entries(EntryFilter::All, EntrySort::TitleAsc), "LOCKED");
     }
 
     #[test]
@@ -1539,7 +1665,7 @@ mod tests {
         h.clock.advance(29_999);
         h.service.on_foreground();
         assert!(h.service.status().unlocked);
-        assert!(h.service.list_entries().is_ok());
+        assert!(h.service.list_entries(EntryFilter::All, EntrySort::TitleAsc).is_ok());
     }
 
     #[test]
@@ -1550,7 +1676,7 @@ mod tests {
         h.clock.advance(30_000);
         let status = h.service.check_session();
         assert!(!status.unlocked);
-        expect_err(h.service.list_entries(), "LOCKED");
+        expect_err(h.service.list_entries(EntryFilter::All, EntrySort::TitleAsc), "LOCKED");
     }
 
     #[test]
@@ -1873,17 +1999,17 @@ mod tests {
         assert_eq!(zebra.url, "https://zebra.contoh.id/masuk");
         assert!(!alpha.favorite);
 
-        let listed = h.service.list_entries().unwrap();
+        let listed = h.service.list_entries(EntryFilter::All, EntrySort::TitleAsc).unwrap();
         assert_eq!(listed.len(), 2);
         assert_eq!(listed[0].id, zebra.id);
         assert_eq!(listed[1].id, alpha.id);
         assert_eq!(listed[0].favorite, true);
         assert_eq!(
-            h.service.search_entries("zebra.contoh").unwrap()[0].id,
+            h.service.search_entries("zebra.contoh", EntryFilter::All, EntrySort::TitleAsc).unwrap()[0].id,
             zebra.id
         );
         assert_eq!(
-            h.service.search_entries("ALPHA.CONTOH.ID").unwrap()[0].id,
+            h.service.search_entries("ALPHA.CONTOH.ID", EntryFilter::All, EntrySort::TitleAsc).unwrap()[0].id,
             alpha.id
         );
     }
@@ -2149,5 +2275,332 @@ mod tests {
         h.clock.set(20_000);
         h.service.housekeeping();
         assert_eq!(h.clip.clears(), 1);
+    }
+
+    fn list_all(h: &Harness) -> Vec<EntryMeta> {
+        h.service
+            .list_entries(EntryFilter::All, EntrySort::TitleAsc)
+            .unwrap()
+    }
+
+    #[test]
+    fn ganti_kata_sandi_induk_menulis_ulang_pembungkus_dan_cadangan() {
+        let h = Harness::new();
+        h.create();
+        let meta = h.save_sample("Bank");
+        let before = Envelope::from_json(&fs::read_to_string(h.dir.join(VAULT_FILE)).unwrap())
+            .unwrap();
+
+        h.service.change_master_password(MASTER, NEW_MASTER).unwrap();
+        assert!(h.service.status().unlocked);
+        assert_eq!(list_all(&h)[0].id, meta.id);
+
+        let after = Envelope::from_json(&fs::read_to_string(h.dir.join(VAULT_FILE)).unwrap())
+            .unwrap();
+        let backup = Envelope::from_json(&fs::read_to_string(h.dir.join(BACKUP_FILE)).unwrap())
+            .unwrap();
+        assert_eq!(after.vault_id, before.vault_id);
+        assert_ne!(after.kdf.salt, before.kdf.salt);
+        assert_ne!(after.key_wrap, before.key_wrap);
+        assert_eq!(after.payload, before.payload);
+        assert_eq!(backup, after);
+
+        h.service.lock().unwrap();
+        expect_err(h.service.unlock(MASTER), "INVALID_CREDENTIALS");
+        h.service.unlock(NEW_MASTER).unwrap();
+        assert_eq!(list_all(&h).len(), 1);
+    }
+
+    #[test]
+    fn ganti_kata_sandi_menolak_sandi_lama_salah_dan_sandi_baru_lemah() {
+        let h = Harness::new();
+        h.create();
+        let before = fs::read(h.dir.join(VAULT_FILE)).unwrap();
+
+        expect_err(
+            h.service.change_master_password(WRONG_MASTER, NEW_MASTER),
+            "INVALID_CREDENTIALS",
+        );
+        expect_err(
+            h.service.change_master_password(MASTER, "pendek"),
+            "INVALID_MASTER_PASSWORD",
+        );
+        assert_eq!(fs::read(h.dir.join(VAULT_FILE)).unwrap(), before);
+        assert!(!h.dir.join(BACKUP_FILE).exists());
+        assert!(h.service.status().unlocked);
+    }
+
+    #[test]
+    fn salah_unlock_tiga_kali_kena_jeda_dua_detik_lalu_pulih() {
+        let h = Harness::new();
+        h.create();
+        h.service.lock().unwrap();
+
+        for _ in 0..3 {
+            expect_err(h.service.unlock(WRONG_MASTER), "INVALID_CREDENTIALS");
+        }
+        let error = expect_err(h.service.unlock(WRONG_MASTER), "TOO_MANY_ATTEMPTS");
+        assert_eq!(error.message, "Terlalu banyak percobaan. Coba lagi dalam 2 detik.");
+        let error = expect_err(h.service.unlock(MASTER), "TOO_MANY_ATTEMPTS");
+        assert_eq!(error.message, "Terlalu banyak percobaan. Coba lagi dalam 2 detik.");
+
+        h.clock.set(1_999);
+        expect_err(h.service.unlock(MASTER), "TOO_MANY_ATTEMPTS");
+        h.clock.set(2_000);
+        h.service.unlock(MASTER).unwrap();
+        assert!(h.service.status().unlocked);
+
+        h.service.lock().unwrap();
+        expect_err(h.service.unlock(WRONG_MASTER), "INVALID_CREDENTIALS");
+        expect_err(h.service.unlock(WRONG_MASTER), "INVALID_CREDENTIALS");
+        expect_err(h.service.unlock(WRONG_MASTER), "INVALID_CREDENTIALS");
+        let error = expect_err(h.service.unlock(MASTER), "TOO_MANY_ATTEMPTS");
+        assert_eq!(error.message, "Terlalu banyak percobaan. Coba lagi dalam 2 detik.");
+    }
+
+    #[test]
+    fn salah_verifikasi_sandi_di_dalam_brankas_ikut_kena_jeda_dan_direset_saat_benar() {
+        let h = Harness::new();
+        h.create();
+        let meta = h.save_sample("Bank");
+        for _ in 0..3 {
+            expect_err(
+                h.service.verify_master_password(&meta.id, WRONG_MASTER),
+                "INVALID_CREDENTIALS",
+            );
+        }
+        expect_err(
+            h.service.verify_master_password(&meta.id, MASTER),
+            "TOO_MANY_ATTEMPTS",
+        );
+        h.clock.set(2_000);
+        h.service.verify_master_password(&meta.id, MASTER).unwrap();
+        assert_eq!(
+            h.service.reveal(&meta.id, SecretField::Password).unwrap(),
+            "sandi-rahasia"
+        );
+    }
+
+    #[test]
+    fn pengaturan_kunci_otomatis_tersimpan_dan_dipakai_untuk_idle_dan_latar() {
+        let h = Harness::new();
+        h.create();
+        h.save_sample("Bank");
+        assert_eq!(h.service.lock_settings().unwrap(), VaultSettings::default());
+
+        let custom = VaultSettings {
+            idle_lock_ms: 30_000,
+            background_grace_ms: 15_000,
+        };
+        assert_eq!(h.service.save_settings(custom).unwrap(), custom);
+        assert_eq!(h.service.lock_settings().unwrap(), custom);
+        assert_eq!(h.service.status().unlocked, true);
+
+        let invalid = VaultSettings {
+            idle_lock_ms: 10_000,
+            background_grace_ms: 15_000,
+        };
+        expect_err(h.service.save_settings(invalid), "INVALID_ENTRY");
+        assert_eq!(h.service.lock_settings().unwrap(), custom);
+
+        h.service.lock().unwrap();
+        h.service.unlock(MASTER).unwrap();
+        assert_eq!(h.service.lock_settings().unwrap(), custom);
+
+        h.clock.set(10_000);
+        h.service.on_background();
+        h.clock.set(24_999);
+        h.service.on_foreground();
+        assert!(h.service.status().unlocked);
+        h.service.on_background();
+        h.clock.set(39_999);
+        h.service.on_foreground();
+        assert!(!h.service.status().unlocked);
+    }
+
+    #[test]
+    fn kunci_idle_mengikuti_pengaturan_tersimpan() {
+        let h = Harness::new();
+        h.create();
+        let custom = VaultSettings {
+            idle_lock_ms: 60_000,
+            background_grace_ms: 15_000,
+        };
+        h.service.save_settings(custom).unwrap();
+        h.clock.set(59_999);
+        assert!(h.service.status().unlocked);
+        h.clock.set(60_000);
+        assert!(!h.service.status().unlocked);
+        expect_err(
+            h.service.lock_settings(),
+            "LOCKED",
+        );
+    }
+
+    #[test]
+    fn saring_favorit_dan_urutkan_judul_atau_terakhir_diubah() {
+        let h = Harness::new();
+        h.create();
+        let zebra = h.service.save_entry(entry_input_lengkap(
+            None, "Zebra", "b", "Sandi-Kuat!2026", "", "", false,
+        )).unwrap();
+        h.clock.set(10);
+        let apel = h.service.save_entry(entry_input_lengkap(
+            None, "apel", "a", "Sandi-Kuat!2026", "", "", true,
+        )).unwrap();
+        h.clock.set(20);
+        let beta = h.service.save_entry(entry_input_lengkap(
+            None, "Beta", "c", "Sandi-Lain#2026", "", "", false,
+        )).unwrap();
+
+        let ids = |metas: Vec<EntryMeta>| -> Vec<String> {
+            metas.into_iter().map(|meta| meta.id).collect()
+        };
+        assert_eq!(
+            ids(h.service.list_entries(EntryFilter::All, EntrySort::TitleAsc).unwrap()),
+            [apel.id.clone(), beta.id.clone(), zebra.id.clone()]
+        );
+        assert_eq!(
+            ids(h.service.list_entries(EntryFilter::All, EntrySort::TitleDesc).unwrap()),
+            [apel.id.clone(), zebra.id.clone(), beta.id.clone()]
+        );
+        assert_eq!(
+            ids(h.service.list_entries(EntryFilter::All, EntrySort::UpdatedDesc).unwrap()),
+            [beta.id.clone(), apel.id.clone(), zebra.id.clone()]
+        );
+        assert_eq!(
+            ids(h.service.list_entries(EntryFilter::Favorite, EntrySort::TitleAsc).unwrap()),
+            [apel.id.clone()]
+        );
+        assert_eq!(
+            ids(h.service.search_entries("a", EntryFilter::Favorite, EntrySort::TitleAsc).unwrap()),
+            [apel.id.clone()]
+        );
+        assert!(h.service.search_entries("zebra", EntryFilter::Favorite, EntrySort::TitleAsc).unwrap().is_empty());
+    }
+
+    #[test]
+    fn totp_lewat_service_butuh_verifikasi_dan_menghitung_kode() {
+        let h = Harness::new();
+        h.create();
+        let mut input = entry_input(None, "Surel", "budi", "rahasia-bank", "");
+        input.totp = TotpChange::Set(TotpInput {
+            secret: "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ".to_string(),
+            algorithm: "SHA1".to_string(),
+            digits: 6,
+            period: 30,
+        });
+        let meta = h.service.save_entry(input).unwrap();
+        assert!(meta.has_totp);
+        h.clock.set(59_000);
+        expect_err(h.service.entry_totp(&meta.id), "VERIFICATION_REQUIRED");
+        h.service.verify_biometric(&meta.id).unwrap();
+        let view = h.service.entry_totp(&meta.id).unwrap();
+        assert_eq!(view.code, "287082");
+        assert_eq!(view.seconds_remaining, 1);
+        assert_eq!(
+            serde_json::to_value(&view).unwrap(),
+            json!({"code": "287082", "secondsRemaining": 1})
+        );
+
+        let plain = h.save_sample("Tanpa 2FA");
+        h.service.verify_biometric(&plain.id).unwrap();
+        expect_err(h.service.entry_totp(&plain.id), "INVALID_ENTRY");
+    }
+
+    #[test]
+    fn buku_periksa_menandai_lemah_dipakai_ulang_dan_basi() {
+        let h = Harness::new();
+        h.create();
+        h.service.save_entry(entry_input(None, "Lemah", "a", "abc123", "")).unwrap();
+        h.service.save_entry(entry_input(None, "Kembar A", "a", "Sandi-Bersama!2026", "")).unwrap();
+        h.service.save_entry(entry_input(None, "Kembar B", "b", "Sandi-Bersama!2026", "")).unwrap();
+        let report = h.service.health_report().unwrap();
+        assert_eq!(report.total, 3);
+        let weak: Vec<&str> = report.weak.iter().map(|item| item.title.as_str()).collect();
+        assert_eq!(weak, ["Lemah"]);
+        let reused: Vec<&str> = report.reused.iter().map(|item| item.title.as_str()).collect();
+        assert_eq!(reused, ["Kembar A", "Kembar B"]);
+        assert!(report.stale.is_empty());
+
+        h.clock.set(STALE_PASSWORD_DAYS * MS_PER_DAY + 1);
+        h.service.lock().unwrap();
+        h.service.unlock(MASTER).unwrap();
+        let report = h.service.health_report().unwrap();
+        let stale: Vec<&str> = report.stale.iter().map(|item| item.title.as_str()).collect();
+        assert_eq!(stale, ["Lemah", "Kembar A", "Kembar B"]);
+
+        h.service.lock().unwrap();
+        expect_err(h.service.health_report(), "LOCKED");
+    }
+
+    #[test]
+    fn ekspor_cadangan_berisi_envelope_dan_pulihkan_menimpa_isi_serta_mematikan_sidik_jari() {
+        let h = Harness::new();
+        h.create();
+        h.save_sample("Bank");
+        expect_err(h.service.export_backup(WRONG_MASTER), "INVALID_CREDENTIALS");
+        expect_err(h.service.export_backup("pendek"), "INVALID_CREDENTIALS");
+        let exported = h.service.export_backup(MASTER).unwrap();
+        assert!(Envelope::from_json(&exported).is_some());
+        assert_eq!(exported, fs::read_to_string(h.dir.join(VAULT_FILE)).unwrap());
+
+        let h2 = Harness::new();
+        h2.create();
+        h2.save_sample("Lain");
+        h2.service.enable_biometric_unlock().unwrap();
+        assert!(read_biometric(&h2.dir).is_some());
+
+        expect_err(
+            h2.service.restore_backup(&exported, WRONG_MASTER),
+            "INVALID_CREDENTIALS",
+        );
+        assert_eq!(list_all(&h2)[0].title, "Lain");
+        assert!(read_biometric(&h2.dir).is_some());
+
+        let status = h2.service.restore_backup(&exported, MASTER).unwrap();
+        assert_eq!(
+            status,
+            StatusView {
+                has_vault: true,
+                unlocked: true,
+                biometric_unlock: false,
+            }
+        );
+        assert!(read_biometric(&h2.dir).is_none());
+        assert_eq!(list_all(&h2)[0].title, "Bank");
+        assert_eq!(fs::read_to_string(h2.dir.join(VAULT_FILE)).unwrap(), exported);
+        assert_eq!(fs::read_to_string(h2.dir.join(BACKUP_FILE)).unwrap(), exported);
+
+        h2.service.lock().unwrap();
+        h2.service.unlock(MASTER).unwrap();
+        assert_eq!(list_all(&h2)[0].title, "Bank");
+    }
+
+    #[test]
+    fn pulihkan_menolak_berkas_rusak_terlalu_besar_atau_bukan_envelope() {
+        let h = Harness::new();
+        h.create();
+        expect_err(h.service.restore_backup("bukan json", MASTER), "INVALID_BACKUP");
+        assert_eq!(
+            expect_err(h.service.restore_backup("{}", MASTER), "INVALID_BACKUP").message,
+            "Berkas cadangan tidak valid."
+        );
+        let too_big = "x".repeat(BACKUP_MAX_BYTES + 1);
+        expect_err(h.service.restore_backup(&too_big, MASTER), "INVALID_BACKUP");
+        let mut tampered = Envelope::from_json(&h.service.export_backup(MASTER).unwrap()).unwrap();
+        tampered.payload.ciphertext = "AAAA".to_string();
+        expect_err(
+            h.service.restore_backup(&tampered.to_json().unwrap(), MASTER),
+            "INVALID_BACKUP",
+        );
+        assert!(h.service.status().unlocked);
+    }
+
+    #[test]
+    fn ekspor_dan_pulihkan_butuh_status_tertentu() {
+        let h = Harness::new();
+        expect_err(h.service.export_backup(MASTER), "LOCKED");
+        expect_err(h.service.restore_backup("{}", MASTER), "INVALID_BACKUP");
     }
 }

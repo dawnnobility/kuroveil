@@ -6,10 +6,12 @@ pub mod crypto;
 pub mod envelope;
 pub mod error;
 pub mod generator;
+pub mod health;
 pub mod key;
 pub mod model;
 pub mod search;
 pub mod session;
+pub mod totp;
 
 pub use error::VaultError;
 pub use generator::{

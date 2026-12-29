@@ -1,12 +1,16 @@
+use std::cmp::Reverse;
+
 use serde::{Deserialize, Serialize};
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use crate::constants::{
+    BACKGROUND_GRACE_CHOICES_MS, BACKGROUND_GRACE_MS, IDLE_LOCK_CHOICES_MS, IDLE_LOCK_MS,
     NOTES_MAX_CHARS, PASSWORD_MAX_CHARS, SCHEMA_VERSION, TITLE_MAX_CHARS, URL_MAX_CHARS,
     USERNAME_MAX_CHARS,
 };
 use crate::error::VaultError;
 use crate::key::{random_hex, RandomSource};
+use crate::totp::normalize_config;
 
 const TITLE_ERROR: &str = "Judul wajib diisi (1–120 karakter) tanpa karakter kontrol.";
 const USERNAME_ERROR: &str = "Nama pengguna maks. 200 karakter tanpa karakter kontrol.";
@@ -14,6 +18,77 @@ const PASSWORD_ERROR: &str = "Kata sandi wajib diisi (1–512 karakter) tanpa ka
 const NOTES_ERROR: &str = "Catatan maks. 10.000 karakter; hanya baris baru dan tab yang boleh sebagai karakter kontrol.";
 const URL_ERROR: &str = "URL maks. 2048 karakter tanpa karakter kontrol.";
 const ID_MAX_ATTEMPTS: usize = 32;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TotpConfig {
+    pub secret: String,
+    pub algorithm: String,
+    pub digits: u32,
+    pub period: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TotpInput {
+    pub secret: String,
+    #[serde(default = "default_totp_algorithm")]
+    pub algorithm: String,
+    #[serde(default = "default_totp_digits")]
+    pub digits: u32,
+    #[serde(default = "default_totp_period")]
+    pub period: u32,
+}
+
+fn default_totp_algorithm() -> String {
+    "SHA1".to_string()
+}
+
+fn default_totp_digits() -> u32 {
+    6
+}
+
+fn default_totp_period() -> u32 {
+    30
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", tag = "action", content = "value")]
+pub enum TotpChange {
+    #[default]
+    Keep,
+    Remove,
+    Set(TotpInput),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Zeroize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VaultSettings {
+    pub idle_lock_ms: u64,
+    pub background_grace_ms: u64,
+}
+
+impl Default for VaultSettings {
+    fn default() -> Self {
+        Self {
+            idle_lock_ms: IDLE_LOCK_MS,
+            background_grace_ms: BACKGROUND_GRACE_MS,
+        }
+    }
+}
+
+impl VaultSettings {
+    pub fn validate(&self) -> Result<(), VaultError> {
+        if !IDLE_LOCK_CHOICES_MS.contains(&self.idle_lock_ms)
+            || !BACKGROUND_GRACE_CHOICES_MS.contains(&self.background_grace_ms)
+        {
+            return Err(VaultError::InvalidEntry(
+                "Pilihan kunci otomatis tidak didukung.".to_string(),
+            ));
+        }
+        Ok(())
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -27,6 +102,14 @@ pub struct Entry {
     pub url: String,
     #[serde(default)]
     pub favorite: bool,
+    #[serde(default)]
+    pub created_at: Option<u64>,
+    #[serde(default)]
+    pub updated_at: Option<u64>,
+    #[serde(default)]
+    pub password_changed_at: Option<u64>,
+    #[serde(default)]
+    pub totp: Option<TotpConfig>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
@@ -34,6 +117,8 @@ pub struct Entry {
 pub struct Vault {
     pub schema: u32,
     pub entries: Vec<Entry>,
+    #[serde(default)]
+    pub settings: VaultSettings,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -45,6 +130,8 @@ pub struct EntryMeta {
     pub has_notes: bool,
     pub url: String,
     pub favorite: bool,
+    pub has_totp: bool,
+    pub updated_at: Option<u64>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -59,6 +146,25 @@ pub struct EntryInput {
     pub url: String,
     #[serde(default)]
     pub favorite: bool,
+    #[serde(default)]
+    pub totp: TotpChange,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum EntryFilter {
+    #[default]
+    All,
+    Favorite,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum EntrySort {
+    #[default]
+    TitleAsc,
+    TitleDesc,
+    UpdatedDesc,
 }
 
 impl Entry {
@@ -70,6 +176,8 @@ impl Entry {
             has_notes: !self.notes.is_empty(),
             url: self.url.clone(),
             favorite: self.favorite,
+            has_totp: self.totp.is_some(),
+            updated_at: self.updated_at,
         }
     }
 }
@@ -125,6 +233,7 @@ impl Vault {
         Self {
             schema: SCHEMA_VERSION,
             entries: Vec::new(),
+            settings: VaultSettings::default(),
         }
     }
 
@@ -133,21 +242,51 @@ impl Vault {
     }
 
     pub fn sorted_meta(&self) -> Vec<EntryMeta> {
-        let mut metas: Vec<EntryMeta> = self.entries.iter().map(Entry::meta).collect();
-        metas.sort_by_cached_key(|meta| {
-            (
-                !meta.favorite,
-                meta.title.to_lowercase(),
-                meta.username.to_lowercase(),
-                meta.id.clone(),
-            )
-        });
+        self.sorted_meta_by(EntryFilter::All, EntrySort::TitleAsc)
+    }
+
+    pub fn sorted_meta_by(&self, filter: EntryFilter, sort: EntrySort) -> Vec<EntryMeta> {
+        let mut metas: Vec<EntryMeta> = self
+            .entries
+            .iter()
+            .filter(|entry| match filter {
+                EntryFilter::All => true,
+                EntryFilter::Favorite => entry.favorite,
+            })
+            .map(Entry::meta)
+            .collect();
+        match sort {
+            EntrySort::TitleAsc => metas.sort_by_cached_key(|meta| {
+                (
+                    !meta.favorite,
+                    meta.title.to_lowercase(),
+                    meta.username.to_lowercase(),
+                    meta.id.clone(),
+                )
+            }),
+            EntrySort::TitleDesc => metas.sort_by_cached_key(|meta| {
+                (
+                    !meta.favorite,
+                    Reverse(meta.title.to_lowercase()),
+                    meta.username.to_lowercase(),
+                    meta.id.clone(),
+                )
+            }),
+            EntrySort::UpdatedDesc => metas.sort_by_cached_key(|meta| {
+                (
+                    Reverse(meta.updated_at.unwrap_or(0)),
+                    meta.title.to_lowercase(),
+                    meta.id.clone(),
+                )
+            }),
+        }
         metas
     }
 
     pub fn upsert(
         &mut self,
         input: EntryInput,
+        now_ms: u64,
         rng: &mut dyn RandomSource,
     ) -> Result<EntryMeta, VaultError> {
         let EntryInput {
@@ -158,6 +297,7 @@ impl Vault {
             notes,
             url,
             favorite,
+            totp,
         } = input;
         let title = validate_title(&title)?;
         let username = validate_username(&username)?;
@@ -166,11 +306,18 @@ impl Vault {
         let url = validate_url(&url)?;
 
         if let Some(id) = id {
-            let entry = self
+            let index = self
                 .entries
-                .iter_mut()
-                .find(|entry| entry.id == id)
+                .iter()
+                .position(|entry| entry.id == id)
                 .ok_or(VaultError::EntryNotFound)?;
+            let totp_config = match totp {
+                TotpChange::Keep => self.entries[index].totp.clone(),
+                TotpChange::Remove => None,
+                TotpChange::Set(ref input) => Some(normalize_config(input)?),
+            };
+            let entry = &mut self.entries[index];
+            let password_changed = entry.password != password;
             entry.title.zeroize();
             entry.username.zeroize();
             entry.password.zeroize();
@@ -183,9 +330,21 @@ impl Vault {
             entry.notes = notes;
             entry.url = url;
             entry.favorite = favorite;
+            entry.totp = totp_config;
+            entry.updated_at = Some(now_ms);
+            if entry.created_at.is_none() {
+                entry.created_at = Some(now_ms);
+            }
+            if password_changed {
+                entry.password_changed_at = Some(now_ms);
+            }
             return Ok(entry.meta());
         }
 
+        let totp_config = match totp {
+            TotpChange::Keep | TotpChange::Remove => None,
+            TotpChange::Set(ref input) => Some(normalize_config(input)?),
+        };
         let mut fresh_id = None;
         for _ in 0..ID_MAX_ATTEMPTS {
             let candidate = random_hex(16, rng)?;
@@ -204,6 +363,10 @@ impl Vault {
             notes,
             url,
             favorite,
+            created_at: Some(now_ms),
+            updated_at: Some(now_ms),
+            password_changed_at: Some(now_ms),
+            totp: totp_config,
         };
         let meta = entry.meta();
         self.entries.push(entry);
@@ -226,7 +389,10 @@ mod tests {
     use serde_json::json;
     use zeroize::{Zeroize, ZeroizeOnDrop};
 
-    use super::{Entry, EntryInput, EntryMeta, Vault};
+    use super::{
+        Entry, EntryFilter, EntryInput, EntryMeta, EntrySort, TotpChange, TotpInput, Vault,
+        VaultSettings,
+    };
     use crate::constants::{
         NOTES_MAX_CHARS, PASSWORD_MAX_CHARS, SCHEMA_VERSION, TITLE_MAX_CHARS, URL_MAX_CHARS,
         USERNAME_MAX_CHARS,
@@ -267,6 +433,7 @@ mod tests {
             notes: notes.to_string(),
             url: url.to_string(),
             favorite,
+            totp: TotpChange::Keep,
         }
     }
 
@@ -295,6 +462,10 @@ mod tests {
             notes: notes.to_string(),
             url: url.to_string(),
             favorite,
+            created_at: None,
+            updated_at: None,
+            password_changed_at: None,
+            totp: None,
         }
     }
 
@@ -309,7 +480,11 @@ mod tests {
         assert!(vault.entries.is_empty());
         assert_eq!(
             serde_json::to_value(&vault).unwrap(),
-            json!({"schema": 1, "entries": []})
+            json!({
+                "schema": 2,
+                "entries": [],
+                "settings": {"idleLockMs": 120000, "backgroundGraceMs": 30000}
+            })
         );
     }
 
@@ -317,22 +492,22 @@ mod tests {
     fn judul_di_trim_lalu_divalidasi() {
         let mut vault = Vault::empty();
         let meta = vault
-            .upsert(input(None, "  Bank  ", "budi", "rahasia", ""), &mut id_rng(1))
+            .upsert(input(None, "  Bank  ", "budi", "rahasia", ""), 0, &mut id_rng(1))
             .unwrap();
         assert_eq!(meta.title, "Bank");
         assert_eq!(vault.entry(&meta.id).unwrap().title, "Bank");
 
         invalid(
-            vault.upsert(input(None, "   ", "budi", "rahasia", ""), &mut FakeRng::zeros()),
+            vault.upsert(input(None, "   ", "budi", "rahasia", ""), 0, &mut FakeRng::zeros()),
             TITLE_ERR,
         );
         invalid(
-            vault.upsert(input(None, "", "budi", "rahasia", ""), &mut FakeRng::zeros()),
+            vault.upsert(input(None, "", "budi", "rahasia", ""), 0, &mut FakeRng::zeros()),
             TITLE_ERR,
         );
         for bad in ["Ba\nnk", "Ba\tnk", "Ba\u{0007}nk", "Bank\u{0000}"] {
             invalid(
-                vault.upsert(input(None, bad, "budi", "rahasia", ""), &mut FakeRng::zeros()),
+                vault.upsert(input(None, bad, "budi", "rahasia", ""), 0, &mut FakeRng::zeros()),
                 TITLE_ERR,
             );
         }
@@ -345,26 +520,26 @@ mod tests {
         let ok = "a".repeat(TITLE_MAX_CHARS);
         let padded = format!("  {ok}  ");
         let meta = vault
-            .upsert(input(None, &padded, "", "rahasia", ""), &mut id_rng(1))
+            .upsert(input(None, &padded, "", "rahasia", ""), 0, &mut id_rng(1))
             .unwrap();
         assert_eq!(meta.title, ok);
 
         let too_long = "a".repeat(TITLE_MAX_CHARS + 1);
         invalid(
-            vault.upsert(input(None, &too_long, "", "rahasia", ""), &mut FakeRng::zeros()),
+            vault.upsert(input(None, &too_long, "", "rahasia", ""), 0, &mut FakeRng::zeros()),
             TITLE_ERR,
         );
 
         let emoji = "🏦".repeat(TITLE_MAX_CHARS);
         let meta_emoji = vault
-            .upsert(input(None, &emoji, "", "rahasia", ""), &mut id_rng(2))
+            .upsert(input(None, &emoji, "", "rahasia", ""), 0, &mut id_rng(2))
             .unwrap();
         assert_eq!(meta_emoji.title, emoji);
         assert_eq!(meta_emoji.title.chars().count(), TITLE_MAX_CHARS);
         let emoji_too_long = "🏦".repeat(TITLE_MAX_CHARS + 1);
         invalid(
             vault.upsert(
-                input(None, &emoji_too_long, "", "rahasia", ""),
+                input(None, &emoji_too_long, "", "rahasia", ""), 0,
                 &mut FakeRng::zeros(),
             ),
             TITLE_ERR,
@@ -375,27 +550,27 @@ mod tests {
     fn nama_pengguna_di_trim_dan_divalidasi() {
         let mut vault = Vault::empty();
         let meta = vault
-            .upsert(input(None, "Bank", "  budi  ", "rahasia", ""), &mut id_rng(1))
+            .upsert(input(None, "Bank", "  budi  ", "rahasia", ""), 0, &mut id_rng(1))
             .unwrap();
         assert_eq!(meta.username, "budi");
         assert_eq!(vault.entry(&meta.id).unwrap().username, "budi");
 
         let meta_kosong = vault
-            .upsert(input(None, "Kosong", "   ", "rahasia", ""), &mut id_rng(2))
+            .upsert(input(None, "Kosong", "   ", "rahasia", ""), 0, &mut id_rng(2))
             .unwrap();
         assert_eq!(meta_kosong.username, "");
 
         let ok = "u".repeat(USERNAME_MAX_CHARS);
         let padded = format!("  {ok}  ");
         let meta_200 = vault
-            .upsert(input(None, "Batas", &padded, "rahasia", ""), &mut id_rng(3))
+            .upsert(input(None, "Batas", &padded, "rahasia", ""), 0, &mut id_rng(3))
             .unwrap();
         assert_eq!(meta_200.username, ok);
 
         let too_long = "u".repeat(USERNAME_MAX_CHARS + 1);
         invalid(
             vault.upsert(
-                input(None, "Batas", &too_long, "rahasia", ""),
+                input(None, "Batas", &too_long, "rahasia", ""), 0,
                 &mut FakeRng::zeros(),
             ),
             USERNAME_ERR,
@@ -404,7 +579,7 @@ mod tests {
         let multibyte = "é".repeat(USERNAME_MAX_CHARS);
         let meta_multibyte = vault
             .upsert(
-                input(None, "Batas", &multibyte, "rahasia", ""),
+                input(None, "Batas", &multibyte, "rahasia", ""), 0,
                 &mut id_rng(4),
             )
             .unwrap();
@@ -413,7 +588,7 @@ mod tests {
         let multibyte_too_long = "é".repeat(USERNAME_MAX_CHARS + 1);
         invalid(
             vault.upsert(
-                input(None, "Batas", &multibyte_too_long, "rahasia", ""),
+                input(None, "Batas", &multibyte_too_long, "rahasia", ""), 0,
                 &mut FakeRng::zeros(),
             ),
             USERNAME_ERR,
@@ -421,7 +596,7 @@ mod tests {
 
         for bad in ["bu\ndi", "bu\tdi", "bu\u{0007}di"] {
             invalid(
-                vault.upsert(input(None, "Bank", bad, "rahasia", ""), &mut FakeRng::zeros()),
+                vault.upsert(input(None, "Bank", bad, "rahasia", ""), 0, &mut FakeRng::zeros()),
                 USERNAME_ERR,
             );
         }
@@ -431,48 +606,48 @@ mod tests {
     fn kata_sandi_tidak_di_trim_dan_divalidasi() {
         let mut vault = Vault::empty();
         let meta = vault
-            .upsert(input(None, "Bank", "budi", "  spasi  ", ""), &mut id_rng(1))
+            .upsert(input(None, "Bank", "budi", "  spasi  ", ""), 0, &mut id_rng(1))
             .unwrap();
         assert_eq!(vault.entry(&meta.id).unwrap().password, "  spasi  ");
 
         let meta_spasi = vault
-            .upsert(input(None, "Spasi", "", "   ", ""), &mut id_rng(2))
+            .upsert(input(None, "Spasi", "", "   ", ""), 0, &mut id_rng(2))
             .unwrap();
         assert_eq!(vault.entry(&meta_spasi.id).unwrap().password, "   ");
 
         invalid(
-            vault.upsert(input(None, "Bank", "", "", ""), &mut FakeRng::zeros()),
+            vault.upsert(input(None, "Bank", "", "", ""), 0, &mut FakeRng::zeros()),
             PASSWORD_ERR,
         );
         for bad in ["a\nb", "a\tb", "a\u{0007}b", "a\rb"] {
             invalid(
-                vault.upsert(input(None, "Bank", "", bad, ""), &mut FakeRng::zeros()),
+                vault.upsert(input(None, "Bank", "", bad, ""), 0, &mut FakeRng::zeros()),
                 PASSWORD_ERR,
             );
         }
 
         let ok = "p".repeat(PASSWORD_MAX_CHARS);
         let meta_512 = vault
-            .upsert(input(None, "Batas", "", &ok, ""), &mut id_rng(3))
+            .upsert(input(None, "Batas", "", &ok, ""), 0, &mut id_rng(3))
             .unwrap();
         assert_eq!(vault.entry(&meta_512.id).unwrap().password, ok);
 
         let too_long = "p".repeat(PASSWORD_MAX_CHARS + 1);
         invalid(
-            vault.upsert(input(None, "Batas", "", &too_long, ""), &mut FakeRng::zeros()),
+            vault.upsert(input(None, "Batas", "", &too_long, ""), 0, &mut FakeRng::zeros()),
             PASSWORD_ERR,
         );
 
         let emoji = "🔐".repeat(PASSWORD_MAX_CHARS);
         let meta_emoji = vault
-            .upsert(input(None, "Batas", "", &emoji, ""), &mut id_rng(4))
+            .upsert(input(None, "Batas", "", &emoji, ""), 0, &mut id_rng(4))
             .unwrap();
         assert_eq!(vault.entry(&meta_emoji.id).unwrap().password, emoji);
 
         let emoji_too_long = "🔐".repeat(PASSWORD_MAX_CHARS + 1);
         invalid(
             vault.upsert(
-                input(None, "Batas", "", &emoji_too_long, ""),
+                input(None, "Batas", "", &emoji_too_long, ""), 0,
                 &mut FakeRng::zeros(),
             ),
             PASSWORD_ERR,
@@ -484,7 +659,7 @@ mod tests {
         let mut vault = Vault::empty();
         let meta = vault
             .upsert(
-                input(None, "Bank", "budi", "rahasia", "baris1\nbaris2\tx"),
+                input(None, "Bank", "budi", "rahasia", "baris1\nbaris2\tx"), 0,
                 &mut id_rng(1),
             )
             .unwrap();
@@ -492,20 +667,20 @@ mod tests {
         assert!(meta.has_notes);
 
         let meta_kosong = vault
-            .upsert(input(None, "Tanpa catatan", "", "rahasia", ""), &mut id_rng(2))
+            .upsert(input(None, "Tanpa catatan", "", "rahasia", ""), 0, &mut id_rng(2))
             .unwrap();
         assert!(!meta_kosong.has_notes);
 
         let ok = "n".repeat(NOTES_MAX_CHARS);
         let meta_10k = vault
-            .upsert(input(None, "Batas", "", "rahasia", &ok), &mut id_rng(3))
+            .upsert(input(None, "Batas", "", "rahasia", &ok), 0, &mut id_rng(3))
             .unwrap();
         assert_eq!(vault.entry(&meta_10k.id).unwrap().notes, ok);
 
         let too_long = "n".repeat(NOTES_MAX_CHARS + 1);
         invalid(
             vault.upsert(
-                input(None, "Batas", "", "rahasia", &too_long),
+                input(None, "Batas", "", "rahasia", &too_long), 0,
                 &mut FakeRng::zeros(),
             ),
             NOTES_ERR,
@@ -514,7 +689,7 @@ mod tests {
         let multibyte = "é".repeat(NOTES_MAX_CHARS);
         let meta_multibyte = vault
             .upsert(
-                input(None, "Batas", "", "rahasia", &multibyte),
+                input(None, "Batas", "", "rahasia", &multibyte), 0,
                 &mut id_rng(4),
             )
             .unwrap();
@@ -526,7 +701,7 @@ mod tests {
         let multibyte_too_long = "é".repeat(NOTES_MAX_CHARS + 1);
         invalid(
             vault.upsert(
-                input(None, "Batas", "", "rahasia", &multibyte_too_long),
+                input(None, "Batas", "", "rahasia", &multibyte_too_long), 0,
                 &mut FakeRng::zeros(),
             ),
             NOTES_ERR,
@@ -534,7 +709,7 @@ mod tests {
 
         for bad in ["\u{0007}", "a\rb", "a\u{001b}b", "a\u{0000}b"] {
             invalid(
-                vault.upsert(input(None, "Bank", "", "rahasia", bad), &mut FakeRng::zeros()),
+                vault.upsert(input(None, "Bank", "", "rahasia", bad), 0, &mut FakeRng::zeros()),
                 NOTES_ERR,
             );
         }
@@ -545,7 +720,7 @@ mod tests {
         let mut vault = Vault::empty();
         let meta = vault
             .upsert(
-                input(None, "🏦 Bank Émirats", "josé🙂", "kata🔐sandi", "catatan 🏦"),
+                input(None, "🏦 Bank Émirats", "josé🙂", "kata🔐sandi", "catatan 🏦"), 0,
                 &mut id_rng(1),
             )
             .unwrap();
@@ -563,13 +738,13 @@ mod tests {
         let mut vault = Vault::empty();
         let mut rng = FakeRng::new([vec![0x00u8; 16], vec![0xab; 16], vec![0x00; 16], vec![0xcd; 16]].concat());
         let first = vault
-            .upsert(input(None, "Satu", "a", "rahasia", ""), &mut rng)
+            .upsert(input(None, "Satu", "a", "rahasia", ""), 0, &mut rng)
             .unwrap();
         let second = vault
-            .upsert(input(None, "Dua", "b", "rahasia", ""), &mut rng)
+            .upsert(input(None, "Dua", "b", "rahasia", ""), 0, &mut rng)
             .unwrap();
         let third = vault
-            .upsert(input(None, "Tiga", "c", "rahasia", ""), &mut rng)
+            .upsert(input(None, "Tiga", "c", "rahasia", ""), 0, &mut rng)
             .unwrap();
 
         assert_eq!(first.id, "0".repeat(32));
@@ -592,7 +767,7 @@ mod tests {
         let existing = vault.entry(&first.id).unwrap().clone();
         let updated = vault
             .upsert(
-                input(Some(&existing.id), "Baru", "baru", "sandi baru", "catatan"),
+                input(Some(&existing.id), "Baru", "baru", "sandi baru", "catatan"), 0,
                 &mut FakeRng::zeros(),
             )
             .unwrap();
@@ -611,19 +786,19 @@ mod tests {
     fn upsert_yang_gagal_validasi_tidak_mengubah_vault() {
         let mut vault = Vault::empty();
         let meta = vault
-            .upsert(input(None, "Bank", "budi", "rahasia", ""), &mut id_rng(1))
+            .upsert(input(None, "Bank", "budi", "rahasia", ""), 0, &mut id_rng(1))
             .unwrap();
         let before = vault.clone();
         invalid(
             vault.upsert(
-                input(Some(&meta.id), "   ", "baru", "sandi baru", "catatan"),
+                input(Some(&meta.id), "   ", "baru", "sandi baru", "catatan"), 0,
                 &mut FakeRng::zeros(),
             ),
             TITLE_ERR,
         );
         invalid(
             vault.upsert(
-                input(Some(&meta.id), "Baru", "baru", "a\nb", "catatan"),
+                input(Some(&meta.id), "Baru", "baru", "a\nb", "catatan"), 0,
                 &mut FakeRng::zeros(),
             ),
             PASSWORD_ERR,
@@ -635,14 +810,14 @@ mod tests {
     fn upsert_dengan_id_tak_dikenal_mengembalikan_entry_not_found_setelah_validasi() {
         let mut vault = Vault::empty();
         let result = vault.upsert(
-            input(Some("tidak-ada"), "Bank", "budi", "rahasia", ""),
+            input(Some("tidak-ada"), "Bank", "budi", "rahasia", ""), 0,
             &mut FakeRng::zeros(),
         );
         assert_eq!(result, Err(VaultError::EntryNotFound));
         assert!(vault.entries.is_empty());
 
         let invalid_result = vault.upsert(
-            input(Some("tidak-ada"), "   ", "budi", "rahasia", ""),
+            input(Some("tidak-ada"), "   ", "budi", "rahasia", ""), 0,
             &mut FakeRng::zeros(),
         );
         invalid(invalid_result, TITLE_ERR);
@@ -653,10 +828,10 @@ mod tests {
     fn remove_menghapus_entri_atau_mengembalikan_entry_not_found() {
         let mut vault = Vault::empty();
         let a = vault
-            .upsert(input(None, "Satu", "", "rahasia", ""), &mut id_rng(1))
+            .upsert(input(None, "Satu", "", "rahasia", ""), 0, &mut id_rng(1))
             .unwrap();
         let b = vault
-            .upsert(input(None, "Dua", "", "rahasia", ""), &mut id_rng(2))
+            .upsert(input(None, "Dua", "", "rahasia", ""), 0, &mut id_rng(2))
             .unwrap();
 
         assert_eq!(vault.remove(&a.id), Ok(()));
@@ -678,6 +853,7 @@ mod tests {
                 entry("a", "ALPHA", "Ana", "p", ""),
                 entry("e", "Alpha", "Budi", "p", ""),
             ],
+            settings: VaultSettings::default(),
         };
         let metas = vault.sorted_meta();
         let ids: Vec<&str> = metas.iter().map(|m| m.id.as_str()).collect();
@@ -701,6 +877,8 @@ mod tests {
             has_notes: true,
             url: "https://bank.example".to_string(),
             favorite: true,
+            has_totp: false,
+            updated_at: Some(1_000),
         };
         let value = serde_json::to_value(&meta).unwrap();
         assert_eq!(
@@ -711,7 +889,9 @@ mod tests {
                 "username": "budi",
                 "hasNotes": true,
                 "url": "https://bank.example",
-                "favorite": true
+                "favorite": true,
+                "hasTotp": false,
+                "updatedAt": 1_000
             })
         );
         assert!(value.get("has_notes").is_none());
@@ -725,7 +905,8 @@ mod tests {
             "password": "rahasia",
             "notes": "",
             "url": "https://bank.example",
-            "favorite": true
+            "favorite": true,
+            "totp": {"action": "keep"}
         });
         let parsed: EntryInput = serde_json::from_value(input_value.clone()).unwrap();
         assert_eq!(parsed.id, None);
@@ -746,6 +927,7 @@ mod tests {
         assert_eq!(with_id.id.as_deref(), Some("abc"));
         assert_eq!(with_id.url, "");
         assert!(!with_id.favorite);
+        assert_eq!(with_id.totp, TotpChange::Keep);
     }
 
     #[test]
@@ -753,11 +935,13 @@ mod tests {
         let vault = Vault {
             schema: SCHEMA_VERSION,
             entries: vec![entry("a", "Bank", "budi", "rahasia", "catatan")],
+            settings: VaultSettings::default(),
         };
         let value = serde_json::to_value(&vault).unwrap();
-        assert_eq!(value.as_object().unwrap().len(), 2);
+        assert_eq!(value.as_object().unwrap().len(), 3);
         assert!(value.get("schema").is_some());
         assert!(value.get("entries").is_some());
+        assert!(value.get("settings").is_some());
         let entry_value = &value["entries"][0];
         let mut keys: Vec<&str> = entry_value
             .as_object()
@@ -769,11 +953,15 @@ mod tests {
         assert_eq!(
             keys,
             [
+                "createdAt",
                 "favorite",
                 "id",
                 "notes",
                 "password",
+                "passwordChangedAt",
                 "title",
+                "totp",
+                "updatedAt",
                 "url",
                 "username"
             ]
@@ -819,7 +1007,7 @@ mod tests {
         let mut vault = Vault::empty();
         let meta = vault
             .upsert(
-                input_lengkap(None, "Bank", "budi", "rahasia", "", "  https://bank.contoh.id/masuk  ", false),
+                input_lengkap(None, "Bank", "budi", "rahasia", "", "  https://bank.contoh.id/masuk  ", false), 0,
                 &mut id_rng(1),
             )
             .unwrap();
@@ -830,20 +1018,20 @@ mod tests {
         );
 
         let kosong = vault
-            .upsert(input_lengkap(None, "Kosong", "", "rahasia", "", "   ", false), &mut id_rng(2))
+            .upsert(input_lengkap(None, "Kosong", "", "rahasia", "", "   ", false), 0, &mut id_rng(2))
             .unwrap();
         assert_eq!(kosong.url, "");
 
         let ok = "a".repeat(URL_MAX_CHARS);
         let meta_batas = vault
-            .upsert(input_lengkap(None, "Batas", "", "rahasia", "", &ok, false), &mut id_rng(3))
+            .upsert(input_lengkap(None, "Batas", "", "rahasia", "", &ok, false), 0, &mut id_rng(3))
             .unwrap();
         assert_eq!(meta_batas.url, ok);
 
         let too_long = "a".repeat(URL_MAX_CHARS + 1);
         invalid(
             vault.upsert(
-                input_lengkap(None, "Batas", "", "rahasia", "", &too_long, false),
+                input_lengkap(None, "Batas", "", "rahasia", "", &too_long, false), 0,
                 &mut FakeRng::zeros(),
             ),
             URL_ERR,
@@ -851,13 +1039,13 @@ mod tests {
 
         let emoji = "🏦".repeat(URL_MAX_CHARS);
         let meta_emoji = vault
-            .upsert(input_lengkap(None, "Emoji", "", "rahasia", "", &emoji, false), &mut id_rng(4))
+            .upsert(input_lengkap(None, "Emoji", "", "rahasia", "", &emoji, false), 0, &mut id_rng(4))
             .unwrap();
         assert_eq!(meta_emoji.url, emoji);
         let emoji_too_long = "🏦".repeat(URL_MAX_CHARS + 1);
         invalid(
             vault.upsert(
-                input_lengkap(None, "Emoji", "", "rahasia", "", &emoji_too_long, false),
+                input_lengkap(None, "Emoji", "", "rahasia", "", &emoji_too_long, false), 0,
                 &mut FakeRng::zeros(),
             ),
             URL_ERR,
@@ -866,7 +1054,7 @@ mod tests {
         for bad in ["https://a\nb", "https://a\tb", "https://a\u{0007}b", "https://a\u{0000}b"] {
             invalid(
                 vault.upsert(
-                    input_lengkap(None, "Bank", "", "rahasia", "", bad, false),
+                    input_lengkap(None, "Bank", "", "rahasia", "", bad, false), 0,
                     &mut FakeRng::zeros(),
                 ),
                 URL_ERR,
@@ -879,7 +1067,7 @@ mod tests {
         let mut vault = Vault::empty();
         let meta = vault
             .upsert(
-                input_lengkap(None, "Bank", "budi", "rahasia", "", "https://bank.contoh.id", true),
+                input_lengkap(None, "Bank", "budi", "rahasia", "", "https://bank.contoh.id", true), 0,
                 &mut id_rng(1),
             )
             .unwrap();
@@ -891,7 +1079,7 @@ mod tests {
 
         let updated = vault
             .upsert(
-                input_lengkap(Some(&meta.id), "Bank", "budi", "rahasia", "", "", false),
+                input_lengkap(Some(&meta.id), "Bank", "budi", "rahasia", "", "", false), 0,
                 &mut FakeRng::zeros(),
             )
             .unwrap();
@@ -904,7 +1092,7 @@ mod tests {
         let before = vault.clone();
         invalid(
             vault.upsert(
-                input_lengkap(Some(&meta.id), "Bank", "budi", "rahasia", "", "a\nb", false),
+                input_lengkap(Some(&meta.id), "Bank", "budi", "rahasia", "", "a\nb", false), 0,
                 &mut FakeRng::zeros(),
             ),
             URL_ERR,
@@ -922,6 +1110,7 @@ mod tests {
                 entry_lengkap("c", "Beta", "citra", "p", "", "", true),
                 entry_lengkap("d", "alpha", "budi", "p", "", "", false),
             ],
+            settings: VaultSettings::default(),
         };
         let metas = vault.sorted_meta();
         let ids: Vec<&str> = metas.iter().map(|m| m.id.as_str()).collect();
@@ -959,9 +1148,102 @@ mod tests {
         let mut vault = Vault {
             schema: SCHEMA_VERSION,
             entries: vec![entry("a", "Bank", "budi", "rahasia", "catatan")],
+            settings: VaultSettings::default(),
         };
         vault.zeroize();
         assert!(vault.entries.is_empty());
         assert_eq!(vault.schema, 0);
+    }
+
+    #[test]
+    fn upsert_mengisi_waktu_dan_hanya_menggeser_saat_sandi_berubah() {
+        let mut vault = Vault::empty();
+        let created = vault
+            .upsert(input(None, "Bank", "budi", "sandi-lama", ""), 1_000, &mut id_rng(1))
+            .unwrap();
+        let saved = vault.entry(&created.id).unwrap();
+        assert_eq!(saved.created_at, Some(1_000));
+        assert_eq!(saved.updated_at, Some(1_000));
+        assert_eq!(saved.password_changed_at, Some(1_000));
+
+        vault
+            .upsert(input(Some(&created.id), "Bank", "budi", "sandi-lama", "catatan"), 2_000, &mut FakeRng::zeros())
+            .unwrap();
+        let same_password = vault.entry(&created.id).unwrap();
+        assert_eq!(same_password.created_at, Some(1_000));
+        assert_eq!(same_password.updated_at, Some(2_000));
+        assert_eq!(same_password.password_changed_at, Some(1_000));
+
+        vault
+            .upsert(input(Some(&created.id), "Bank", "budi", "sandi-baru", "catatan"), 3_000, &mut FakeRng::zeros())
+            .unwrap();
+        let changed = vault.entry(&created.id).unwrap();
+        assert_eq!(changed.password_changed_at, Some(3_000));
+        assert_eq!(changed.updated_at, Some(3_000));
+    }
+
+    #[test]
+    fn totp_disimpan_dipertahankan_diganti_dan_dihapus() {
+        let secret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ".to_string();
+        let mut vault = Vault::empty();
+        let mut new_input = input(None, "Surel", "budi", "rahasia", "");
+        new_input.totp = TotpChange::Set(TotpInput {
+            secret: secret.to_lowercase(),
+            algorithm: "sha1".to_string(),
+            digits: 6,
+            period: 30,
+        });
+        let meta = vault.upsert(new_input, 1_000, &mut id_rng(1)).unwrap();
+        assert!(meta.has_totp);
+        assert_eq!(
+            vault.entry(&meta.id).unwrap().totp.as_ref().unwrap().secret,
+            secret
+        );
+
+        vault
+            .upsert(input(Some(&meta.id), "Surel", "budi", "rahasia", ""), 2_000, &mut FakeRng::zeros())
+            .unwrap();
+        assert!(vault.entry(&meta.id).unwrap().totp.is_some());
+
+        let mut remove = input(Some(&meta.id), "Surel", "budi", "rahasia", "");
+        remove.totp = TotpChange::Remove;
+        let removed = vault.upsert(remove, 3_000, &mut FakeRng::zeros()).unwrap();
+        assert!(!removed.has_totp);
+        assert!(vault.entry(&meta.id).unwrap().totp.is_none());
+
+        let mut bad = input(None, "Rusak", "", "rahasia", "");
+        bad.totp = TotpChange::Set(TotpInput {
+            secret: "bukan base32!".to_string(),
+            algorithm: "SHA1".to_string(),
+            digits: 6,
+            period: 30,
+        });
+        assert!(matches!(
+            vault.upsert(bad, 4_000, &mut id_rng(2)),
+            Err(VaultError::InvalidEntry(_))
+        ));
+    }
+
+    #[test]
+    fn saringan_favorit_dan_urutan_judul_atau_waktu_diubah() {
+        let mut a = entry("a", "alpha", "ana", "p", "");
+        a.updated_at = Some(300);
+        let mut b = entry("b", "Beta", "budi", "p", "");
+        b.favorite = true;
+        b.updated_at = Some(100);
+        let mut c = entry("c", "gamma", "citra", "p", "");
+        c.updated_at = Some(500);
+        let vault = Vault {
+            schema: SCHEMA_VERSION,
+            entries: vec![a, b, c],
+            settings: VaultSettings::default(),
+        };
+        let ids = |metas: Vec<EntryMeta>| -> Vec<String> {
+            metas.into_iter().map(|meta| meta.id).collect()
+        };
+        assert_eq!(ids(vault.sorted_meta_by(EntryFilter::All, EntrySort::TitleAsc)), ["b", "a", "c"]);
+        assert_eq!(ids(vault.sorted_meta_by(EntryFilter::All, EntrySort::TitleDesc)), ["b", "c", "a"]);
+        assert_eq!(ids(vault.sorted_meta_by(EntryFilter::All, EntrySort::UpdatedDesc)), ["c", "a", "b"]);
+        assert_eq!(ids(vault.sorted_meta_by(EntryFilter::Favorite, EntrySort::TitleAsc)), ["b"]);
     }
 }

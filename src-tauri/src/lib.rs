@@ -23,6 +23,8 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_biometric::init())
         .plugin(tauri_plugin_clipboard_manager::init())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_fs::init())
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             let biometric = Arc::new(PluginBiometric::new(app.handle().clone()));
@@ -92,6 +94,14 @@ pub fn run() {
             commands::generator_password,
             commands::generator_passphrase,
             commands::generator_copy,
+            commands::entry_totp,
+            commands::vault_health,
+            commands::vault_lock_settings,
+            commands::vault_set_settings,
+            commands::vault_change_master_password,
+            commands::vault_export_backup,
+            commands::vault_pick_backup,
+            commands::vault_restore_backup,
         ])
         .run(tauri::generate_context!())
         .expect("Kuroveil gagal berjalan");

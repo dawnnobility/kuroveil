@@ -3,8 +3,8 @@ use serde::{Deserialize, Serialize};
 use zeroize::Zeroize;
 
 use crate::constants::{
-    AAD_PAYLOAD, FORMAT_VERSION, KEY_LEN, MASTER_PASSWORD_MAX_CHARS, MASTER_PASSWORD_MIN_CHARS,
-    NONCE_LEN, SALT_LEN, SCHEMA_VERSION, TAG_LEN,
+    AAD_PAYLOAD, FORMAT_VERSION, KEY_LEN, LEGACY_SCHEMA_VERSION, MASTER_PASSWORD_MAX_CHARS,
+    MASTER_PASSWORD_MIN_CHARS, NONCE_LEN, SALT_LEN, SCHEMA_VERSION, TAG_LEN,
 };
 use crate::crypto::{
     derive_kek, open_bytes, seal_bytes, unwrap_key, validate_kdf_cost, validate_kdf_params,
@@ -93,16 +93,54 @@ impl Envelope {
     }
 
     pub fn unlock(&self, master_password: &str) -> Result<(Vault, Key), VaultError> {
-        validate_kdf_params(&self.kdf)?;
-        let kek = derive_kek(master_password, &self.kdf)?;
-        let dek = unwrap_key(&kek, &self.key_wrap)?;
-        let vault = self.open_payload(&dek)?;
+        let (vault, dek, _) = self.unlock_detailed(master_password)?;
         Ok((vault, dek))
     }
 
-    pub fn unlock_with_dek(&self, dek: &Key) -> Result<Vault, VaultError> {
+    /// Seperti `unlock`, tetapi juga memberi tahu apakah payload lama dimigrasikan.
+    pub fn unlock_detailed(
+        &self,
+        master_password: &str,
+    ) -> Result<(Vault, Key, bool), VaultError> {
         validate_kdf_params(&self.kdf)?;
-        self.open_payload(dek)
+        let kek = derive_kek(master_password, &self.kdf)?;
+        let dek = unwrap_key(&kek, &self.key_wrap)?;
+        let (vault, migrated) = self.open_payload_detailed(&dek)?;
+        Ok((vault, dek, migrated))
+    }
+
+    pub fn unlock_with_dek(&self, dek: &Key) -> Result<Vault, VaultError> {
+        let (vault, _) = self.unlock_with_dek_detailed(dek)?;
+        Ok(vault)
+    }
+
+    pub fn unlock_with_dek_detailed(&self, dek: &Key) -> Result<(Vault, bool), VaultError> {
+        validate_kdf_params(&self.kdf)?;
+        self.open_payload_detailed(dek)
+    }
+
+    /// Mengganti pembungkus DEK dengan kata sandi induk baru tanpa menyentuh payload.
+    pub fn rewrap_with_password(
+        &self,
+        dek: &Key,
+        new_password: &str,
+        cost: KdfCost,
+        rng: &mut dyn RandomSource,
+    ) -> Result<Envelope, VaultError> {
+        validate_master_password(new_password)?;
+        validate_kdf_cost(cost)?;
+        let mut salt = [0u8; SALT_LEN];
+        rng.fill_bytes(&mut salt)?;
+        let kdf = KdfParams::new(cost, salt);
+        let kek = derive_kek(new_password, &kdf)?;
+        let key_wrap = wrap_key(&kek, dek, rng)?;
+        Ok(Envelope {
+            format: self.format,
+            vault_id: self.vault_id.clone(),
+            kdf,
+            key_wrap,
+            payload: self.payload.clone(),
+        })
     }
 
     pub fn seal_payload(
@@ -145,15 +183,19 @@ impl Envelope {
         serde_json::to_string(self).map_err(|_| VaultError::Internal)
     }
 
-    fn open_payload(&self, dek: &Key) -> Result<Vault, VaultError> {
+    fn open_payload_detailed(&self, dek: &Key) -> Result<(Vault, bool), VaultError> {
         let mut plaintext = open_bytes(dek, AAD_PAYLOAD, &self.payload)?;
         let parsed = serde_json::from_slice::<Vault>(&plaintext);
         plaintext.zeroize();
-        let vault = parsed.map_err(|_| VaultError::InvalidCredentials)?;
-        if vault.schema != SCHEMA_VERSION {
-            return Err(VaultError::InvalidCredentials);
+        let mut vault = parsed.map_err(|_| VaultError::InvalidCredentials)?;
+        match vault.schema {
+            SCHEMA_VERSION => Ok((vault, false)),
+            LEGACY_SCHEMA_VERSION => {
+                vault.schema = SCHEMA_VERSION;
+                Ok((vault, true))
+            }
+            _ => Err(VaultError::InvalidCredentials),
         }
-        Ok(vault)
     }
 }
 
@@ -195,6 +237,7 @@ mod tests {
             notes: "catatan".to_string(),
             url: String::new(),
             favorite: false,
+            totp: Default::default(),
         }
     }
 
@@ -330,7 +373,7 @@ mod tests {
         let (env, dek) = zero_envelope();
         let mut vault = Vault::empty();
         let meta = vault
-            .upsert(entry_input("Bank"), &mut FakeRng::new(vec![0x11u8; 16]))
+            .upsert(entry_input("Bank"), 0, &mut FakeRng::new(vec![0x11u8; 16]))
             .unwrap();
 
         let mut seal_rng = FakeRng::new([0x22u8; NONCE_LEN]);
@@ -726,7 +769,7 @@ mod tests {
         let (base, dek) = zero_envelope();
         let cases: [&[u8]; 5] = [
             b"bukan json",
-            br#"{"schema":2,"entries":[]}"#,
+            br#"{"schema":3,"entries":[]}"#,
             br#"{"schema":0,"entries":[]}"#,
             br#"{"schema":1,"entries":[],"asing":true}"#,
             br#"{"schema":1,"entries":[{"id":"a","title":"T","username":"u","password":"p","notes":"","hasNotes":false}]}"#,
@@ -751,7 +794,7 @@ mod tests {
             let sealed = seal_bytes(
                 &dek,
                 AAD_PAYLOAD,
-                br#"{"schema":2,"entries":[]}"#,
+                br#"{"schema":3,"entries":[]}"#,
                 &mut FakeRng::new([0x5au8; NONCE_LEN]),
             )
             .unwrap();
@@ -798,6 +841,11 @@ mod tests {
         };
         assert_eq!(valid.unlock_with_dek(&dek).unwrap(), Vault::empty());
         assert_eq!(valid.unlock(MASTER).unwrap().0, Vault::empty());
+
+        let (_, _, migrated) = valid.unlock_detailed(MASTER).unwrap();
+        assert!(migrated);
+        let (_, _, not_migrated) = zero_envelope().0.unlock_detailed(MASTER).unwrap();
+        assert!(!not_migrated);
 
         let wrong_dek = Key::from_bytes([0x99u8; KEY_LEN]);
         assert_eq!(
