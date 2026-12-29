@@ -5,12 +5,16 @@ pub mod constants;
 pub mod crypto;
 pub mod envelope;
 pub mod error;
+pub mod generator;
 pub mod key;
 pub mod model;
 pub mod search;
 pub mod session;
 
 pub use error::VaultError;
+pub use generator::{
+    PasswordOptions, eff_wordlist, generate_passphrase, generate_password, uniform_index,
+};
 pub use session::{LockOutcome, LockReason, Session};
 
 #[cfg(test)]
