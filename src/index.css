@@ -1,1 +1,37 @@
 @import "tailwindcss";
+
+@theme {
+  --font-display: "Unbounded Variable", sans-serif;
+  --font-sans: "Instrument Sans Variable", sans-serif;
+  --font-mono: "JetBrains Mono Variable", monospace;
+  --color-kv-obsidian: #0A0C0E;
+  --color-kv-graphite: #14181C;
+  --color-kv-steel: #232A31;
+  --color-kv-aluminium: #D5DBE0;
+  --color-kv-fog: #8A949E;
+  --color-kv-amber: #F2A33A;
+  --color-kv-ember: #C97B1E;
+  --color-kv-alert: #E0645A;
+}
+
+@layer base {
+  body {
+    background-color: var(--color-kv-obsidian);
+    color: var(--color-kv-aluminium);
+    font-family: var(--font-sans);
+  }
+
+  h1,
+  h2,
+  h3,
+  h4,
+  h5,
+  h6 {
+    font-family: var(--font-display);
+  }
+
+  *:focus-visible {
+    outline: 2px solid var(--color-kv-amber);
+    outline-offset: 2px;
+  }
+}
