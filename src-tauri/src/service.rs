@@ -9,7 +9,9 @@ use vault_core::crypto::{KdfCost, KdfParams, derive_kek};
 use vault_core::envelope::Envelope;
 use vault_core::key::{OsRandom, key_from_base64};
 use vault_core::model::{EntryInput, EntryMeta};
-use vault_core::{Session, VaultError};
+use vault_core::{
+    PasswordOptions, Session, VaultError, generate_passphrase, generate_password,
+};
 use zeroize::Zeroize;
 
 use crate::clock::Clock;
@@ -267,6 +269,90 @@ impl VaultService {
             .map_err(CommandError::from_vault)
     }
 
+    pub fn reveal(&self, entry_id: &str, field: SecretField) -> Result<String, CommandError> {
+        let now = self.clock.now_ms();
+        let mut session = self.lock_session();
+        self.enforce(&mut session, now);
+        let secret = match field {
+            SecretField::Password => session.reveal_password(entry_id, now),
+            SecretField::Notes => session.reveal_notes(entry_id, now),
+        }
+        .map_err(CommandError::from_vault)?;
+        Ok(secret.expose_secret().to_string())
+    }
+
+    pub fn copy_username(&self, entry_id: &str) -> Result<(), CommandError> {
+        let now = self.clock.now_ms();
+        let mut session = self.lock_session();
+        self.enforce(&mut session, now);
+        let username = session
+            .username(entry_id, now)
+            .map_err(CommandError::from_vault)?;
+        self.clipboard
+            .write_secret(&username)
+            .map_err(|_| CommandError::clipboard_failed())?;
+        session.note_clipboard_write(now);
+        Ok(())
+    }
+
+    pub fn copy_password(&self, entry_id: &str) -> Result<(), CommandError> {
+        let now = self.clock.now_ms();
+        let mut session = self.lock_session();
+        self.enforce(&mut session, now);
+        let secret = session
+            .password_for_copy(entry_id, now)
+            .map_err(CommandError::from_vault)?;
+        self.clipboard
+            .write_secret(secret.expose_secret())
+            .map_err(|_| CommandError::clipboard_failed())?;
+        session.note_clipboard_write(now);
+        Ok(())
+    }
+
+    pub fn generate_password(&self, options: PasswordOptions) -> Result<String, CommandError> {
+        let now = self.clock.now_ms();
+        let mut session = self.lock_session();
+        self.enforce(&mut session, now);
+        if !session.is_unlocked() {
+            return Err(CommandError::from_vault(VaultError::Locked));
+        }
+        let generated =
+            generate_password(&options, &mut OsRandom).map_err(CommandError::from_vault)?;
+        Ok(generated.expose_secret().to_string())
+    }
+
+    pub fn generate_passphrase(&self, words: usize) -> Result<String, CommandError> {
+        let now = self.clock.now_ms();
+        let mut session = self.lock_session();
+        self.enforce(&mut session, now);
+        if !session.is_unlocked() {
+            return Err(CommandError::from_vault(VaultError::Locked));
+        }
+        let generated =
+            generate_passphrase(words, &mut OsRandom).map_err(CommandError::from_vault)?;
+        Ok(generated.expose_secret().to_string())
+    }
+
+    pub fn copy_generated(&self, text: &str) -> Result<(), CommandError> {
+        let now = self.clock.now_ms();
+        let mut session = self.lock_session();
+        self.enforce(&mut session, now);
+        if !session.is_unlocked() {
+            return Err(CommandError::from_vault(VaultError::Locked));
+        }
+        let length = text.chars().count();
+        if length == 0 || length > 1024 {
+            return Err(CommandError::from_vault(VaultError::InvalidEntry(
+                "Teks yang disalin kosong atau terlalu panjang.".into(),
+            )));
+        }
+        self.clipboard
+            .write_secret(text)
+            .map_err(|_| CommandError::clipboard_failed())?;
+        session.note_clipboard_write(now);
+        Ok(())
+    }
+
     pub fn list_entries(&self) -> Result<Vec<EntryMeta>, CommandError> {
         let now = self.clock.now_ms();
         let mut session = self.lock_session();
@@ -341,6 +427,9 @@ impl VaultService {
         let now = self.clock.now_ms();
         let mut session = self.lock_session();
         self.enforce(&mut session, now);
+        if session.take_due_clipboard_clear(now) {
+            self.clipboard.clear();
+        }
     }
 
     fn enforce(&self, session: &mut Session, now: u64) {
@@ -404,14 +493,16 @@ mod tests {
     use std::collections::{HashMap, VecDeque};
     use std::fs;
     use std::path::PathBuf;
-    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
     use std::sync::{Arc, Mutex, MutexGuard};
 
     use base64::{Engine as _, engine::general_purpose::STANDARD};
     use serde_json::{Value, json};
     use tempfile::{TempDir, tempdir};
-    use vault_core::constants::{KDF_FLOOR_M_KIB, KDF_FLOOR_T};
+    use vault_core::PasswordOptions;
+    use vault_core::constants::{KDF_FLOOR_M_KIB, KDF_FLOOR_T, SYMBOLS};
     use vault_core::crypto::KdfCost;
+    use vault_core::eff_wordlist;
     use vault_core::envelope::Envelope;
     use vault_core::model::{EntryInput, EntryMeta};
 
@@ -544,16 +635,28 @@ mod tests {
     struct FakeClipboard {
         writes: Mutex<Vec<String>>,
         clears: Mutex<Vec<()>>,
+        fail_writes: AtomicBool,
     }
 
     impl FakeClipboard {
+        fn writes(&self) -> Vec<String> {
+            lock(&self.writes).clone()
+        }
+
         fn clears(&self) -> usize {
             lock(&self.clears).len()
+        }
+
+        fn set_fail_writes(&self, fail: bool) {
+            self.fail_writes.store(fail, Ordering::SeqCst);
         }
     }
 
     impl ClipboardWriter for FakeClipboard {
         fn write_secret(&self, text: &str) -> Result<(), ()> {
+            if self.fail_writes.load(Ordering::SeqCst) {
+                return Err(());
+            }
             lock(&self.writes).push(text.to_string());
             Ok(())
         }
@@ -630,6 +733,37 @@ mod tests {
         let error = result.expect_err("hasil seharusnya galat");
         assert_eq!(error.code, code);
         error
+    }
+
+    fn all_options(length: usize) -> PasswordOptions {
+        PasswordOptions {
+            length,
+            lowercase: true,
+            uppercase: true,
+            digits: true,
+            symbols: true,
+        }
+    }
+
+    fn passphrase_is_words(phrase: &str, count: usize, wordlist: &[&str]) -> bool {
+        if count == 0 {
+            return phrase.is_empty();
+        }
+        for word in wordlist {
+            let Some(rest) = phrase.strip_prefix(word) else {
+                continue;
+            };
+            if count == 1 {
+                if rest.is_empty() {
+                    return true;
+                }
+            } else if let Some(rest) = rest.strip_prefix('-') {
+                if passphrase_is_words(rest, count - 1, wordlist) {
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     #[test]
@@ -1373,5 +1507,425 @@ mod tests {
         assert_eq!(parsed, SecretField::Notes);
         let parsed: SecretField = serde_json::from_value(json!("password")).unwrap();
         assert_eq!(parsed, SecretField::Password);
+    }
+
+    #[test]
+    fn reveal_tanpa_izin_verification_required() {
+        let h = Harness::new();
+        h.create();
+        let meta = h.save_sample("Bank");
+
+        let error = expect_err(
+            h.service.reveal(&meta.id, SecretField::Password),
+            "VERIFICATION_REQUIRED",
+        );
+        assert_eq!(error.message, "Verifikasi sidik jari diperlukan.");
+        expect_err(
+            h.service.reveal(&meta.id, SecretField::Notes),
+            "VERIFICATION_REQUIRED",
+        );
+        expect_err(
+            h.service.reveal("tidak-ada", SecretField::Password),
+            "ENTRY_NOT_FOUND",
+        );
+    }
+
+    #[test]
+    fn reveal_setelah_verify_biometric_mengembalikan_password_dan_notes() {
+        let h = Harness::new();
+        h.create();
+        let meta = h.save_sample("Bank");
+        h.service.verify_biometric(&meta.id).unwrap();
+
+        assert_eq!(
+            h.service.reveal(&meta.id, SecretField::Password).unwrap(),
+            "sandi-rahasia"
+        );
+        assert_eq!(
+            h.service.reveal(&meta.id, SecretField::Notes).unwrap(),
+            "catatan"
+        );
+    }
+
+    #[test]
+    fn reveal_setelah_verify_master_password_mengembalikan_password_dan_notes() {
+        let h = Harness::new();
+        h.create();
+        let meta = h.save_sample("Bank");
+        expect_err(
+            h.service.verify_master_password(&meta.id, WRONG_MASTER),
+            "INVALID_CREDENTIALS",
+        );
+        expect_err(
+            h.service.reveal(&meta.id, SecretField::Password),
+            "VERIFICATION_REQUIRED",
+        );
+
+        h.service.verify_master_password(&meta.id, MASTER).unwrap();
+        assert_eq!(
+            h.service.reveal(&meta.id, SecretField::Password).unwrap(),
+            "sandi-rahasia"
+        );
+        assert_eq!(
+            h.service.reveal(&meta.id, SecretField::Notes).unwrap(),
+            "catatan"
+        );
+    }
+
+    #[test]
+    fn reveal_detik_ke_60_setelah_verifikasi_verification_required() {
+        let h = Harness::new();
+        h.create();
+        let meta = h.save_sample("Bank");
+        h.service.verify_biometric(&meta.id).unwrap();
+        h.clock.set(59_999);
+        assert_eq!(
+            h.service.reveal(&meta.id, SecretField::Password).unwrap(),
+            "sandi-rahasia"
+        );
+        h.clock.set(60_000);
+        let error = expect_err(
+            h.service.reveal(&meta.id, SecretField::Notes),
+            "VERIFICATION_REQUIRED",
+        );
+        assert_eq!(error.message, "Verifikasi sidik jari diperlukan.");
+    }
+
+    #[test]
+    fn reveal_berulang_tidak_memperpanjang_izin() {
+        let h = Harness::new();
+        h.create();
+        let meta = h.save_sample("Bank");
+        h.service.verify_biometric(&meta.id).unwrap();
+        h.clock.set(50_000);
+        assert_eq!(
+            h.service.reveal(&meta.id, SecretField::Password).unwrap(),
+            "sandi-rahasia"
+        );
+        h.clock.set(60_001);
+        expect_err(
+            h.service.reveal(&meta.id, SecretField::Password),
+            "VERIFICATION_REQUIRED",
+        );
+    }
+
+    #[test]
+    fn semua_metode_rahasia_saat_terkunci_locked_tanpa_menulis_papan_klip() {
+        let h = Harness::new();
+        h.create();
+        let meta = h.save_sample("Bank");
+        h.service.lock().unwrap();
+
+        let error = expect_err(
+            h.service.reveal(&meta.id, SecretField::Password),
+            "LOCKED",
+        );
+        assert_eq!(error.message, "Brankas terkunci.");
+        expect_err(
+            h.service.reveal(&meta.id, SecretField::Notes),
+            "LOCKED",
+        );
+        expect_err(h.service.copy_username(&meta.id), "LOCKED");
+        expect_err(h.service.copy_password(&meta.id), "LOCKED");
+        expect_err(h.service.generate_password(all_options(20)), "LOCKED");
+        expect_err(h.service.generate_passphrase(6), "LOCKED");
+        expect_err(h.service.copy_generated("abc"), "LOCKED");
+        expect_err(h.service.copy_generated(""), "LOCKED");
+        assert!(h.clip.writes().is_empty());
+        assert_eq!(h.clip.clears(), 0);
+    }
+
+    #[test]
+    fn perintah_rahasia_setelah_kunci_idle_locked_tanpa_menulis_papan_klip() {
+        let h = Harness::new();
+        h.create();
+        let meta = h.save_sample("Bank");
+        h.clock.set(120_000);
+
+        expect_err(
+            h.service.reveal(&meta.id, SecretField::Password),
+            "LOCKED",
+        );
+        expect_err(h.service.copy_username(&meta.id), "LOCKED");
+        expect_err(h.service.copy_password(&meta.id), "LOCKED");
+        expect_err(h.service.copy_generated("abc"), "LOCKED");
+        expect_err(h.service.generate_password(all_options(20)), "LOCKED");
+        expect_err(h.service.generate_passphrase(6), "LOCKED");
+        assert!(h.clip.writes().is_empty());
+        assert_eq!(h.clip.clears(), 0);
+    }
+
+    #[test]
+    fn copy_username_tanpa_izin_menulis_nama_pengguna_sekali() {
+        let h = Harness::new();
+        h.create();
+        let meta = h.save_sample("Bank");
+
+        h.service.copy_username(&meta.id).unwrap();
+        assert_eq!(h.clip.writes(), vec!["budi".to_string()]);
+        assert_eq!(h.clip.clears(), 0);
+    }
+
+    #[test]
+    fn copy_password_tanpa_izin_verification_required_tanpa_menulis() {
+        let h = Harness::new();
+        h.create();
+        let meta = h.save_sample("Bank");
+
+        let error = expect_err(h.service.copy_password(&meta.id), "VERIFICATION_REQUIRED");
+        assert_eq!(error.message, "Verifikasi sidik jari diperlukan.");
+        assert!(h.clip.writes().is_empty());
+        assert_eq!(h.clip.clears(), 0);
+    }
+
+    #[test]
+    fn copy_password_dengan_izin_menulis_kata_sandi_sekali_dan_hasil_unit() {
+        let h = Harness::new();
+        h.create();
+        let meta = h.save_sample("Bank");
+        h.service.verify_biometric(&meta.id).unwrap();
+
+        let output: () = h.service.copy_password(&meta.id).unwrap();
+        assert_eq!(output, ());
+        assert_eq!(h.clip.writes(), vec!["sandi-rahasia".to_string()]);
+        assert_eq!(h.clip.clears(), 0);
+    }
+
+    #[test]
+    fn copy_username_write_secret_gagal_clipboard_failed_tanpa_sewa() {
+        let h = Harness::new();
+        h.create();
+        let meta = h.save_sample("Bank");
+        h.clip.set_fail_writes(true);
+
+        let error = expect_err(h.service.copy_username(&meta.id), "CLIPBOARD_FAILED");
+        assert_eq!(error.message, "Gagal menulis ke papan klip.");
+        assert!(h.clip.writes().is_empty());
+        h.clock.set(20_000);
+        h.service.housekeeping();
+        assert_eq!(h.clip.clears(), 0);
+        assert!(h.service.status().unlocked);
+    }
+
+    #[test]
+    fn copy_password_write_secret_gagal_clipboard_failed_tanpa_sewa() {
+        let h = Harness::new();
+        h.create();
+        let meta = h.save_sample("Bank");
+        h.service.verify_biometric(&meta.id).unwrap();
+        h.clip.set_fail_writes(true);
+
+        let error = expect_err(h.service.copy_password(&meta.id), "CLIPBOARD_FAILED");
+        assert_eq!(error.message, "Gagal menulis ke papan klip.");
+        assert!(h.clip.writes().is_empty());
+        h.clock.set(20_000);
+        h.service.housekeeping();
+        assert_eq!(h.clip.clears(), 0);
+        assert!(h.service.status().unlocked);
+    }
+
+    #[test]
+    fn copy_generated_write_secret_gagal_clipboard_failed_tanpa_sewa() {
+        let h = Harness::new();
+        h.create();
+        h.clip.set_fail_writes(true);
+
+        let error = expect_err(h.service.copy_generated("abc"), "CLIPBOARD_FAILED");
+        assert_eq!(error.message, "Gagal menulis ke papan klip.");
+        assert!(h.clip.writes().is_empty());
+        h.clock.set(20_000);
+        h.service.housekeeping();
+        assert_eq!(h.clip.clears(), 0);
+        assert!(h.service.status().unlocked);
+    }
+
+    #[test]
+    fn salin_sukses_sewa_20_detik_dibersihkan_sekali_oleh_housekeeping() {
+        let h = Harness::new();
+        h.create();
+        let meta = h.save_sample("Bank");
+        h.service.copy_username(&meta.id).unwrap();
+
+        h.clock.set(19_999);
+        h.service.housekeeping();
+        assert_eq!(h.clip.clears(), 0);
+        h.clock.set(20_000);
+        h.service.housekeeping();
+        assert_eq!(h.clip.clears(), 1);
+        h.clock.set(40_000);
+        h.service.housekeeping();
+        assert_eq!(h.clip.clears(), 1);
+        assert!(h.service.status().unlocked);
+    }
+
+    #[test]
+    fn salin_kedua_di_detik_ke_5_menggeser_sewa_ke_detik_ke_25() {
+        let h = Harness::new();
+        h.create();
+        let meta = h.save_sample("Bank");
+        h.service.copy_username(&meta.id).unwrap();
+        h.clock.set(5_000);
+        h.service.copy_username(&meta.id).unwrap();
+
+        h.clock.set(20_000);
+        h.service.housekeeping();
+        assert_eq!(h.clip.clears(), 0);
+        h.clock.set(25_000);
+        h.service.housekeeping();
+        assert_eq!(h.clip.clears(), 1);
+        h.clock.set(45_000);
+        h.service.housekeeping();
+        assert_eq!(h.clip.clears(), 1);
+    }
+
+    #[test]
+    fn salin_lalu_lock_clear_sekali() {
+        let h = Harness::new();
+        h.create();
+        let meta = h.save_sample("Bank");
+        h.service.copy_username(&meta.id).unwrap();
+
+        h.service.lock().unwrap();
+        assert_eq!(h.clip.clears(), 1);
+        assert!(!h.service.status().unlocked);
+        h.service.lock().unwrap();
+        assert_eq!(h.clip.clears(), 1);
+    }
+
+    #[test]
+    fn salin_lalu_latar_30_detik_kembali_terkunci_dan_clear() {
+        let h = Harness::new();
+        h.create();
+        let meta = h.save_sample("Bank");
+        h.service.copy_username(&meta.id).unwrap();
+
+        h.service.on_background();
+        h.clock.set(30_000);
+        h.service.on_foreground();
+        assert_eq!(h.clip.clears(), 1);
+        assert!(!h.service.status().unlocked);
+        assert_eq!(h.clip.clears(), 1);
+    }
+
+    #[test]
+    fn latar_29_999_detik_tetap_terbuka_tapi_reveal_perlu_verifikasi_dan_housekeeping_clear() {
+        let h = Harness::new();
+        h.create();
+        let meta = h.save_sample("Bank");
+        h.service.verify_biometric(&meta.id).unwrap();
+        h.service.copy_username(&meta.id).unwrap();
+
+        h.service.on_background();
+        h.clock.set(29_999);
+        h.service.on_foreground();
+        assert!(h.service.status().unlocked);
+        let error = expect_err(
+            h.service.reveal(&meta.id, SecretField::Password),
+            "VERIFICATION_REQUIRED",
+        );
+        assert_eq!(error.message, "Verifikasi sidik jari diperlukan.");
+        assert_eq!(h.clip.clears(), 0);
+
+        h.clock.set(50_000);
+        h.service.housekeeping();
+        assert_eq!(h.clip.clears(), 1);
+        assert!(h.service.status().unlocked);
+    }
+
+    #[test]
+    fn housekeeping_saat_kunci_idle_dengan_sewa_clear_sekali() {
+        let h = Harness::new();
+        h.create();
+        let meta = h.save_sample("Bank");
+        h.clock.set(100_000);
+        h.service.copy_username(&meta.id).unwrap();
+
+        h.clock.set(220_000);
+        h.service.housekeeping();
+        assert_eq!(h.clip.clears(), 1);
+        assert!(!h.service.status().unlocked);
+    }
+
+    #[test]
+    fn generate_password_20_semua_kelas_panjang_dan_himpunan_karakter() {
+        let h = Harness::new();
+        h.create();
+        let password = h.service.generate_password(all_options(20)).unwrap();
+        assert_eq!(password.chars().count(), 20);
+        let allowed =
+            format!("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789{SYMBOLS}");
+        assert!(password.chars().all(|c| allowed.contains(c)));
+        assert!(password.chars().any(|c| c.is_ascii_lowercase()));
+        assert!(password.chars().any(|c| c.is_ascii_uppercase()));
+        assert!(password.chars().any(|c| c.is_ascii_digit()));
+        assert!(password.chars().any(|c| SYMBOLS.contains(c)));
+    }
+
+    #[test]
+    fn generate_password_panjang_11_invalid_entry() {
+        let h = Harness::new();
+        h.create();
+        let error = expect_err(h.service.generate_password(all_options(11)), "INVALID_ENTRY");
+        assert_eq!(error.message, "Panjang kata sandi harus 12–128 karakter.");
+    }
+
+    #[test]
+    fn generate_passphrase_6_enam_kata_dipisah_tanda_hubung() {
+        let h = Harness::new();
+        h.create();
+        let phrase = h.service.generate_passphrase(6).unwrap();
+        assert!(passphrase_is_words(&phrase, 6, eff_wordlist()));
+        assert!(phrase.chars().all(|c| c.is_ascii_lowercase() || c == '-'));
+    }
+
+    #[test]
+    fn generate_passphrase_3_invalid_entry() {
+        let h = Harness::new();
+        h.create();
+        let error = expect_err(h.service.generate_passphrase(3), "INVALID_ENTRY");
+        assert_eq!(error.message, "Jumlah kata harus 4–12.");
+    }
+
+    #[test]
+    fn copy_generated_abc_menulis_dan_dibersihkan_di_20_detik() {
+        let h = Harness::new();
+        h.create();
+        h.service.copy_generated("abc").unwrap();
+        assert_eq!(h.clip.writes(), vec!["abc".to_string()]);
+
+        h.clock.set(19_999);
+        h.service.housekeeping();
+        assert_eq!(h.clip.clears(), 0);
+        h.clock.set(20_000);
+        h.service.housekeeping();
+        assert_eq!(h.clip.clears(), 1);
+    }
+
+    #[test]
+    fn copy_generated_kosong_invalid_entry_tanpa_menulis() {
+        let h = Harness::new();
+        h.create();
+        let error = expect_err(h.service.copy_generated(""), "INVALID_ENTRY");
+        assert_eq!(error.message, "Teks yang disalin kosong atau terlalu panjang.");
+        assert!(h.clip.writes().is_empty());
+        assert_eq!(h.clip.clears(), 0);
+    }
+
+    #[test]
+    fn copy_generated_batas_1024_karakter_unicode() {
+        let h = Harness::new();
+        h.create();
+        let maximum = "é".repeat(1024);
+        h.service.copy_generated(&maximum).unwrap();
+        assert_eq!(h.clip.writes(), vec![maximum]);
+
+        let too_long = "é".repeat(1025);
+        let error = expect_err(h.service.copy_generated(&too_long), "INVALID_ENTRY");
+        assert_eq!(error.message, "Teks yang disalin kosong atau terlalu panjang.");
+        assert_eq!(h.clip.writes().len(), 1);
+
+        h.clock.set(20_000);
+        h.service.housekeeping();
+        assert_eq!(h.clip.clears(), 1);
     }
 }
