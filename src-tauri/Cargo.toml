@@ -24,3 +24,8 @@ zeroize = { version = "1", features = ["derive"] }
 
 [dev-dependencies]
 tempfile = "3"
+
+# Plugin dan crate kripto di atas sudah disiapkan untuk modul layanan
+# yang menyusul; belum ada yang memakainya langsung di crate ini.
+[lints.cargo]
+unused_dependencies = "allow"

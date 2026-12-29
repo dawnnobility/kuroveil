@@ -53,8 +53,8 @@ pub fn load_candidates(dir: &Path) -> Vec<LoadedEnvelope> {
 }
 
 pub fn save_envelope(dir: &Path, envelope: &Envelope) -> Result<(), VaultError> {
-    let json = envelope.to_json().map_err(|_| VaultError::StorageFailed)?;
     fs::create_dir_all(dir).map_err(|_| VaultError::StorageFailed)?;
+    let json = envelope.to_json().map_err(|_| VaultError::StorageFailed)?;
 
     let primary = dir.join(PRIMARY_FILE);
     let tmp = dir.join(PRIMARY_TMP);
