@@ -1,6 +1,17 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
-    <!-- Base application theme. -->
-    <style name="Theme.kuroveil" parent="Theme.Material3.DayNight.NoActionBar">
-        <!-- Customize your theme here. -->
+    <!-- Dasar gelap tetap, tidak ikut tema terang perangkat. -->
+    <style name="Theme.kuroveil" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="android:windowBackground">@color/kv_ink</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar" tools:targetApi="27">false</item>
+    </style>
+
+    <!-- Tema jendela peluncuran: segel Kuroveil di atas beludru gelap. -->
+    <style name="Theme.kuroveil.Launch" parent="Theme.kuroveil">
+        <item name="android:windowBackground">@drawable/launch_screen</item>
+        <item name="android:windowSplashScreenBackground" tools:targetApi="31">@color/kv_ink</item>
+        <item name="android:windowSplashScreenAnimatedIcon" tools:targetApi="31">@mipmap/ic_launcher</item>
     </style>
 </resources>
