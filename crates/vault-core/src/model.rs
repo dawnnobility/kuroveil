@@ -373,6 +373,22 @@ impl Vault {
         Ok(meta)
     }
 
+    pub fn set_favorite(
+        &mut self,
+        id: &str,
+        favorite: bool,
+        now_ms: u64,
+    ) -> Result<EntryMeta, VaultError> {
+        let entry = self
+            .entries
+            .iter_mut()
+            .find(|entry| entry.id == id)
+            .ok_or(VaultError::EntryNotFound)?;
+        entry.favorite = favorite;
+        entry.updated_at = Some(now_ms);
+        Ok(entry.meta())
+    }
+
     pub fn remove(&mut self, id: &str) -> Result<(), VaultError> {
         let index = self
             .entries
@@ -1098,6 +1114,25 @@ mod tests {
             URL_ERR,
         );
         assert_eq!(vault, before);
+    }
+
+    #[test]
+    fn set_favorite_mengubah_favorit_dan_waktu_tanpa_menggeser_sandi() {
+        let mut vault = Vault::empty();
+        let meta = vault
+            .upsert(input(None, "Bank", "budi", "rahasia", ""), 1_000, &mut id_rng(1))
+            .unwrap();
+        let updated = vault.set_favorite(&meta.id, true, 2_000).unwrap();
+        assert!(updated.favorite);
+        assert_eq!(updated.updated_at, Some(2_000));
+        let saved = vault.entry(&meta.id).unwrap();
+        assert!(saved.favorite);
+        assert_eq!(saved.updated_at, Some(2_000));
+        assert_eq!(saved.password_changed_at, Some(1_000));
+        assert!(matches!(
+            vault.set_favorite("tidak-ada", true, 3_000),
+            Err(VaultError::EntryNotFound)
+        ));
     }
 
     #[test]

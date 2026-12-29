@@ -193,6 +193,12 @@ const callCases: CallCase[] = [
     run: (client) => client.saveEntry(sampleInput),
   },
   {
+    name: "setFavorite",
+    command: "entry_set_favorite",
+    args: { entryId: "entri-1", favorite: true },
+    run: (client) => client.setFavorite("entri-1", true),
+  },
+  {
     name: "deleteEntry",
     command: "entry_delete",
     args: { entryId: "entri-1" },
@@ -275,9 +281,9 @@ const callCases: CallCase[] = [
 ];
 
 describe("createTauriApi", () => {
-  it("memetakan 30 metode ke nama perintah dan argumen camelCase", async () => {
-    expect(callCases).toHaveLength(30);
-    expect(new Set(callCases.map((c) => c.name)).size).toBe(30);
+  it("memetakan 31 metode ke nama perintah dan argumen camelCase", async () => {
+    expect(callCases).toHaveLength(31);
+    expect(new Set(callCases.map((c) => c.name)).size).toBe(31);
 
     for (const testCase of callCases) {
       const { fakeInvoke, tauri } = fakeTauri();
@@ -395,7 +401,7 @@ describe("createTauriApi", () => {
     expect(error.message).toBe("Terjadi kesalahan internal.");
   });
 
-  it("semua 30 metode membungkus penolakan menjadi ApiError", async () => {
+  it("semua 31 metode membungkus penolakan menjadi ApiError", async () => {
     for (const testCase of callCases) {
       const { fakeInvoke, tauri } = fakeTauri();
       fakeInvoke.mockRejectedValueOnce({

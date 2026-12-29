@@ -484,7 +484,93 @@ describe("kunci otomatis di pengaturan", () => {
   });
 });
 
+describe("favorit kapan saja", () => {
+  it("mengubah favorit dari detail tanpa verifikasi lalu memuat ulang daftar", async () => {
+    let favorite = false;
+    mocks.listEntries.mockImplementation(async () => [
+      { ...ENTRY, favorite },
+    ]);
+    mocks.setFavorite.mockImplementation(async (id, next) => {
+      favorite = next;
+      return { ...ENTRY, id, favorite: next };
+    });
+    const user = userEvent.setup();
+    render(<VaultScreen />);
+    await screen.findByText("Bank");
+
+    const kartu = screen.getByTestId("kartu-entri");
+    await user.click(within(kartu).getAllByRole("button")[0]);
+    const tombol = await screen.findByTestId("tombol-favorit-detail");
+    expect(tombol).toHaveTextContent("Jadikan favorit");
+    expect(tombol).toHaveAttribute("aria-pressed", "false");
+
+    await user.click(tombol);
+    await waitFor(() =>
+      expect(mocks.setFavorite).toHaveBeenCalledWith("e1", true),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("tombol-favorit-detail")).toHaveTextContent(
+        "Hapus dari favorit",
+      ),
+    );
+    expect(screen.getByTestId("tombol-favorit-detail")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(useVault.getState().toast?.message).toBe(
+      "Ditandai sebagai favorit.",
+    );
+    expect(mocks.verifyBiometric).not.toHaveBeenCalled();
+    expect(mocks.reveal).not.toHaveBeenCalled();
+    await waitFor(() =>
+      expect(mocks.listEntries).toHaveBeenLastCalledWith("all", "titleAsc"),
+    );
+
+    await user.click(screen.getByTestId("tombol-favorit-detail"));
+    await waitFor(() =>
+      expect(mocks.setFavorite).toHaveBeenLastCalledWith("e1", false),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("tombol-favorit-detail")).toHaveTextContent(
+        "Jadikan favorit",
+      ),
+    );
+    expect(useVault.getState().toast?.message).toBe("Dihapus dari favorit.");
+  });
+});
+
 describe("saring dan urutkan daftar", () => {
+  it("tidak menampilkan indikator memuat saat mengganti saringan", async () => {
+    let selesai!: (entries: EntryMeta[]) => void;
+    mocks.listEntries.mockResolvedValueOnce([ENTRY]);
+    render(<VaultScreen />);
+    await screen.findByText("Bank");
+    mocks.listEntries.mockImplementationOnce(
+      () =>
+        new Promise<EntryMeta[]>((resolve) => {
+          selesai = resolve;
+        }),
+    );
+
+    fireEvent.click(screen.getByTestId("saring-favorite"));
+    await waitFor(() =>
+      expect(mocks.listEntries).toHaveBeenLastCalledWith(
+        "favorite",
+        "titleAsc",
+      ),
+    );
+    expect(useVault.getState().entriesLoading).toBe(false);
+    expect(screen.queryByText("Memuat…")).not.toBeInTheDocument();
+    expect(screen.getByText("Bank")).toBeInTheDocument();
+
+    await act(async () => {
+      selesai([]);
+    });
+    expect(
+      await screen.findByText("Belum ada entri favorit."),
+    ).toBeInTheDocument();
+  });
+
   it("mengirim saringan dan urutan ke daftar entri", async () => {
     mocks.listEntries.mockResolvedValue([ENTRY]);
     render(<VaultScreen />);

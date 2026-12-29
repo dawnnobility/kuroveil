@@ -176,12 +176,12 @@ export function VaultScreen() {
 
   function handleFilterChange(filter: EntryFilter) {
     setEntryFilter(filter);
-    void reloadEntries();
+    void reloadEntries({ silent: true });
   }
 
   function handleSortChange(sort: EntrySort) {
     setEntrySort(sort);
-    void reloadEntries();
+    void reloadEntries({ silent: true });
   }
 
   function handleOpenFromHealth(id: string) {
@@ -207,7 +207,12 @@ export function VaultScreen() {
     setSelectedFallback(meta);
     setSelectedId(meta.id);
     showToast(wasEdit ? t.vault.toastUpdated : t.vault.toastSaved);
-    void reloadEntries();
+    void reloadEntries({ silent: true });
+  }
+
+  function handleFavoriteChange(meta: EntryMeta) {
+    setSelectedFallback(meta);
+    void reloadEntries({ silent: true });
   }
 
   async function executeDelete(entry: EntryMeta) {
@@ -224,7 +229,7 @@ export function VaultScreen() {
       setSelectedId(null);
       setDeleteTarget(null);
       setVerifyDelete(null);
-      void reloadEntries();
+      void reloadEntries({ silent: true });
       return;
     }
     if (result.verificationRequired) {
@@ -547,6 +552,7 @@ export function VaultScreen() {
             onClose={handleCloseDetail}
             onEdit={(entry) => setVerifyEdit(entry)}
             onDelete={(entry) => setDeleteTarget(entry)}
+            onFavoriteChange={handleFavoriteChange}
           />
         </div>
       )}

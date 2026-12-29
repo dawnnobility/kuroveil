@@ -1,10 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, Copy, Link2, ShieldCheck, Star, StickyNote } from "lucide-react";
-import { motion } from "motion/react";
 import { api, normalizeError } from "../lib/api";
 import type { EntryMeta } from "../lib/types";
 import { useI18n } from "../lib/useI18n";
-import { useMotionReduced } from "../store/usePrefs";
 import { useVault } from "../store/useVault";
 
 const COPY_FEEDBACK_MS = 1500;
@@ -28,7 +26,6 @@ function urlLabel(url: string): string {
 
 export function EntryCard({ entry, index, onOpen }: EntryCardProps) {
   const { t } = useI18n();
-  const reducedMotion = useMotionReduced();
   const showToast = useVault((state) => state.showToast);
   const handleLocked = useVault((state) => state.handleLocked);
   const [copied, setCopied] = useState<CopyKind | null>(null);
@@ -84,22 +81,10 @@ export function EntryCard({ entry, index, onOpen }: EntryCardProps) {
     }
   }
 
-  const initial = reducedMotion ? { opacity: 0 } : { opacity: 0, y: 8 };
-  const animate = reducedMotion ? { opacity: 1 } : { opacity: 1, y: 0 };
-  const transition = reducedMotion
-    ? { duration: 0.24, delay: 0 }
-    : { duration: 0.24, delay: Math.min(index, 8) * 0.024 };
-
   const hasUrl = entry.url !== "";
 
   return (
-    <motion.li
-      data-testid="kartu-entri"
-      initial={initial}
-      animate={animate}
-      transition={transition}
-      className="kv-entry"
-    >
+    <li data-testid="kartu-entri" className="kv-entry">
       <span aria-hidden="true" className="kv-index">
         {String(index + 1).padStart(2, "0")}
       </span>
@@ -192,6 +177,6 @@ export function EntryCard({ entry, index, onOpen }: EntryCardProps) {
           <Copy key="copy" aria-hidden="true" className="size-4" />
         )}
       </button>
-    </motion.li>
+    </li>
   );
 }

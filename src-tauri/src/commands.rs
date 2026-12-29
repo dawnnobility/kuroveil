@@ -199,6 +199,16 @@ pub async fn entry_delete(
 }
 
 #[tauri::command]
+pub async fn entry_set_favorite(
+    service: State<'_, Arc<VaultService>>,
+    entry_id: String,
+    favorite: bool,
+) -> Result<EntryMeta, CommandError> {
+    let service = Arc::clone(service.inner());
+    run_blocking(move || service.set_favorite(&entry_id, favorite)).await
+}
+
+#[tauri::command]
 pub async fn generator_password(
     service: State<'_, Arc<VaultService>>,
     options: PasswordOptions,

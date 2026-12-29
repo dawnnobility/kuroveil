@@ -109,6 +109,7 @@ export interface VaultApi {
   copyPassword(entryId: string): Promise<void>;
   copyUrl(entryId: string): Promise<void>;
   saveEntry(input: EntryInput): Promise<EntryMeta>;
+  setFavorite(entryId: string, favorite: boolean): Promise<EntryMeta>;
   deleteEntry(entryId: string): Promise<void>;
   generatePassword(options: PasswordOptions): Promise<string>;
   generatePassphrase(words: number): Promise<string>;
@@ -163,6 +164,8 @@ export function createTauriApi(invokeFn: typeof invoke = invoke): VaultApi {
     copyPassword: (entryId) => call("entry_copy_password", { entryId }),
     copyUrl: (entryId) => call("entry_copy_url", { entryId }),
     saveEntry: (input) => call("entry_save", { input }),
+    setFavorite: (entryId, favorite) =>
+      call("entry_set_favorite", { entryId, favorite }),
     deleteEntry: (entryId) => call("entry_delete", { entryId }),
     generatePassword: (options) => call("generator_password", { options }),
     generatePassphrase: (words) => call("generator_passphrase", { words }),

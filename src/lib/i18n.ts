@@ -111,6 +111,10 @@ const id = {
     totpCopyAria: "Salin kode 2FA",
     totpCopied: "Kode 2FA disalin. Papan klip dikosongkan dalam 20 detik.",
     totpSeconds: (seconds: number) => `${seconds} dtk`,
+    favoriteAdd: "Jadikan favorit",
+    favoriteRemove: "Hapus dari favorit",
+    favoriteAdded: "Ditandai sebagai favorit.",
+    favoriteRemoved: "Dihapus dari favorit.",
   },
   entryForm: {
     eyebrowEdit: "Perbarui rahasia",
@@ -431,6 +435,10 @@ const en: Messages = {
     totpCopyAria: "Copy 2FA code",
     totpCopied: "2FA code copied. Clipboard clears in 20 seconds.",
     totpSeconds: (seconds: number) => `${seconds}s`,
+    favoriteAdd: "Add to favorites",
+    favoriteRemove: "Remove from favorites",
+    favoriteAdded: "Marked as favorite.",
+    favoriteRemoved: "Removed from favorites.",
   },
   entryForm: {
     eyebrowEdit: "Update secret",

@@ -31,7 +31,7 @@ export interface VaultState {
   handleLocked: (biometricUnlock?: boolean) => void;
   handleRestored: (status: StatusView) => void;
   clearError: () => void;
-  reloadEntries: () => Promise<void>;
+  reloadEntries: (options?: { silent?: boolean }) => Promise<void>;
   setQuery: (q: string) => Promise<void>;
   showToast: (message: string) => void;
   clearToast: (id: number) => void;
@@ -220,11 +220,14 @@ export const useVault = create<VaultState>((set, get) => {
       set({ error: null });
     },
 
-    reloadEntries: async () => {
+    reloadEntries: async (options) => {
       if (get().phase !== "unlocked") return;
+      const silent = options?.silent === true;
       entriesGeneration += 1;
       const generation = entriesGeneration;
-      set({ entriesLoading: true });
+      if (!silent) {
+        set({ entriesLoading: true });
+      }
       try {
         const q = get().query;
         const { entryFilter, entrySort } = usePrefs.getState();

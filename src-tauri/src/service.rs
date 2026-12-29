@@ -528,6 +528,27 @@ impl VaultService {
         Ok(meta)
     }
 
+    pub fn set_favorite(
+        &self,
+        entry_id: &str,
+        favorite: bool,
+    ) -> Result<EntryMeta, CommandError> {
+        let now = self.clock.now_ms();
+        let mut session = self.lock_session();
+        self.enforce(&mut session, now);
+        let (staged, meta) = session
+            .stage_favorite(entry_id, favorite, now)
+            .map_err(CommandError::from_vault)?;
+        let sealed = session
+            .seal_staged(&staged, now, &mut OsRandom)
+            .map_err(CommandError::from_vault)?;
+        save_envelope(&self.dir, &sealed).map_err(CommandError::from_vault)?;
+        session
+            .commit_staged(staged, sealed, now)
+            .map_err(CommandError::from_vault)?;
+        Ok(meta)
+    }
+
     pub fn delete_entry(&self, entry_id: &str) -> Result<(), CommandError> {
         let now = self.clock.now_ms();
         let mut session = self.lock_session();
@@ -1572,6 +1593,32 @@ mod tests {
         assert_eq!(reopened.len(), 2);
         assert!(reopened.iter().any(|meta| meta.id == first.id));
         assert!(reopened.iter().any(|meta| meta.id == second.id));
+    }
+
+    #[test]
+    fn favorit_bisa_diubah_tanpa_verifikasi_dan_tersimpan() {
+        let h = Harness::new();
+        h.create();
+        let meta = h.save_sample("Bank");
+        assert!(!meta.favorite);
+
+        let updated = h.service.set_favorite(&meta.id, true).unwrap();
+        assert!(updated.favorite);
+        assert_eq!(
+            h.service.list_entries(EntryFilter::Favorite, EntrySort::TitleAsc).unwrap()[0].id,
+            meta.id
+        );
+        expect_err(h.service.set_favorite("tidak-ada", true), "ENTRY_NOT_FOUND");
+
+        h.service.lock().unwrap();
+        h.service.unlock(MASTER).unwrap();
+        let listed = h.service.list_entries(EntryFilter::Favorite, EntrySort::TitleAsc).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, meta.id);
+
+        let updated = h.service.set_favorite(&meta.id, false).unwrap();
+        assert!(!updated.favorite);
+        assert!(h.service.list_entries(EntryFilter::Favorite, EntrySort::TitleAsc).unwrap().is_empty());
     }
 
     #[test]

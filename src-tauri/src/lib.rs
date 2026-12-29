@@ -90,6 +90,7 @@ pub fn run() {
             commands::entry_copy_password,
             commands::entry_copy_url,
             commands::entry_save,
+            commands::entry_set_favorite,
             commands::entry_delete,
             commands::generator_password,
             commands::generator_passphrase,

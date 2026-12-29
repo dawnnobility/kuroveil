@@ -425,6 +425,23 @@ impl Session {
         Ok((staged, meta))
     }
 
+    pub fn stage_favorite(
+        &mut self,
+        id: &str,
+        favorite: bool,
+        now_ms: u64,
+    ) -> Result<(Vault, EntryMeta), VaultError> {
+        self.require_unlocked(now_ms)?;
+        let mut staged = self
+            .vault
+            .as_ref()
+            .ok_or(VaultError::Locked)?
+            .clone();
+        let meta = staged.set_favorite(id, favorite, now_ms)?;
+        self.touch_activity(now_ms);
+        Ok((staged, meta))
+    }
+
     pub fn stage_delete(&mut self, id: &str, now_ms: u64) -> Result<Vault, VaultError> {
         self.require_unlocked(now_ms)?;
         {

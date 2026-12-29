@@ -44,6 +44,7 @@ export interface EntryDetailProps {
   onClose: () => void;
   onEdit?: (entry: EntryMeta) => void;
   onDelete?: (entry: EntryMeta) => void;
+  onFavoriteChange?: (meta: EntryMeta) => void;
 }
 
 export function EntryDetail({
@@ -51,6 +52,7 @@ export function EntryDetail({
   onClose,
   onEdit,
   onDelete,
+  onFavoriteChange,
 }: EntryDetailProps) {
   const { t } = useI18n();
   const reducedMotion = useMotionReduced();
@@ -67,6 +69,7 @@ export function EntryDetail({
   const [urlCopied, setUrlCopied] = useState(false);
   const [passwordCopied, setPasswordCopied] = useState(false);
   const [totpCopied, setTotpCopied] = useState(false);
+  const [favoriteSaving, setFavoriteSaving] = useState(false);
 
   const backRef = useRef<HTMLButtonElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
@@ -78,6 +81,7 @@ export function EntryDetail({
   const copyPasswordTimerRef = useRef<number | null>(null);
   const copyTotpTimerRef = useRef<number | null>(null);
   const busyActionsRef = useRef(0);
+  const favoriteSavingRef = useRef(false);
   const currentEntryIdRef = useRef(entry.id);
   const mountedRef = useRef(true);
   const generationRef = useRef(0);
@@ -136,6 +140,8 @@ export function EntryDetail({
     setUrlCopied(false);
     setPasswordCopied(false);
     setTotpCopied(false);
+    favoriteSavingRef.current = false;
+    setFavoriteSaving(false);
     pendingActionRef.current = null;
     clearTimer(passwordTimerRef);
     clearTimer(notesTimerRef);
@@ -424,6 +430,42 @@ export function EntryDetail({
       handleSecretError(result.error);
     } finally {
       busyActionsRef.current -= 1;
+    }
+  }
+
+  async function handleToggleFavorite() {
+    if (favoriteSavingRef.current) return;
+    const entryId = entry.id;
+    favoriteSavingRef.current = true;
+    setFavoriteSaving(true);
+    try {
+      const meta = await api.setFavorite(entryId, !entry.favorite);
+      if (!mountedRef.current || currentEntryIdRef.current !== entryId) {
+        return;
+      }
+      showToast(
+        meta.favorite
+          ? t.entryDetail.favoriteAdded
+          : t.entryDetail.favoriteRemoved,
+      );
+      onFavoriteChange?.(meta);
+    } catch (err) {
+      if (!mountedRef.current || currentEntryIdRef.current !== entryId) {
+        return;
+      }
+      const normalized = normalizeError(err);
+      if (normalized.code === "LOCKED") {
+        handleLocked();
+        return;
+      }
+      showToast(normalized.message);
+    } finally {
+      if (currentEntryIdRef.current === entryId) {
+        favoriteSavingRef.current = false;
+        if (mountedRef.current) {
+          setFavoriteSaving(false);
+        }
+      }
     }
   }
 
@@ -787,8 +829,32 @@ export function EntryDetail({
             </section>
           )}
 
-          {(onEdit || onDelete) && (
+          {(onEdit || onDelete || onFavoriteChange) && (
             <div className="flex flex-wrap items-center gap-2 border-t border-kv-line pt-4">
+              {onFavoriteChange && (
+                <button
+                  type="button"
+                  data-testid="tombol-favorit-detail"
+                  aria-pressed={entry.favorite}
+                  aria-busy={favoriteSaving ? true : undefined}
+                  disabled={favoriteSaving}
+                  onClick={() => void handleToggleFavorite()}
+                  className={`kv-btn kv-btn-secondary min-h-11 flex-1 px-4 sm:flex-none ${
+                    entry.favorite
+                      ? "border-kv-amber/60 text-kv-amber hover:border-kv-amber hover:text-kv-amber"
+                      : ""
+                  }`}
+                >
+                  <Star
+                    aria-hidden="true"
+                    strokeWidth={1.75}
+                    className={`size-4 ${entry.favorite ? "fill-current" : ""}`}
+                  />
+                  {entry.favorite
+                    ? t.entryDetail.favoriteRemove
+                    : t.entryDetail.favoriteAdd}
+                </button>
+              )}
               {onEdit && (
                 <button
                   type="button"
