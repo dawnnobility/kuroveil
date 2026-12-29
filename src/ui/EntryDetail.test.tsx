@@ -302,8 +302,8 @@ describe("EntryDetail", () => {
     const notesRegion = screen.getByRole("region", { name: "Catatan" });
     expect(within(notesRegion).getByText(MASK)).toBeInTheDocument();
     expect(
-      within(notesRegion).queryByRole("button", { name: /Salin/ }),
-    ).not.toBeInTheDocument();
+      within(notesRegion).getByRole("button", { name: "Salin Catatan" }),
+    ).toBeInTheDocument();
 
     await user.click(
       within(notesRegion).getByRole("button", { name: "Tampilkan" }),
@@ -393,28 +393,28 @@ describe("EntryDetail", () => {
     expect(screen.queryByTestId("lembar-verifikasi")).not.toBeInTheDocument();
   });
 
-  it("menyalin kata sandi lewat api.copyPassword tanpa reveal dan menampilkan toast", async () => {
+  it("menyalin kata sandi lewat api.copySecret tanpa reveal dan menampilkan toast", async () => {
     const user = userEvent.setup();
     render(<EntryDetail entry={ENTRY} onClose={vi.fn()} />);
 
     await user.click(screen.getByRole("button", { name: "Salin kata sandi" }));
 
     await waitFor(() =>
-      expect(mocks.copyPassword).toHaveBeenCalledWith("e1"),
+      expect(mocks.copySecret).toHaveBeenCalledWith("e1", "password"),
     );
     await waitFor(() =>
       expect(useVault.getState().toast?.message).toBe(
         "Kata sandi disalin. Papan klip dikosongkan dalam 20 detik.",
       ),
     );
-    expect(mocks.copyPassword).toHaveBeenCalledTimes(1);
+    expect(mocks.copySecret).toHaveBeenCalledTimes(1);
     expect(mocks.reveal).not.toHaveBeenCalled();
     expect(mocks.verifyBiometric).not.toHaveBeenCalled();
     expect(screen.queryByTestId("lembar-verifikasi")).not.toBeInTheDocument();
   });
 
-  it("meminta verifikasi saat copyPassword butuh izin lalu mengulang dan menampilkan toast", async () => {
-    mocks.copyPassword.mockImplementationOnce(async () => {
+  it("meminta verifikasi saat copySecret butuh izin lalu mengulang dan menampilkan toast", async () => {
+    mocks.copySecret.mockImplementationOnce(async () => {
       throw new ApiError(
         "VERIFICATION_REQUIRED",
         "Verifikasi sidik jari diperlukan.",
@@ -426,8 +426,8 @@ describe("EntryDetail", () => {
     await user.click(screen.getByRole("button", { name: "Salin kata sandi" }));
 
     expect(await screen.findByTestId("lembar-verifikasi")).toBeInTheDocument();
-    expect(mocks.copyPassword).toHaveBeenCalledTimes(1);
-    expect(mocks.copyPassword).toHaveBeenCalledWith("e1");
+    expect(mocks.copySecret).toHaveBeenCalledTimes(1);
+    expect(mocks.copySecret).toHaveBeenCalledWith("e1", "password");
     expect(screen.getByTestId("tombol-gunakan-sidik-jari")).toHaveFocus();
 
     await user.click(screen.getByTestId("tombol-gunakan-sidik-jari"));
@@ -435,7 +435,7 @@ describe("EntryDetail", () => {
     await waitFor(() =>
       expect(mocks.verifyBiometric).toHaveBeenCalledWith("e1"),
     );
-    await waitFor(() => expect(mocks.copyPassword).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(mocks.copySecret).toHaveBeenCalledTimes(2));
     await waitFor(() =>
       expect(screen.queryByTestId("lembar-verifikasi")).not.toBeInTheDocument(),
     );
@@ -444,8 +444,8 @@ describe("EntryDetail", () => {
     );
   });
 
-  it("mengulang copyPassword setelah verifikasi kata sandi induk", async () => {
-    mocks.copyPassword.mockImplementationOnce(async () => {
+  it("mengulang copySecret setelah verifikasi kata sandi induk", async () => {
+    mocks.copySecret.mockImplementationOnce(async () => {
       throw new ApiError(
         "VERIFICATION_REQUIRED",
         "Verifikasi sidik jari diperlukan.",
@@ -468,7 +468,7 @@ describe("EntryDetail", () => {
         "kata sandi panjang",
       ),
     );
-    await waitFor(() => expect(mocks.copyPassword).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(mocks.copySecret).toHaveBeenCalledTimes(2));
     await waitFor(() =>
       expect(screen.queryByTestId("lembar-verifikasi")).not.toBeInTheDocument(),
     );
@@ -485,7 +485,7 @@ describe("EntryDetail", () => {
           resolveVerification = resolve;
         }),
     );
-    mocks.copyPassword
+    mocks.copySecret
       .mockRejectedValueOnce(
         new ApiError(
           "VERIFICATION_REQUIRED",
@@ -513,7 +513,7 @@ describe("EntryDetail", () => {
       await Promise.resolve();
     });
 
-    expect(mocks.copyPassword).toHaveBeenCalledTimes(1);
+    expect(mocks.copySecret).toHaveBeenCalledTimes(1);
     expect(useVault.getState().toast).toBeNull();
   });
 
@@ -571,7 +571,7 @@ describe("EntryDetail", () => {
   });
 
   it("menutup lembar verifikasi tanpa mengulang aksi saat Batal dan membatalkan aksi tertunda", async () => {
-    mocks.copyPassword.mockImplementationOnce(async () => {
+    mocks.copySecret.mockImplementationOnce(async () => {
       throw new ApiError(
         "VERIFICATION_REQUIRED",
         "Verifikasi sidik jari diperlukan.",
@@ -586,7 +586,7 @@ describe("EntryDetail", () => {
     await user.click(screen.getByRole("button", { name: "Batal" }));
 
     expect(screen.queryByTestId("lembar-verifikasi")).not.toBeInTheDocument();
-    expect(mocks.copyPassword).toHaveBeenCalledTimes(1);
+    expect(mocks.copySecret).toHaveBeenCalledTimes(1);
     expect(mocks.verifyBiometric).not.toHaveBeenCalled();
     expect(useVault.getState().toast).toBeNull();
 
@@ -597,13 +597,13 @@ describe("EntryDetail", () => {
         "rahasia123",
       ),
     );
-    expect(mocks.copyPassword).toHaveBeenCalledTimes(1);
+    expect(mocks.copySecret).toHaveBeenCalledTimes(1);
     expect(screen.queryByTestId("lembar-verifikasi")).not.toBeInTheDocument();
   });
 
   it("tidak merender nilai rahasia saat lembar verifikasi terbuka", async () => {
     mocks.reveal.mockResolvedValue("rahasia123");
-    mocks.copyPassword.mockImplementationOnce(async () => {
+    mocks.copySecret.mockImplementationOnce(async () => {
       throw new ApiError(
         "VERIFICATION_REQUIRED",
         "Verifikasi sidik jari diperlukan.",
@@ -643,7 +643,7 @@ describe("EntryDetail", () => {
     expect(useVault.getState().toast?.message).toBe("Nama pengguna disalin");
     expect(button).toHaveAttribute("data-copied", "true");
     expect(mocks.reveal).not.toHaveBeenCalled();
-    expect(mocks.copyPassword).not.toHaveBeenCalled();
+    expect(mocks.copySecret).not.toHaveBeenCalled();
     expect(mocks.verifyBiometric).not.toHaveBeenCalled();
 
     await act(async () => {
@@ -714,7 +714,7 @@ describe("EntryDetail", () => {
 
   it("menampilkan toast pesan bila salin kata sandi gagal dengan galat lain", async () => {
     const pesan = "Gagal menulis ke papan klip.";
-    mocks.copyPassword.mockRejectedValue(
+    mocks.copySecret.mockRejectedValue(
       new ApiError("CLIPBOARD_FAILED", pesan),
     );
     const user = userEvent.setup();
@@ -762,7 +762,7 @@ describe("EntryDetail", () => {
   });
 
   it("menutup lembar verifikasi dan membatalkan aksi tertunda saat dokumen tersembunyi", async () => {
-    mocks.copyPassword.mockImplementationOnce(async () => {
+    mocks.copySecret.mockImplementationOnce(async () => {
       throw new ApiError(
         "VERIFICATION_REQUIRED",
         "Verifikasi sidik jari diperlukan.",
@@ -778,11 +778,11 @@ describe("EntryDetail", () => {
     await dispatchVisibility("hidden");
 
     expect(screen.queryByTestId("lembar-verifikasi")).not.toBeInTheDocument();
-    expect(mocks.copyPassword).toHaveBeenCalledTimes(1);
+    expect(mocks.copySecret).toHaveBeenCalledTimes(1);
 
     await dispatchVisibility("visible");
     expect(screen.queryByTestId("lembar-verifikasi")).not.toBeInTheDocument();
-    expect(mocks.copyPassword).toHaveBeenCalledTimes(1);
+    expect(mocks.copySecret).toHaveBeenCalledTimes(1);
 
     await user.click(screen.getByRole("button", { name: "Tampilkan" }));
     await waitFor(() =>
@@ -852,7 +852,7 @@ describe("EntryDetail", () => {
   });
 
   it("menutup lembar verifikasi dan membatalkan aksi tertunda saat entry.id berganti", async () => {
-    mocks.copyPassword.mockImplementationOnce(async () => {
+    mocks.copySecret.mockImplementationOnce(async () => {
       throw new ApiError(
         "VERIFICATION_REQUIRED",
         "Verifikasi sidik jari diperlukan.",
@@ -887,7 +887,7 @@ describe("EntryDetail", () => {
     );
 
     expect(screen.queryByTestId("lembar-verifikasi")).not.toBeInTheDocument();
-    expect(mocks.copyPassword).toHaveBeenCalledTimes(1);
+    expect(mocks.copySecret).toHaveBeenCalledTimes(1);
     expect(mocks.verifyBiometric).not.toHaveBeenCalled();
   });
 
@@ -901,7 +901,7 @@ describe("EntryDetail", () => {
   });
 
   it("Escape saat lembar verifikasi terbuka hanya menutup lembar", async () => {
-    mocks.copyPassword.mockRejectedValueOnce(
+    mocks.copySecret.mockRejectedValueOnce(
       new ApiError("VERIFICATION_REQUIRED", "Verifikasi sidik jari diperlukan."),
     );
     const onClose = vi.fn();
@@ -924,7 +924,7 @@ describe("EntryDetail", () => {
 
   it("Escape tidak menutup detail selama salin kata sandi berjalan lalu bisa setelah selesai", async () => {
     let resolveCopy!: () => void;
-    mocks.copyPassword.mockImplementation(
+    mocks.copySecret.mockImplementation(
       () =>
         new Promise<void>((resolve) => {
           resolveCopy = resolve;
@@ -934,7 +934,7 @@ describe("EntryDetail", () => {
     render(<EntryDetail entry={ENTRY} onClose={onClose} />);
 
     fireEvent.click(screen.getByRole("button", { name: "Salin kata sandi" }));
-    expect(mocks.copyPassword).toHaveBeenCalledTimes(1);
+    expect(mocks.copySecret).toHaveBeenCalledTimes(1);
 
     fireEvent.keyDown(document, { key: "Escape" });
     expect(onClose).not.toHaveBeenCalled();
@@ -956,7 +956,7 @@ describe("EntryDetail", () => {
 
     await clickAndFlush(button);
 
-    expect(mocks.copyPassword).toHaveBeenCalledWith("e1");
+    expect(mocks.copySecret).toHaveBeenCalledWith("e1", "password");
     expect(button).toHaveAttribute("data-copied", "true");
 
     await act(async () => {
@@ -986,7 +986,7 @@ describe("EntryDetail", () => {
 
   it("hasil salin kata sandi basi setelah dokumen tersembunyi tidak menandai copied", async () => {
     let resolveCopy!: () => void;
-    mocks.copyPassword.mockImplementation(
+    mocks.copySecret.mockImplementation(
       () =>
         new Promise<void>((resolve) => {
           resolveCopy = resolve;
@@ -996,7 +996,7 @@ describe("EntryDetail", () => {
     const button = screen.getByTestId("tombol-salin-password");
 
     fireEvent.click(button);
-    expect(mocks.copyPassword).toHaveBeenCalledTimes(1);
+    expect(mocks.copySecret).toHaveBeenCalledTimes(1);
 
     await dispatchVisibility("hidden");
     await act(async () => {
@@ -1082,5 +1082,532 @@ describe("EntryDetail", () => {
       "data-copied",
       "false",
     );
+  });
+
+  it("merender entri Kartu dengan pemegang, nomor, masa berlaku, dan kode keamanan", async () => {
+    const cardEntry: EntryMeta = {
+      ...ENTRY,
+      id: "e-card",
+      kind: "card",
+      title: "Kartu Kredit",
+      username: "",
+      url: "",
+    };
+    mocks.reveal.mockImplementation(async (_entryId, field) => {
+      switch (field) {
+        case "cardHolder":
+          return "Budi Santoso";
+        case "cardNumber":
+          return "4111111111111111";
+        case "cardExpiry":
+          return "12/29";
+        case "cardSecurityCode":
+          return "123";
+        default:
+          return "";
+      }
+    });
+    const user = userEvent.setup();
+    render(<EntryDetail entry={cardEntry} onClose={vi.fn()} />);
+
+    expect(screen.getByTestId("lencana-jenis")).toHaveTextContent("Kartu");
+    expect(
+      screen.queryByRole("region", { name: "Nama pengguna" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("region", { name: "Kata sandi" }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByTestId("nilai-url")).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId("tombol-buka-situs"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("region", { name: "Kode 2FA" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("region", { name: "Riwayat kata sandi" }),
+    ).not.toBeInTheDocument();
+
+    const holder = screen.getByRole("region", {
+      name: "Nama pemegang kartu",
+    });
+    expect(within(holder).getByText(MASK)).toBeInTheDocument();
+    await user.click(
+      within(holder).getByRole("button", { name: "Tampilkan" }),
+    );
+    expect(mocks.reveal).toHaveBeenCalledWith("e-card", "cardHolder");
+    expect(
+      await within(holder).findByTestId("nilai-card-holder"),
+    ).toHaveTextContent("Budi Santoso");
+
+    const number = screen.getByRole("region", { name: "Nomor kartu" });
+    await user.click(
+      within(number).getByRole("button", { name: "Tampilkan" }),
+    );
+    expect(mocks.reveal).toHaveBeenCalledWith("e-card", "cardNumber");
+    expect(
+      await within(number).findByTestId("nilai-card-number"),
+    ).toHaveTextContent("4111 1111 1111 1111");
+
+    const expiry = screen.getByRole("region", { name: "Masa berlaku" });
+    await user.click(
+      within(expiry).getByRole("button", { name: "Tampilkan" }),
+    );
+    expect(mocks.reveal).toHaveBeenCalledWith("e-card", "cardExpiry");
+    expect(
+      await within(expiry).findByTestId("nilai-card-expiry"),
+    ).toHaveTextContent("12/29");
+
+    const security = screen.getByRole("region", { name: "Kode keamanan" });
+    await user.click(
+      within(security).getByRole("button", { name: "Tampilkan" }),
+    );
+    expect(mocks.reveal).toHaveBeenCalledWith("e-card", "cardSecurityCode");
+    expect(
+      await within(security).findByTestId("nilai-card-security-code"),
+    ).toHaveTextContent("123");
+
+    await user.click(
+      within(number).getByRole("button", { name: "Salin Nomor kartu" }),
+    );
+    await waitFor(() =>
+      expect(mocks.copySecret).toHaveBeenCalledWith("e-card", "cardNumber"),
+    );
+    await waitFor(() =>
+      expect(useVault.getState().toast?.message).toBe(
+        "Rahasia disalin. Papan klip dikosongkan dalam 20 detik.",
+      ),
+    );
+    expect(mocks.reveal).not.toHaveBeenCalledWith("e-card", "password");
+    expect(mocks.verifyBiometric).not.toHaveBeenCalled();
+  });
+
+  it("meminta verifikasi saat salin nomor kartu butuh izin lalu mengulang", async () => {
+    const cardEntry: EntryMeta = {
+      ...ENTRY,
+      id: "e-card",
+      kind: "card",
+      title: "Kartu Kredit",
+      username: "",
+      url: "",
+    };
+    mocks.copySecret
+      .mockRejectedValueOnce(
+        new ApiError(
+          "VERIFICATION_REQUIRED",
+          "Verifikasi sidik jari diperlukan.",
+        ),
+      )
+      .mockResolvedValueOnce(undefined);
+    const user = userEvent.setup();
+    render(<EntryDetail entry={cardEntry} onClose={vi.fn()} />);
+
+    const number = screen.getByRole("region", { name: "Nomor kartu" });
+    await user.click(
+      within(number).getByRole("button", { name: "Salin Nomor kartu" }),
+    );
+
+    expect(await screen.findByTestId("lembar-verifikasi")).toBeInTheDocument();
+    expect(mocks.copySecret).toHaveBeenCalledTimes(1);
+    expect(mocks.copySecret).toHaveBeenCalledWith("e-card", "cardNumber");
+
+    await user.click(screen.getByTestId("tombol-gunakan-sidik-jari"));
+
+    await waitFor(() =>
+      expect(mocks.verifyBiometric).toHaveBeenCalledWith("e-card"),
+    );
+    await waitFor(() => expect(mocks.copySecret).toHaveBeenCalledTimes(2));
+    expect(mocks.copySecret).toHaveBeenLastCalledWith("e-card", "cardNumber");
+    await waitFor(() =>
+      expect(useVault.getState().toast?.message).toBe(
+        "Rahasia disalin. Papan klip dikosongkan dalam 20 detik.",
+      ),
+    );
+    expect(screen.queryByTestId("lembar-verifikasi")).not.toBeInTheDocument();
+  });
+
+  it("menampilkan catatan pada entri Kartu bila hasNotes", () => {
+    const cardEntry: EntryMeta = {
+      ...ENTRY,
+      id: "e-card",
+      kind: "card",
+      title: "Kartu Kredit",
+      username: "",
+      url: "",
+      hasNotes: true,
+    };
+    render(<EntryDetail entry={cardEntry} onClose={vi.fn()} />);
+
+    expect(
+      screen.getByRole("region", { name: "Nama pemegang kartu" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Catatan" })).toBeInTheDocument();
+  });
+
+  it("merender entri Catatan hanya dengan bagian catatan dan pola reveal/salin", async () => {
+    const noteEntry: EntryMeta = {
+      ...ENTRY,
+      id: "e-note",
+      kind: "note",
+      title: "Catatan Pribadi",
+      username: "",
+      url: "",
+      hasNotes: true,
+    };
+    mocks.reveal.mockResolvedValue("isi catatan rahasia");
+    const user = userEvent.setup();
+    render(<EntryDetail entry={noteEntry} onClose={vi.fn()} />);
+
+    expect(screen.getByTestId("lencana-jenis")).toHaveTextContent("Catatan");
+    expect(screen.queryByRole("region", { name: "Kata sandi" })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("region", { name: "Nama pengguna" }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByTestId("nilai-url")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("region", { name: "Kode 2FA" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("region", { name: "Riwayat kata sandi" }),
+    ).not.toBeInTheDocument();
+
+    const notes = screen.getByRole("region", { name: "Catatan" });
+    await user.click(within(notes).getByRole("button", { name: "Tampilkan" }));
+    expect(mocks.reveal).toHaveBeenCalledWith("e-note", "notes");
+    expect(await within(notes).findByTestId("nilai-catatan")).toHaveTextContent(
+      "isi catatan rahasia",
+    );
+
+    await user.click(
+      within(notes).getByRole("button", { name: "Salin Catatan" }),
+    );
+    await waitFor(() =>
+      expect(mocks.copySecret).toHaveBeenCalledWith("e-note", "notes"),
+    );
+    await waitFor(() =>
+      expect(useVault.getState().toast?.message).toBe(
+        "Rahasia disalin. Papan klip dikosongkan dalam 20 detik.",
+      ),
+    );
+  });
+
+  it("menampilkan tombol Buka situs hanya untuk Login ber-URL dan memanggil api.openSite", async () => {
+    const user = userEvent.setup();
+    const entry: EntryMeta = { ...ENTRY, url: "https://bank.contoh.id" };
+    const { rerender } = render(
+      <EntryDetail entry={entry} onClose={vi.fn()} />,
+    );
+
+    const openButton = screen.getByTestId("tombol-buka-situs");
+    expect(openButton).toHaveTextContent("Buka situs");
+    await user.click(openButton);
+
+    await waitFor(() => expect(mocks.openSite).toHaveBeenCalledWith("e1"));
+    expect(useVault.getState().toast).toBeNull();
+
+    rerender(
+      <EntryDetail
+        entry={{ ...ENTRY, url: "" }}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(
+      screen.queryByTestId("tombol-buka-situs"),
+    ).not.toBeInTheDocument();
+
+    rerender(
+      <EntryDetail
+        entry={{
+          ...ENTRY,
+          id: "e-card",
+          kind: "card",
+          title: "Kartu",
+          username: "",
+        }}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(
+      screen.queryByTestId("tombol-buka-situs"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("menampilkan toast bila buka situs gagal dan mengunci brankas saat LOCKED", async () => {
+    const entry: EntryMeta = { ...ENTRY, url: "https://bank.contoh.id" };
+    const user = userEvent.setup();
+
+    mocks.openSite.mockRejectedValueOnce(
+      new ApiError("SITE_OPEN_FAILED", "pesan dari Rust"),
+    );
+    const first = render(<EntryDetail entry={entry} onClose={vi.fn()} />);
+    await user.click(screen.getByTestId("tombol-buka-situs"));
+    await waitFor(() =>
+      expect(useVault.getState().toast?.message).toBe(
+        "Tidak bisa membuka situs.",
+      ),
+    );
+    first.unmount();
+    resetStore();
+
+    mocks.openSite.mockRejectedValueOnce(
+      new ApiError("INVALID_ENTRY", "URL tidak valid."),
+    );
+    const second = render(<EntryDetail entry={entry} onClose={vi.fn()} />);
+    await user.click(screen.getByTestId("tombol-buka-situs"));
+    await waitFor(() =>
+      expect(useVault.getState().toast?.message).toBe("URL tidak valid."),
+    );
+    second.unmount();
+    resetStore();
+
+    mocks.openSite.mockRejectedValueOnce(
+      new ApiError("LOCKED", "Brankas terkunci."),
+    );
+    render(<EntryDetail entry={entry} onClose={vi.fn()} />);
+    await user.click(screen.getByTestId("tombol-buka-situs"));
+    await waitFor(() => expect(useVault.getState().phase).toBe("locked"));
+  });
+
+  it("memuat riwayat kata sandi setelah verifikasi dan menampilkan terbaru dulu dengan locale aktif", async () => {
+    const tsNew = Date.UTC(2026, 11, 28, 10, 0);
+    const tsOld = Date.UTC(2026, 10, 1, 8, 0);
+    mocks.entryHistory
+      .mockRejectedValueOnce(
+        new ApiError("VERIFICATION_REQUIRED", "Verifikasi diperlukan."),
+      )
+      .mockResolvedValueOnce([
+        { password: "sandi-lama", replacedAt: tsOld },
+        { password: "sandi-baru", replacedAt: tsNew },
+      ]);
+    const user = userEvent.setup();
+    render(
+      <EntryDetail
+        entry={{ ...ENTRY, historyCount: 2 }}
+        onClose={vi.fn()}
+      />,
+    );
+
+    const section = screen.getByRole("region", {
+      name: "Riwayat kata sandi",
+    });
+    await user.click(
+      within(section).getByRole("button", { name: "Tampilkan riwayat" }),
+    );
+
+    expect(await screen.findByTestId("lembar-verifikasi")).toBeInTheDocument();
+    expect(mocks.entryHistory).toHaveBeenCalledTimes(1);
+    expect(mocks.entryHistory).toHaveBeenCalledWith("e1");
+    expect(within(section).queryByText("sandi-baru")).not.toBeInTheDocument();
+
+    await user.click(screen.getByTestId("tombol-gunakan-sidik-jari"));
+
+    await waitFor(() =>
+      expect(mocks.verifyBiometric).toHaveBeenCalledWith("e1"),
+    );
+    await waitFor(() => expect(mocks.entryHistory).toHaveBeenCalledTimes(2));
+    expect(mocks.entryHistory).toHaveBeenLastCalledWith("e1");
+
+    const items = await within(section).findAllByTestId("item-riwayat");
+    expect(items).toHaveLength(2);
+    expect(items[0]).toHaveTextContent("sandi-baru");
+    expect(items[1]).toHaveTextContent("sandi-lama");
+    expect(within(items[0]).getByText("sandi-baru")).toHaveClass("font-mono");
+    expect(
+      within(section).queryByRole("button", { name: /Salin/i }),
+    ).not.toBeInTheDocument();
+
+    const format = (locale: string) =>
+      new Intl.DateTimeFormat(locale, {
+        day: "numeric",
+        month: "short",
+        year: "numeric",
+      }).format(new Date(tsNew));
+    expect(items[0]).toHaveTextContent(format("id-ID"));
+
+    act(() => {
+      usePrefs.setState({ language: "en" });
+    });
+    expect(
+      await within(section).findByText(format("en-US")),
+    ).toBeInTheDocument();
+  });
+
+  it("tidak menampilkan bagian riwayat saat historyCount 0", () => {
+    render(<EntryDetail entry={ENTRY} onClose={vi.fn()} />);
+
+    expect(
+      screen.queryByRole("region", { name: "Riwayat kata sandi" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Tampilkan riwayat" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("menampilkan toast bila memuat riwayat gagal dengan galat lain dan mengunci saat LOCKED", async () => {
+    const user = userEvent.setup();
+    mocks.entryHistory.mockRejectedValueOnce(
+      new ApiError("STORAGE_FAILED", "Gagal membaca riwayat."),
+    );
+    const first = render(
+      <EntryDetail
+        entry={{ ...ENTRY, historyCount: 1 }}
+        onClose={vi.fn()}
+      />,
+    );
+    await user.click(
+      screen.getByRole("button", { name: "Tampilkan riwayat" }),
+    );
+    await waitFor(() =>
+      expect(useVault.getState().toast?.message).toBe(
+        "Gagal membaca riwayat.",
+      ),
+    );
+    first.unmount();
+    resetStore();
+
+    mocks.entryHistory.mockRejectedValueOnce(
+      new ApiError("LOCKED", "Brankas terkunci."),
+    );
+    render(
+      <EntryDetail
+        entry={{ ...ENTRY, historyCount: 1 }}
+        onClose={vi.fn()}
+      />,
+    );
+    await user.click(
+      screen.getByRole("button", { name: "Tampilkan riwayat" }),
+    );
+    await waitFor(() => expect(useVault.getState().phase).toBe("locked"));
+  });
+
+  it("menyembunyikan semua field dan menutup riwayat saat dokumen tersembunyi", async () => {
+    mocks.reveal.mockImplementation(async (_entryId, field) =>
+      field === "password" ? "rahasia123" : "catatan rahasia",
+    );
+    mocks.entryHistory.mockResolvedValue([
+      { password: "sandi-lama", replacedAt: 1_700_000_000_000 },
+    ]);
+    const user = userEvent.setup();
+    const entry: EntryMeta = { ...ENTRY, hasNotes: true, historyCount: 1 };
+    render(<EntryDetail entry={entry} onClose={vi.fn()} />);
+    const passwordRegion = screen.getByRole("region", { name: "Kata sandi" });
+    const notesRegion = screen.getByRole("region", { name: "Catatan" });
+    const historyRegion = screen.getByRole("region", {
+      name: "Riwayat kata sandi",
+    });
+
+    await user.click(
+      within(passwordRegion).getByRole("button", { name: "Tampilkan" }),
+    );
+    await user.click(
+      within(notesRegion).getByRole("button", { name: "Tampilkan" }),
+    );
+    await user.click(
+      within(historyRegion).getByRole("button", {
+        name: "Tampilkan riwayat",
+      }),
+    );
+    expect(
+      await screen.findByTestId("nilai-password"),
+    ).toHaveTextContent("rahasia123");
+    expect(
+      await screen.findByTestId("nilai-catatan"),
+    ).toHaveTextContent("catatan rahasia");
+    expect(
+      await screen.findByTestId("daftar-riwayat"),
+    ).toBeInTheDocument();
+
+    await dispatchVisibility("hidden");
+
+    expect(screen.queryByTestId("nilai-password")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("nilai-catatan")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("daftar-riwayat")).not.toBeInTheDocument();
+    expect(screen.queryByText("sandi-lama")).not.toBeInTheDocument();
+    expect(within(passwordRegion).getByText(MASK)).toBeInTheDocument();
+    expect(within(notesRegion).getByText(MASK)).toBeInTheDocument();
+  });
+
+  it("menghapus riwayat yang sudah tampil saat entry.id berganti", async () => {
+    mocks.entryHistory.mockResolvedValue([
+      { password: "sandi-lama", replacedAt: 1_700_000_000_000 },
+    ]);
+    const user = userEvent.setup();
+    const { rerender } = render(
+      <EntryDetail
+        entry={{ ...ENTRY, historyCount: 1 }}
+        onClose={vi.fn()}
+      />,
+    );
+    await user.click(
+      screen.getByRole("button", { name: "Tampilkan riwayat" }),
+    );
+    expect(
+      await screen.findByTestId("daftar-riwayat"),
+    ).toBeInTheDocument();
+
+    rerender(
+      <EntryDetail
+        entry={{
+          ...ENTRY,
+          id: "e2",
+          title: "Surel",
+          username: "sari",
+          historyCount: 1,
+        }}
+        onClose={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByTestId("daftar-riwayat")).not.toBeInTheDocument();
+    expect(screen.queryByText("sandi-lama")).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Tampilkan riwayat" }),
+    ).toBeInTheDocument();
+  });
+
+  it("menghitung timer 30 detik per field kartu dan menyembunyikannya setelah habis", async () => {
+    vi.useFakeTimers();
+    mocks.reveal.mockImplementation(async (_entryId, field) =>
+      field === "cardNumber" ? "4111111111111111" : "12/29",
+    );
+    const cardEntry: EntryMeta = {
+      ...ENTRY,
+      id: "e-card",
+      kind: "card",
+      title: "Kartu Kredit",
+      username: "",
+      url: "",
+    };
+    render(<EntryDetail entry={cardEntry} onClose={vi.fn()} />);
+    const number = screen.getByRole("region", { name: "Nomor kartu" });
+    const expiry = screen.getByRole("region", { name: "Masa berlaku" });
+
+    await clickAndFlush(
+      within(number).getByRole("button", { name: "Tampilkan" }),
+    );
+    expect(screen.getByTestId("nilai-card-number")).toHaveTextContent(
+      "4111 1111 1111 1111",
+    );
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000);
+    });
+    await clickAndFlush(
+      within(expiry).getByRole("button", { name: "Tampilkan" }),
+    );
+    expect(screen.getByTestId("nilai-card-expiry")).toHaveTextContent("12/29");
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(20_000);
+    });
+    expect(screen.queryByTestId("nilai-card-number")).not.toBeInTheDocument();
+    expect(screen.getByTestId("nilai-card-expiry")).toHaveTextContent("12/29");
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000);
+    });
+    expect(screen.queryByTestId("nilai-card-expiry")).not.toBeInTheDocument();
+    expect(within(number).getByText(MASK)).toBeInTheDocument();
+    expect(within(expiry).getByText(MASK)).toBeInTheDocument();
   });
 });

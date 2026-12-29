@@ -1,23 +1,36 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ArrowLeft,
+  Calendar,
   Check,
   Copy,
+  CreditCard,
+  ExternalLink,
   Eye,
   EyeOff,
+  History,
   KeyRound,
+  Lock,
   Pencil,
   ShieldCheck,
   Star,
   StickyNote,
   Trash2,
+  User,
 } from "lucide-react";
 import { motion } from "motion/react";
 import { api, normalizeError, type ApiError } from "../lib/api";
 import { useBackButton } from "../lib/backButton";
+import { groupCardNumber } from "../lib/card";
 import { REVEAL_VISIBLE_MS } from "../lib/constants";
+import type { Language } from "../lib/i18n";
 import { attemptSecretAction } from "../lib/secretAction";
-import type { EntryMeta, SecretField } from "../lib/types";
+import { normalizeTag, tagKey } from "../lib/tags";
+import type {
+  EntryMeta,
+  PasswordHistoryItem,
+  SecretField,
+} from "../lib/types";
 import { useCountdown } from "../lib/useCountdown";
 import { useI18n } from "../lib/useI18n";
 import { useMotionReduced } from "../store/usePrefs";
@@ -28,10 +41,25 @@ const COPY_FEEDBACK_MS = 1500;
 const PASSWORD_MASK = "••••••••••••";
 const SHEET_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
 
-interface RevealedSecret {
-  entryId: string;
-  value: string;
-}
+const ALL_SECRET_FIELDS: readonly SecretField[] = [
+  "password",
+  "notes",
+  "cardHolder",
+  "cardNumber",
+  "cardExpiry",
+  "cardSecurityCode",
+];
+
+const SECRET_TEST_IDS: Record<SecretField, string> = {
+  password: "password",
+  notes: "catatan",
+  cardHolder: "card-holder",
+  cardNumber: "card-number",
+  cardExpiry: "card-expiry",
+  cardSecurityCode: "card-security-code",
+};
+
+type RevealedSecrets = Partial<Record<SecretField, string>>;
 
 interface RevealedTotp {
   entryId: string;
@@ -47,6 +75,15 @@ export interface EntryDetailProps {
   onFavoriteChange?: (meta: EntryMeta) => void;
 }
 
+function formatHistoryDate(ms: number, language: Language): string {
+  const locale = language === "en" ? "en-US" : "id-ID";
+  return new Intl.DateTimeFormat(locale, {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  }).format(new Date(ms));
+}
+
 export function EntryDetail({
   entry,
   onClose,
@@ -54,31 +91,30 @@ export function EntryDetail({
   onDelete,
   onFavoriteChange,
 }: EntryDetailProps) {
-  const { t } = useI18n();
+  const { language, t } = useI18n();
   const reducedMotion = useMotionReduced();
   const showToast = useVault((state) => state.showToast);
   const handleLocked = useVault((state) => state.handleLocked);
 
-  const [passwordReveal, setPasswordReveal] = useState<RevealedSecret | null>(
-    null,
-  );
-  const [notesReveal, setNotesReveal] = useState<RevealedSecret | null>(null);
+  const [revealed, setRevealed] = useState<RevealedSecrets>({});
   const [totpReveal, setTotpReveal] = useState<RevealedTotp | null>(null);
   const [verifyOpen, setVerifyOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const [urlCopied, setUrlCopied] = useState(false);
-  const [passwordCopied, setPasswordCopied] = useState(false);
+  const [copiedSecretField, setCopiedSecretField] =
+    useState<SecretField | null>(null);
   const [totpCopied, setTotpCopied] = useState(false);
   const [favoriteSaving, setFavoriteSaving] = useState(false);
+  const [history, setHistory] = useState<PasswordHistoryItem[] | null>(null);
+  const [historyLoading, setHistoryLoading] = useState(false);
 
   const backRef = useRef<HTMLButtonElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const pendingActionRef = useRef<(() => Promise<void>) | null>(null);
-  const passwordTimerRef = useRef<number | null>(null);
-  const notesTimerRef = useRef<number | null>(null);
+  const revealTimersRef = useRef<Partial<Record<SecretField, number>>>({});
   const copyTimerRef = useRef<number | null>(null);
   const copyUrlTimerRef = useRef<number | null>(null);
-  const copyPasswordTimerRef = useRef<number | null>(null);
+  const copySecretTimerRef = useRef<number | null>(null);
   const copyTotpTimerRef = useRef<number | null>(null);
   const busyActionsRef = useRef(0);
   const favoriteSavingRef = useRef(false);
@@ -100,14 +136,61 @@ export function EntryDetail({
     }
   }
 
-  function hideField(field: SecretField) {
-    if (field === "password") {
-      clearTimer(passwordTimerRef);
-      setPasswordReveal(null);
-    } else {
-      clearTimer(notesTimerRef);
-      setNotesReveal(null);
+  function clearRevealTimer(field: SecretField) {
+    const timer = revealTimersRef.current[field];
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+      delete revealTimersRef.current[field];
     }
+  }
+
+  function clearAllRevealTimers() {
+    for (const field of ALL_SECRET_FIELDS) {
+      const timer = revealTimersRef.current[field];
+      if (timer !== undefined) {
+        window.clearTimeout(timer);
+      }
+    }
+    revealTimersRef.current = {};
+  }
+
+  function hideField(field: SecretField) {
+    clearRevealTimer(field);
+    setRevealed((current) => {
+      if (!(field in current)) return current;
+      const next = { ...current };
+      delete next[field];
+      return next;
+    });
+  }
+
+  function hideTotp() {
+    totpRequestRef.current += 1;
+    setTotpReveal(null);
+  }
+
+  function hideHistory() {
+    setHistory(null);
+    setHistoryLoading(false);
+  }
+
+  function clearCopyFeedback() {
+    clearTimer(copyTimerRef);
+    setCopied(false);
+    clearTimer(copyUrlTimerRef);
+    setUrlCopied(false);
+    clearTimer(copySecretTimerRef);
+    setCopiedSecretField(null);
+    clearTimer(copyTotpTimerRef);
+    setTotpCopied(false);
+  }
+
+  function hideAllSecrets() {
+    clearAllRevealTimers();
+    setRevealed({});
+    hideTotp();
+    hideHistory();
+    clearCopyFeedback();
   }
 
   useEffect(() => {
@@ -133,31 +216,22 @@ export function EntryDetail({
   }, []);
 
   useEffect(() => {
-    setPasswordReveal(null);
-    setNotesReveal(null);
+    clearAllRevealTimers();
+    setRevealed({});
     setTotpReveal(null);
+    hideHistory();
     setVerifyOpen(false);
-    setCopied(false);
-    setUrlCopied(false);
-    setPasswordCopied(false);
-    setTotpCopied(false);
+    clearCopyFeedback();
     favoriteSavingRef.current = false;
     setFavoriteSaving(false);
     pendingActionRef.current = null;
-    clearTimer(passwordTimerRef);
-    clearTimer(notesTimerRef);
-    clearTimer(copyTimerRef);
-    clearTimer(copyUrlTimerRef);
-    clearTimer(copyPasswordTimerRef);
-    clearTimer(copyTotpTimerRef);
     return () => {
       generationRef.current += 1;
       pendingActionRef.current = null;
-      clearTimer(passwordTimerRef);
-      clearTimer(notesTimerRef);
+      clearAllRevealTimers();
       clearTimer(copyTimerRef);
       clearTimer(copyUrlTimerRef);
-      clearTimer(copyPasswordTimerRef);
+      clearTimer(copySecretTimerRef);
       clearTimer(copyTotpTimerRef);
     };
   }, [entry.id]);
@@ -166,15 +240,9 @@ export function EntryDetail({
     function handleVisibilityChange() {
       if (document.visibilityState === "hidden") {
         generationRef.current += 1;
-        hideField("password");
-        hideField("notes");
-        setTotpReveal(null);
         pendingActionRef.current = null;
         setVerifyOpen(false);
-        clearTimer(copyPasswordTimerRef);
-        setPasswordCopied(false);
-        clearTimer(copyTotpTimerRef);
-        setTotpCopied(false);
+        hideAllSecrets();
       }
     }
     document.addEventListener("visibilitychange", handleVisibilityChange);
@@ -193,15 +261,15 @@ export function EntryDetail({
   }, [verifyOpen, onClose]);
 
   function armRevealTimer(field: SecretField) {
-    const timerRef = field === "password" ? passwordTimerRef : notesTimerRef;
-    clearTimer(timerRef);
-    timerRef.current = window.setTimeout(() => {
-      timerRef.current = null;
-      if (field === "password") {
-        setPasswordReveal(null);
-      } else {
-        setNotesReveal(null);
-      }
+    clearRevealTimer(field);
+    revealTimersRef.current[field] = window.setTimeout(() => {
+      delete revealTimersRef.current[field];
+      setRevealed((current) => {
+        if (!(field in current)) return current;
+        const next = { ...current };
+        delete next[field];
+        return next;
+      });
     }, REVEAL_VISIBLE_MS);
   }
 
@@ -213,15 +281,15 @@ export function EntryDetail({
     showToast(error.message);
   }
 
-  function hideTotp() {
-    totpRequestRef.current += 1;
-    setTotpReveal(null);
-  }
-
   function requestVerification(action: () => Promise<void>) {
+    clearAllRevealTimers();
+    setRevealed({});
     hideTotp();
-    hideField("password");
-    hideField("notes");
+    hideHistory();
+    clearTimer(copySecretTimerRef);
+    setCopiedSecretField(null);
+    clearTimer(copyTotpTimerRef);
+    setTotpCopied(false);
     pendingActionRef.current = action;
     setVerifyOpen(true);
   }
@@ -263,12 +331,7 @@ export function EntryDetail({
         return;
       }
       if (result.ok) {
-        const revealed = { entryId, value: result.value };
-        if (field === "password") {
-          setPasswordReveal(revealed);
-        } else {
-          setNotesReveal(revealed);
-        }
+        setRevealed((current) => ({ ...current, [field]: result.value }));
         armRevealTimer(field);
         return;
       }
@@ -282,30 +345,93 @@ export function EntryDetail({
     }
   }
 
-  async function runCopyPassword() {
+  async function runCopySecret(field: SecretField) {
     busyActionsRef.current += 1;
     try {
       const entryId = entry.id;
       const generation = generationRef.current;
-      const result = await attemptSecretAction(() => api.copyPassword(entryId));
+      const result = await attemptSecretAction(() =>
+        api.copySecret(entryId, field),
+      );
       if (!isActionCurrent(entryId, generation)) {
         return;
       }
       if (result.ok) {
-        showToast(t.entryDetail.passwordCopied);
-        setPasswordCopied(true);
-        clearTimer(copyPasswordTimerRef);
-        copyPasswordTimerRef.current = window.setTimeout(() => {
-          copyPasswordTimerRef.current = null;
-          setPasswordCopied(false);
+        showToast(
+          field === "password"
+            ? t.entryDetail.passwordCopied
+            : t.entry.copiedSecret,
+        );
+        setCopiedSecretField(field);
+        clearTimer(copySecretTimerRef);
+        copySecretTimerRef.current = window.setTimeout(() => {
+          copySecretTimerRef.current = null;
+          setCopiedSecretField(null);
         }, COPY_FEEDBACK_MS);
         return;
       }
       if (result.verificationRequired) {
-        requestVerification(() => runCopyPassword());
+        requestVerification(() => runCopySecret(field));
         return;
       }
       handleSecretError(result.error);
+    } finally {
+      busyActionsRef.current -= 1;
+    }
+  }
+
+  async function runLoadHistory() {
+    const entryId = entry.id;
+    const generation = generationRef.current;
+    busyActionsRef.current += 1;
+    setHistoryLoading(true);
+    try {
+      const result = await attemptSecretAction(() =>
+        api.entryHistory(entryId),
+      );
+      if (!isActionCurrent(entryId, generation)) {
+        return;
+      }
+      if (result.ok) {
+        setHistory(
+          [...result.value].sort((a, b) => b.replacedAt - a.replacedAt),
+        );
+        return;
+      }
+      if (result.verificationRequired) {
+        requestVerification(() => runLoadHistory());
+        return;
+      }
+      setHistory(null);
+      handleSecretError(result.error);
+    } finally {
+      if (isActionCurrent(entryId, generation)) {
+        setHistoryLoading(false);
+      }
+      busyActionsRef.current -= 1;
+    }
+  }
+
+  async function handleOpenSite() {
+    busyActionsRef.current += 1;
+    const entryId = entry.id;
+    const generation = generationRef.current;
+    try {
+      await api.openSite(entryId);
+    } catch (err) {
+      if (!isActionCurrent(entryId, generation)) {
+        return;
+      }
+      const normalized = normalizeError(err);
+      if (normalized.code === "LOCKED") {
+        handleLocked();
+        return;
+      }
+      if (normalized.code === "SITE_OPEN_FAILED") {
+        showToast(t.errors.SITE_OPEN_FAILED);
+        return;
+      }
+      showToast(normalized.message);
     } finally {
       busyActionsRef.current -= 1;
     }
@@ -407,13 +533,13 @@ export function EntryDetail({
   }
 
   async function runCopyTotp(source?: RevealedTotp) {
-    const revealed =
+    const revealedTotp =
       source ??
       (totpReveal !== null && totpReveal.entryId === entry.id
         ? totpReveal
         : null);
-    if (revealed === null) return;
-    if (revealed.expiresAt <= Date.now()) {
+    if (revealedTotp === null) return;
+    if (revealedTotp.expiresAt <= Date.now()) {
       if (source !== undefined) void runRevealTotp();
       return;
     }
@@ -422,7 +548,7 @@ export function EntryDetail({
       const entryId = entry.id;
       const generation = generationRef.current;
       const result = await attemptSecretAction(() =>
-        api.copyGenerated(revealed.code),
+        api.copyGenerated(revealedTotp.code),
       );
       if (!isActionCurrent(entryId, generation)) {
         return;
@@ -438,7 +564,7 @@ export function EntryDetail({
         return;
       }
       if (result.verificationRequired) {
-        requestVerification(() => runCopyTotp(revealed));
+        requestVerification(() => runCopyTotp(revealedTotp));
         return;
       }
       handleSecretError(result.error);
@@ -483,18 +609,17 @@ export function EntryDetail({
     }
   }
 
-  const passwordValue =
-    passwordReveal && passwordReveal.entryId === entry.id
-      ? passwordReveal.value
-      : null;
-  const notesValue =
-    notesReveal && notesReveal.entryId === entry.id ? notesReveal.value : null;
+  const isLogin = entry.kind === "login";
+  const isCard = entry.kind === "card";
+  const isNote = entry.kind === "note";
+  const entryTags = entry.tags
+    .map(normalizeTag)
+    .filter((tag) => tag !== "");
+
   const totpForEntry =
     totpReveal !== null && totpReveal.entryId === entry.id
       ? totpReveal
       : null;
-  const showPassword = !verifyOpen && passwordValue !== null;
-  const showNotes = !verifyOpen && notesValue !== null;
   const totpActive = !verifyOpen && totpForEntry !== null;
   const totpSeconds = useCountdown(
     !verifyOpen && totpForEntry !== null ? totpForEntry.expiresAt : null,
@@ -509,6 +634,97 @@ export function EntryDetail({
     if (!totpActive || totpSeconds > 0) return;
     void runRevealTotp();
   }, [totpActive, totpSeconds, entry.id]);
+
+  function renderSecretSection(options: {
+    field: SecretField;
+    label: string;
+    icon: ReactNode;
+    multiline?: boolean;
+    format?: (value: string) => string;
+  }) {
+    const { field, label, icon, multiline = false, format } = options;
+    const testId = SECRET_TEST_IDS[field];
+    const value = revealed[field];
+    const visible = !verifyOpen && value !== undefined;
+    const copiedField = copiedSecretField === field;
+    const copyAria =
+      field === "password"
+        ? t.entryDetail.copyPasswordAria
+        : t.entry.copySecretAria(label);
+    return (
+      <section
+        key={field}
+        aria-label={label}
+        className="kv-inset flex flex-col gap-2.5 rounded-[4px] p-3.5"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="flex items-center gap-2 text-sm font-medium text-kv-aluminium">
+            {icon}
+            {label}
+          </h3>
+          <span className="font-mono text-xs uppercase tracking-[0.14em] text-kv-fog">
+            {visible ? t.entryDetail.visible : t.entryDetail.hidden}
+          </span>
+        </div>
+        {visible ? (
+          <output
+            data-testid={`nilai-${testId}`}
+            className={`kv-fade block break-all rounded-[4px] border border-kv-steel bg-kv-obsidian px-3 py-2.5 font-mono text-sm leading-relaxed ${
+              multiline ? "whitespace-pre-wrap text-kv-aluminium" : "text-kv-amber"
+            }`}
+          >
+            {format ? format(value) : value}
+          </output>
+        ) : (
+          <p className="rounded-[4px] border border-kv-line bg-kv-obsidian px-3 py-2.5 font-mono text-sm tracking-[0.18em] text-kv-fog">
+            {PASSWORD_MASK}
+          </p>
+        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {visible ? (
+            <button
+              type="button"
+              data-testid={`tombol-sembunyikan-${testId}`}
+              onClick={() => hideField(field)}
+              className="kv-btn kv-btn-secondary min-h-11 px-3"
+            >
+              <EyeOff aria-hidden="true" className="size-4" />
+              {t.common.hide}
+            </button>
+          ) : (
+            <button
+              type="button"
+              data-testid={`tombol-tampilkan-${testId}`}
+              onClick={() => void runReveal(field)}
+              className="kv-btn kv-btn-secondary min-h-11 px-3"
+            >
+              <Eye aria-hidden="true" className="size-4" />
+              {t.common.show}
+            </button>
+          )}
+          <button
+            type="button"
+            data-testid={`tombol-salin-${testId}`}
+            data-copied={copiedField ? "true" : "false"}
+            aria-label={copyAria}
+            onClick={() => void runCopySecret(field)}
+            className="kv-btn kv-btn-quiet min-h-11 px-3"
+          >
+            {copiedField ? (
+              <Check
+                key="check"
+                aria-hidden="true"
+                className="kv-pop size-4 text-kv-amber"
+              />
+            ) : (
+              <Copy key="copy" aria-hidden="true" className="size-4" />
+            )}
+            {t.common.copy}
+          </button>
+        </div>
+      </section>
+    );
+  }
 
   const initial = reducedMotion ? { opacity: 0 } : { opacity: 0, y: 24 };
   const animate = reducedMotion ? { opacity: 1 } : { opacity: 1, y: 0 };
@@ -547,11 +763,23 @@ export function EntryDetail({
 
           <div className="flex items-start gap-3">
             <span className="kv-icon-badge mt-0.5" aria-hidden="true">
-              <KeyRound className="size-5" strokeWidth={1.75} />
+              {isCard ? (
+                <CreditCard className="size-5" strokeWidth={1.75} />
+              ) : isNote ? (
+                <StickyNote className="size-5" strokeWidth={1.75} />
+              ) : (
+                <KeyRound className="size-5" strokeWidth={1.75} />
+              )}
             </span>
             <div className="flex min-w-0 flex-col gap-1">
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                 <p className="kv-eyebrow">{t.entryDetail.eyebrow}</p>
+                <span
+                  data-testid="lencana-jenis"
+                  className="kv-chip border-kv-edge text-kv-aluminium"
+                >
+                  {t.kinds[entry.kind]}
+                </span>
                 {entry.favorite && (
                   <span
                     data-testid="lencana-favorit"
@@ -569,206 +797,180 @@ export function EntryDetail({
               <h2 className="break-words font-display text-2xl leading-tight text-kv-aluminium">
                 {entry.title}
               </h2>
-            </div>
-          </div>
-
-          <div className="flex flex-col gap-1.5">
-            <p className="font-mono text-xs uppercase tracking-[0.18em] text-kv-fog">
-              {t.entryDetail.username}
-            </p>
-            <div className="kv-inset flex items-center justify-between gap-3 rounded-[4px] py-1 pl-3 pr-1">
-              <p className="min-w-0 break-all font-mono text-sm text-kv-aluminium">
-                {entry.username}
-              </p>
-              <button
-                type="button"
-                data-testid="tombol-salin-username-detail"
-                data-copied={copied ? "true" : "false"}
-                aria-label={t.entryDetail.copyUsernameAria}
-                onClick={() => void handleCopyUsername()}
-                className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-[3px] border border-kv-edge bg-kv-graphite px-3 py-2 text-sm font-medium text-kv-aluminium transition-colors hover:border-kv-fog hover:text-kv-amber"
-              >
-                {copied ? (
-                  <Check
-                    key="check"
-                    aria-hidden="true"
-                    className="kv-pop size-4 text-kv-amber"
-                  />
-                ) : (
-                  <Copy key="copy" aria-hidden="true" className="size-4" />
-                )}
-                {t.common.copy}
-              </button>
-            </div>
-          </div>
-
-          {entry.url !== "" && (
-            <div className="flex flex-col gap-1.5">
-              <p className="font-mono text-xs uppercase tracking-[0.18em] text-kv-fog">
-                URL
-              </p>
-              <div className="kv-inset flex items-center justify-between gap-3 rounded-[4px] py-1 pl-3 pr-1">
-                <p
-                  data-testid="nilai-url"
-                  className="min-w-0 break-all font-mono text-sm text-kv-aluminium"
+              {entryTags.length > 0 && (
+                <ul
+                  aria-label={t.tags.label}
+                  className="flex flex-wrap gap-1.5 pt-0.5"
                 >
-                  {entry.url}
-                </p>
-                <button
-                  type="button"
-                  data-testid="tombol-salin-url-detail"
-                  data-copied={urlCopied ? "true" : "false"}
-                  aria-label={t.entryDetail.copyUrlAria}
-                  onClick={() => void handleCopyUrl()}
-                  className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-[3px] border border-kv-edge bg-kv-graphite px-3 py-2 text-sm font-medium text-kv-aluminium transition-colors hover:border-kv-fog hover:text-kv-amber"
-                >
-                  {urlCopied ? (
-                    <Check
-                      key="check"
-                      aria-hidden="true"
-                      className="kv-pop size-4 text-kv-amber"
-                    />
-                  ) : (
-                    <Copy key="copy" aria-hidden="true" className="size-4" />
-                  )}
-                  {t.common.copy}
-                </button>
-              </div>
-            </div>
-          )}
-
-          <section
-            aria-label={t.entryDetail.password}
-            className="kv-inset flex flex-col gap-2.5 rounded-[4px] p-3.5"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="flex items-center gap-2 text-sm font-medium text-kv-aluminium">
-                <KeyRound
-                  aria-hidden="true"
-                  strokeWidth={1.75}
-                  className="size-4 text-kv-amber"
-                />
-                {t.entryDetail.password}
-              </h3>
-              <span className="font-mono text-xs uppercase tracking-[0.14em] text-kv-fog">
-                {showPassword
-                  ? t.entryDetail.visible
-                  : t.entryDetail.hidden}
-              </span>
-            </div>
-            {showPassword ? (
-              <output
-                data-testid="nilai-password"
-                className="kv-fade block break-all rounded-[4px] border border-kv-steel bg-kv-obsidian px-3 py-2.5 font-mono text-sm leading-relaxed text-kv-amber"
-              >
-                {passwordValue}
-              </output>
-            ) : (
-              <p className="rounded-[4px] border border-kv-line bg-kv-obsidian px-3 py-2.5 font-mono text-sm tracking-[0.18em] text-kv-fog">
-                {PASSWORD_MASK}
-              </p>
-            )}
-            <div className="flex flex-wrap items-center gap-2">
-              {showPassword ? (
-                <button
-                  type="button"
-                  data-testid="tombol-sembunyikan-password"
-                  onClick={() => hideField("password")}
-                  className="kv-btn kv-btn-secondary min-h-11 px-3"
-                >
-                  <EyeOff aria-hidden="true" className="size-4" />
-                  {t.common.hide}
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  data-testid="tombol-tampilkan-password"
-                  onClick={() => void runReveal("password")}
-                  className="kv-btn kv-btn-secondary min-h-11 px-3"
-                >
-                  <Eye aria-hidden="true" className="size-4" />
-                  {t.common.show}
-                </button>
+                  {entryTags.map((tag, index) => (
+                    <li
+                      key={`${tagKey(tag)}-${index}`}
+                      data-testid="chip-tag-detail"
+                      className="kv-chip border-kv-line text-kv-aluminium"
+                    >
+                      {tag}
+                    </li>
+                  ))}
+                </ul>
               )}
-              <button
-                type="button"
-                data-testid="tombol-salin-password"
-                data-copied={passwordCopied ? "true" : "false"}
-                aria-label={t.entryDetail.copyPasswordAria}
-                onClick={() => void runCopyPassword()}
-                className="kv-btn kv-btn-quiet min-h-11 px-3"
-              >
-                {passwordCopied ? (
-                  <Check
-                    key="check"
-                    aria-hidden="true"
-                    className="kv-pop size-4 text-kv-amber"
-                  />
-                ) : (
-                  <Copy key="copy" aria-hidden="true" className="size-4" />
-                )}
-                {t.common.copy}
-              </button>
             </div>
-          </section>
+          </div>
 
-          {entry.hasNotes && (
-            <section
-              aria-label={t.entryDetail.notes}
-              className="kv-inset flex flex-col gap-2.5 rounded-[4px] p-3.5"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="flex items-center gap-2 text-sm font-medium text-kv-aluminium">
-                  <StickyNote
+          {isLogin && (
+            <>
+              <div className="flex flex-col gap-1.5">
+                <p className="font-mono text-xs uppercase tracking-[0.18em] text-kv-fog">
+                  {t.entryDetail.username}
+                </p>
+                <div className="kv-inset flex items-center justify-between gap-3 rounded-[4px] py-1 pl-3 pr-1">
+                  <p className="min-w-0 break-all font-mono text-sm text-kv-aluminium">
+                    {entry.username}
+                  </p>
+                  <button
+                    type="button"
+                    data-testid="tombol-salin-username-detail"
+                    data-copied={copied ? "true" : "false"}
+                    aria-label={t.entryDetail.copyUsernameAria}
+                    onClick={() => void handleCopyUsername()}
+                    className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-[3px] border border-kv-edge bg-kv-graphite px-3 py-2 text-sm font-medium text-kv-aluminium transition-colors hover:border-kv-fog hover:text-kv-amber"
+                  >
+                    {copied ? (
+                      <Check
+                        key="check"
+                        aria-hidden="true"
+                        className="kv-pop size-4 text-kv-amber"
+                      />
+                    ) : (
+                      <Copy key="copy" aria-hidden="true" className="size-4" />
+                    )}
+                    {t.common.copy}
+                  </button>
+                </div>
+              </div>
+
+              {entry.url !== "" && (
+                <div className="flex flex-col gap-1.5">
+                  <p className="font-mono text-xs uppercase tracking-[0.18em] text-kv-fog">
+                    URL
+                  </p>
+                  <div className="kv-inset flex items-center justify-between gap-3 rounded-[4px] py-1 pl-3 pr-1">
+                    <p
+                      data-testid="nilai-url"
+                      className="min-w-0 break-all font-mono text-sm text-kv-aluminium"
+                    >
+                      {entry.url}
+                    </p>
+                    <button
+                      type="button"
+                      data-testid="tombol-salin-url-detail"
+                      data-copied={urlCopied ? "true" : "false"}
+                      aria-label={t.entryDetail.copyUrlAria}
+                      onClick={() => void handleCopyUrl()}
+                      className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-[3px] border border-kv-edge bg-kv-graphite px-3 py-2 text-sm font-medium text-kv-aluminium transition-colors hover:border-kv-fog hover:text-kv-amber"
+                    >
+                      {urlCopied ? (
+                        <Check
+                          key="check"
+                          aria-hidden="true"
+                          className="kv-pop size-4 text-kv-amber"
+                        />
+                      ) : (
+                        <Copy key="copy" aria-hidden="true" className="size-4" />
+                      )}
+                      {t.common.copy}
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="tombol-buka-situs"
+                    onClick={() => void handleOpenSite()}
+                    className="kv-btn kv-btn-secondary min-h-11 self-start px-3"
+                  >
+                    <ExternalLink aria-hidden="true" className="size-4" />
+                    {t.entry.openSite}
+                  </button>
+                </div>
+              )}
+
+              {renderSecretSection({
+                field: "password",
+                label: t.entryDetail.password,
+                icon: (
+                  <KeyRound
                     aria-hidden="true"
                     strokeWidth={1.75}
                     className="size-4 text-kv-amber"
                   />
-                  {t.entryDetail.notes}
-                </h3>
-                <span className="font-mono text-xs uppercase tracking-[0.14em] text-kv-fog">
-                  {showNotes ? t.entryDetail.visible : t.entryDetail.hidden}
-                </span>
-              </div>
-              {showNotes ? (
-                <output
-                  data-testid="nilai-catatan"
-                  className="kv-fade block whitespace-pre-wrap break-all rounded-[4px] border border-kv-steel bg-kv-obsidian px-3 py-2.5 font-mono text-sm leading-relaxed text-kv-aluminium"
-                >
-                  {notesValue}
-                </output>
-              ) : (
-                <p className="rounded-[4px] border border-kv-line bg-kv-obsidian px-3 py-2.5 font-mono text-sm tracking-[0.18em] text-kv-fog">
-                  {PASSWORD_MASK}
-                </p>
-              )}
-              <div className="flex flex-wrap items-center gap-2">
-                {showNotes ? (
-                  <button
-                    type="button"
-                    data-testid="tombol-sembunyikan-catatan"
-                    onClick={() => hideField("notes")}
-                    className="kv-btn kv-btn-secondary min-h-11 px-3"
-                  >
-                    <EyeOff aria-hidden="true" className="size-4" />
-                    {t.common.hide}
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    data-testid="tombol-tampilkan-catatan"
-                    onClick={() => void runReveal("notes")}
-                    className="kv-btn kv-btn-secondary min-h-11 px-3"
-                  >
-                    <Eye aria-hidden="true" className="size-4" />
-                    {t.common.show}
-                  </button>
-                )}
-              </div>
-            </section>
+                ),
+              })}
+            </>
           )}
 
-          {entry.hasTotp && (
+          {isCard && (
+            <>
+              {renderSecretSection({
+                field: "cardHolder",
+                label: t.entry.cardHolder,
+                icon: (
+                  <User
+                    aria-hidden="true"
+                    strokeWidth={1.75}
+                    className="size-4 text-kv-amber"
+                  />
+                ),
+              })}
+              {renderSecretSection({
+                field: "cardNumber",
+                label: t.entry.cardNumber,
+                icon: (
+                  <CreditCard
+                    aria-hidden="true"
+                    strokeWidth={1.75}
+                    className="size-4 text-kv-amber"
+                  />
+                ),
+                format: groupCardNumber,
+              })}
+              {renderSecretSection({
+                field: "cardExpiry",
+                label: t.entry.cardExpiry,
+                icon: (
+                  <Calendar
+                    aria-hidden="true"
+                    strokeWidth={1.75}
+                    className="size-4 text-kv-amber"
+                  />
+                ),
+              })}
+              {renderSecretSection({
+                field: "cardSecurityCode",
+                label: t.entry.cardSecurityCode,
+                icon: (
+                  <Lock
+                    aria-hidden="true"
+                    strokeWidth={1.75}
+                    className="size-4 text-kv-amber"
+                  />
+                ),
+              })}
+            </>
+          )}
+
+          {entry.hasNotes &&
+            renderSecretSection({
+              field: "notes",
+              label: t.entryDetail.notes,
+              multiline: true,
+              icon: (
+                <StickyNote
+                  aria-hidden="true"
+                  strokeWidth={1.75}
+                  className="size-4 text-kv-amber"
+                />
+              ),
+            })}
+
+          {isLogin && entry.hasTotp && (
             <section
               aria-label={t.entryDetail.totp}
               className="kv-inset flex flex-col gap-2.5 rounded-[4px] p-3.5"
@@ -847,6 +1049,79 @@ export function EntryDetail({
                   </button>
                 )}
               </div>
+            </section>
+          )}
+
+          {isLogin && entry.historyCount > 0 && (
+            <section
+              aria-label={t.entry.passwordHistory}
+              data-testid="bagian-riwayat"
+              className="kv-inset flex flex-col gap-2.5 rounded-[4px] p-3.5"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="flex items-center gap-2 text-sm font-medium text-kv-aluminium">
+                  <History
+                    aria-hidden="true"
+                    strokeWidth={1.75}
+                    className="size-4 text-kv-amber"
+                  />
+                  {t.entry.passwordHistory}
+                </h3>
+              </div>
+              {history === null ? (
+                <button
+                  type="button"
+                  data-testid="tombol-tampilkan-riwayat"
+                  disabled={historyLoading}
+                  onClick={() => void runLoadHistory()}
+                  className="kv-btn kv-btn-secondary min-h-11 self-start px-3"
+                >
+                  <History aria-hidden="true" className="size-4" />
+                  {historyLoading
+                    ? t.entry.historyLoading
+                    : t.entry.showHistory}
+                </button>
+              ) : (
+                <>
+                  {history.length === 0 ? (
+                    <p className="rounded-[4px] border border-kv-line bg-kv-obsidian px-3 py-2.5 text-sm text-kv-fog">
+                      {t.entry.historyEmpty}
+                    </p>
+                  ) : (
+                    <ol
+                      data-testid="daftar-riwayat"
+                      className="flex flex-col gap-2"
+                    >
+                      {history.map((item, index) => (
+                        <li
+                          key={`${item.replacedAt}-${index}`}
+                          data-testid="item-riwayat"
+                          className="flex flex-col gap-1 rounded-[4px] border border-kv-line bg-kv-obsidian px-3 py-2"
+                        >
+                          <span className="break-all font-mono text-sm text-kv-aluminium">
+                            {item.password}
+                          </span>
+                          <time
+                            dateTime={new Date(item.replacedAt).toISOString()}
+                            className="font-mono text-xs text-kv-fog"
+                          >
+                            {formatHistoryDate(item.replacedAt, language)}
+                          </time>
+                        </li>
+                      ))}
+                    </ol>
+                  )}
+                  <button
+                    type="button"
+                    data-testid="tombol-sembunyikan-riwayat"
+                    onClick={hideHistory}
+                    className="kv-btn kv-btn-quiet min-h-11 self-start px-3"
+                  >
+                    <EyeOff aria-hidden="true" className="size-4" />
+                    {t.entry.hideHistory}
+                  </button>
+                </>
+              )}
             </section>
           )}
 
