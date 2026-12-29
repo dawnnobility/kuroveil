@@ -1,5 +1,15 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, Check, Copy } from "lucide-react";
+import {
+  ArrowLeft,
+  Check,
+  Copy,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Pencil,
+  StickyNote,
+  Trash2,
+} from "lucide-react";
 import { motion, useReducedMotion } from "motion/react";
 import { api, normalizeError, type ApiError } from "../lib/api";
 import { REVEAL_VISIBLE_MS } from "../lib/constants";
@@ -309,35 +319,46 @@ export function EntryDetail({
         initial={initial}
         animate={animate}
         transition={transition}
-        className="w-full max-w-[440px]"
+        className="w-full max-w-[440px] sm:max-w-[460px] lg:h-full lg:w-[480px] lg:max-w-[480px]"
       >
         <section
           data-testid="detail-entri"
-          className="flex max-h-[calc(100dvh-2rem)] flex-col gap-4 overflow-y-auto rounded-[2px] border border-kv-steel bg-kv-graphite p-4"
+          className="kv-panel kv-brackets relative flex max-h-[calc(100dvh-2rem)] flex-col gap-5 overflow-y-auto rounded-[6px] border border-kv-steel bg-kv-graphite p-5 sm:p-6 lg:h-full lg:max-h-none lg:rounded-none lg:border-y-0 lg:border-r-0 lg:border-l lg:p-7 lg:shadow-[-32px_0_64px_-32px_rgb(0_0_0/0.95)]"
         >
-          <div className="flex items-center">
+          <div className="flex items-center justify-between gap-3">
             <button
               ref={backRef}
               type="button"
               data-testid="tombol-kembali"
               aria-label="Kembali"
               onClick={onClose}
-              className="inline-flex min-h-11 items-center gap-2 rounded-[2px] border border-kv-steel bg-kv-obsidian px-3 py-2 text-sm font-medium text-kv-amber transition-colors hover:border-kv-fog"
+              className="inline-flex min-h-11 items-center gap-2 rounded-[4px] border border-kv-edge bg-kv-obsidian px-3 py-2 text-sm font-medium text-kv-aluminium transition-colors hover:border-kv-fog hover:text-kv-amber"
             >
               <ArrowLeft aria-hidden="true" className="size-4" />
               Kembali
             </button>
+            <span className="font-mono text-xs uppercase tracking-[0.18em] text-kv-fog">
+              Detail entri
+            </span>
           </div>
 
-          <h2 className="font-display text-2xl leading-tight text-kv-aluminium">
-            {entry.title}
-          </h2>
+          <div className="flex items-start gap-3">
+            <span className="kv-icon-badge mt-0.5" aria-hidden="true">
+              <KeyRound className="size-5" strokeWidth={1.75} />
+            </span>
+            <div className="flex min-w-0 flex-col gap-1">
+              <p className="kv-eyebrow">Rahasia tersimpan</p>
+              <h2 className="break-words font-display text-2xl leading-tight text-kv-aluminium">
+                {entry.title}
+              </h2>
+            </div>
+          </div>
 
           <div className="flex flex-col gap-1.5">
-            <p className="text-xs uppercase tracking-[0.2em] text-kv-fog">
+            <p className="font-mono text-xs uppercase tracking-[0.18em] text-kv-fog">
               Nama pengguna
             </p>
-            <div className="flex items-center justify-between gap-3">
+            <div className="kv-inset flex items-center justify-between gap-3 rounded-[4px] py-1 pl-3 pr-1">
               <p className="min-w-0 break-all font-mono text-sm text-kv-aluminium">
                 {entry.username}
               </p>
@@ -347,12 +368,16 @@ export function EntryDetail({
                 data-copied={copied ? "true" : "false"}
                 aria-label="Salin nama pengguna"
                 onClick={() => void handleCopyUsername()}
-                className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-[2px] border border-kv-steel bg-kv-obsidian px-3 py-2 text-sm font-medium text-kv-fog transition-colors hover:text-kv-amber"
+                className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-[3px] border border-kv-edge bg-kv-graphite px-3 py-2 text-sm font-medium text-kv-aluminium transition-colors hover:border-kv-fog hover:text-kv-amber"
               >
                 {copied ? (
-                  <Check aria-hidden="true" className="size-4 text-kv-amber" />
+                  <Check
+                    key="check"
+                    aria-hidden="true"
+                    className="kv-pop size-4 text-kv-amber"
+                  />
                 ) : (
-                  <Copy aria-hidden="true" className="size-4" />
+                  <Copy key="copy" aria-hidden="true" className="size-4" />
                 )}
                 Salin
               </button>
@@ -361,18 +386,30 @@ export function EntryDetail({
 
           <section
             aria-label="Kata sandi"
-            className="flex flex-col gap-2 rounded-[2px] border border-kv-steel bg-kv-obsidian/60 p-3"
+            className="kv-inset flex flex-col gap-2.5 rounded-[4px] p-3.5"
           >
-            <h3 className="text-sm font-medium text-kv-aluminium">Kata sandi</h3>
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="flex items-center gap-2 text-sm font-medium text-kv-aluminium">
+                <KeyRound
+                  aria-hidden="true"
+                  strokeWidth={1.75}
+                  className="size-4 text-kv-amber"
+                />
+                Kata sandi
+              </h3>
+              <span className="font-mono text-xs uppercase tracking-[0.14em] text-kv-fog">
+                {showPassword ? "Terlihat" : "Tersembunyi"}
+              </span>
+            </div>
             {showPassword ? (
               <output
                 data-testid="nilai-password"
-                className="block break-all rounded-[2px] bg-kv-obsidian px-3 py-2 font-mono text-sm text-kv-aluminium"
+                className="kv-fade block break-all rounded-[4px] border border-kv-steel bg-kv-obsidian px-3 py-2.5 font-mono text-sm leading-relaxed text-kv-amber"
               >
                 {passwordValue}
               </output>
             ) : (
-              <p className="rounded-[2px] bg-kv-obsidian px-3 py-2 font-mono text-sm text-kv-fog">
+              <p className="rounded-[4px] border border-kv-line bg-kv-obsidian px-3 py-2.5 font-mono text-sm tracking-[0.18em] text-kv-fog">
                 {PASSWORD_MASK}
               </p>
             )}
@@ -382,8 +419,9 @@ export function EntryDetail({
                   type="button"
                   data-testid="tombol-sembunyikan-password"
                   onClick={() => hideField("password")}
-                  className="inline-flex min-h-11 items-center justify-center rounded-[2px] border border-kv-steel bg-kv-graphite px-3 py-2 text-sm font-medium text-kv-amber transition-colors hover:border-kv-fog"
+                  className="kv-btn kv-btn-secondary min-h-11 px-3"
                 >
+                  <EyeOff aria-hidden="true" className="size-4" />
                   Sembunyikan
                 </button>
               ) : (
@@ -391,8 +429,9 @@ export function EntryDetail({
                   type="button"
                   data-testid="tombol-tampilkan-password"
                   onClick={() => void runReveal("password")}
-                  className="inline-flex min-h-11 items-center justify-center rounded-[2px] border border-kv-steel bg-kv-graphite px-3 py-2 text-sm font-medium text-kv-amber transition-colors hover:border-kv-fog"
+                  className="kv-btn kv-btn-secondary min-h-11 px-3"
                 >
+                  <Eye aria-hidden="true" className="size-4" />
                   Tampilkan
                 </button>
               )}
@@ -402,12 +441,16 @@ export function EntryDetail({
                 data-copied={passwordCopied ? "true" : "false"}
                 aria-label="Salin kata sandi"
                 onClick={() => void runCopyPassword()}
-                className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-[2px] border border-kv-steel bg-kv-graphite px-3 py-2 text-sm font-medium text-kv-fog transition-colors hover:text-kv-amber"
+                className="kv-btn kv-btn-quiet min-h-11 px-3"
               >
                 {passwordCopied ? (
-                  <Check aria-hidden="true" className="size-4 text-kv-amber" />
+                  <Check
+                    key="check"
+                    aria-hidden="true"
+                    className="kv-pop size-4 text-kv-amber"
+                  />
                 ) : (
-                  <Copy aria-hidden="true" className="size-4" />
+                  <Copy key="copy" aria-hidden="true" className="size-4" />
                 )}
                 Salin
               </button>
@@ -417,18 +460,30 @@ export function EntryDetail({
           {entry.hasNotes && (
             <section
               aria-label="Catatan"
-              className="flex flex-col gap-2 rounded-[2px] border border-kv-steel bg-kv-obsidian/60 p-3"
+              className="kv-inset flex flex-col gap-2.5 rounded-[4px] p-3.5"
             >
-              <h3 className="text-sm font-medium text-kv-aluminium">Catatan</h3>
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="flex items-center gap-2 text-sm font-medium text-kv-aluminium">
+                  <StickyNote
+                    aria-hidden="true"
+                    strokeWidth={1.75}
+                    className="size-4 text-kv-amber"
+                  />
+                  Catatan
+                </h3>
+                <span className="font-mono text-xs uppercase tracking-[0.14em] text-kv-fog">
+                  {showNotes ? "Terlihat" : "Tersembunyi"}
+                </span>
+              </div>
               {showNotes ? (
                 <output
                   data-testid="nilai-catatan"
-                  className="block whitespace-pre-wrap break-all rounded-[2px] bg-kv-obsidian px-3 py-2 font-mono text-sm text-kv-aluminium"
+                  className="kv-fade block whitespace-pre-wrap break-all rounded-[4px] border border-kv-steel bg-kv-obsidian px-3 py-2.5 font-mono text-sm leading-relaxed text-kv-aluminium"
                 >
                   {notesValue}
                 </output>
               ) : (
-                <p className="rounded-[2px] bg-kv-obsidian px-3 py-2 font-mono text-sm text-kv-fog">
+                <p className="rounded-[4px] border border-kv-line bg-kv-obsidian px-3 py-2.5 font-mono text-sm tracking-[0.18em] text-kv-fog">
                   {PASSWORD_MASK}
                 </p>
               )}
@@ -438,8 +493,9 @@ export function EntryDetail({
                     type="button"
                     data-testid="tombol-sembunyikan-catatan"
                     onClick={() => hideField("notes")}
-                    className="inline-flex min-h-11 items-center justify-center rounded-[2px] border border-kv-steel bg-kv-graphite px-3 py-2 text-sm font-medium text-kv-amber transition-colors hover:border-kv-fog"
+                    className="kv-btn kv-btn-secondary min-h-11 px-3"
                   >
+                    <EyeOff aria-hidden="true" className="size-4" />
                     Sembunyikan
                   </button>
                 ) : (
@@ -447,8 +503,9 @@ export function EntryDetail({
                     type="button"
                     data-testid="tombol-tampilkan-catatan"
                     onClick={() => void runReveal("notes")}
-                    className="inline-flex min-h-11 items-center justify-center rounded-[2px] border border-kv-steel bg-kv-graphite px-3 py-2 text-sm font-medium text-kv-amber transition-colors hover:border-kv-fog"
+                    className="kv-btn kv-btn-secondary min-h-11 px-3"
                   >
+                    <Eye aria-hidden="true" className="size-4" />
                     Tampilkan
                   </button>
                 )}
@@ -457,14 +514,15 @@ export function EntryDetail({
           )}
 
           {(onEdit || onDelete) && (
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2 border-t border-kv-line pt-4">
               {onEdit && (
                 <button
                   type="button"
                   data-testid="tombol-ubah"
                   onClick={() => onEdit?.(entry)}
-                  className="inline-flex min-h-11 items-center justify-center rounded-[2px] border border-kv-steel bg-kv-obsidian px-4 py-2 text-sm font-medium text-kv-amber transition-colors hover:border-kv-fog"
+                  className="kv-btn kv-btn-secondary min-h-11 flex-1 px-4 sm:flex-none"
                 >
+                  <Pencil aria-hidden="true" className="size-4" />
                   Ubah
                 </button>
               )}
@@ -473,8 +531,9 @@ export function EntryDetail({
                   type="button"
                   data-testid="tombol-hapus"
                   onClick={() => onDelete?.(entry)}
-                  className="inline-flex min-h-11 items-center justify-center rounded-[2px] border border-kv-alert bg-kv-obsidian px-4 py-2 text-sm font-medium text-kv-alert transition-colors hover:bg-kv-graphite"
+                  className="kv-btn kv-btn-danger min-h-11 px-4"
                 >
+                  <Trash2 aria-hidden="true" className="size-4" />
                   Hapus
                 </button>
               )}

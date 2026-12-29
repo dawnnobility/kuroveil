@@ -5,6 +5,20 @@ import {
   useState,
   type FormEvent,
 } from "react";
+import {
+  Check,
+  CircleAlert,
+  Eye,
+  EyeOff,
+  FileText,
+  KeyRound,
+  LoaderCircle,
+  RefreshCw,
+  SquarePen,
+  StickyNote,
+  UserRound,
+  Wand2,
+} from "lucide-react";
 import { motion, useReducedMotion } from "motion/react";
 import { api, type ApiError } from "../lib/api";
 import { attemptSecretAction } from "../lib/secretAction";
@@ -428,42 +442,72 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
     ? { duration: 0.26 }
     : { duration: 0.26, ease: SHEET_EASE };
 
+  const fieldError = (field: FieldName) =>
+    errors[field] ? (
+      <p
+        role="alert"
+        id={ERROR_IDS[field]}
+        className="flex items-start gap-2 text-sm text-kv-alert"
+      >
+        <CircleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+        <span>{errors[field]}</span>
+      </p>
+    ) : null;
+
   return (
     <>
       <div
         inert={verifyOpen}
         aria-hidden={verifyOpen ? true : undefined}
-        className="fixed inset-0 z-40 flex items-end justify-center overflow-y-auto bg-kv-obsidian/[0.72] px-5 pt-4 pb-[max(1.5rem,env(safe-area-inset-bottom))]"
+        className="fixed inset-0 z-40 flex items-end justify-center overflow-y-auto bg-kv-obsidian/[0.72] px-4 pt-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] backdrop-blur-[2px] sm:items-center sm:p-6"
       >
         <motion.div
           initial={initial}
           animate={animate}
           transition={transition}
-          className="w-full max-w-[440px]"
+          className="w-full max-w-[460px]"
         >
           <section
             role="dialog"
             aria-modal={verifyOpen ? undefined : "true"}
             aria-labelledby={dialogTitleId}
             data-testid="formulir-entri"
-            className="flex max-h-[calc(100dvh-2rem)] flex-col gap-4 overflow-y-auto rounded-[2px] border border-kv-steel bg-kv-graphite p-4"
+            className="kv-panel kv-brackets relative flex max-h-[calc(100dvh-2rem)] flex-col gap-4 overflow-y-auto rounded-[6px] border border-kv-steel bg-kv-graphite p-5 sm:p-6"
           >
-            <h2
-              id={dialogTitleId}
-              className="font-display text-2xl leading-tight text-kv-aluminium"
-            >
-              {entry ? "Ubah entri" : "Tambah entri"}
-            </h2>
+            <span className="kv-keyline" />
+            <div className="flex items-start gap-3">
+              <span className="kv-icon-badge" aria-hidden="true">
+                <SquarePen className="size-5" strokeWidth={1.75} />
+              </span>
+              <div className="flex min-w-0 flex-col gap-1">
+                <p className="kv-eyebrow">
+                  {entry ? "Perbarui rahasia" : "Entri baru"}
+                </p>
+                <h2
+                  id={dialogTitleId}
+                  className="font-display text-2xl leading-tight text-kv-aluminium"
+                >
+                  {entry ? "Ubah entri" : "Tambah entri"}
+                </h2>
+              </div>
+            </div>
 
             {loading ? (
               <div className="flex flex-col gap-3">
-                <p role="status" className="text-sm text-kv-fog">
+                <p
+                  role="status"
+                  className="flex items-center gap-2.5 rounded-[4px] border border-kv-line bg-kv-obsidian px-4 py-3 text-sm text-kv-fog"
+                >
+                  <LoaderCircle
+                    aria-hidden="true"
+                    className="kv-spin size-4 shrink-0 text-kv-amber"
+                  />
                   Memuat entri…
                 </p>
                 <button
                   type="button"
                   onClick={handleClose}
-                  className="inline-flex min-h-11 items-center justify-center rounded-[2px] border border-kv-steel bg-kv-graphite px-4 py-2 text-sm font-medium text-kv-fog transition-colors hover:border-kv-fog hover:text-kv-aluminium"
+                  className="kv-btn kv-btn-quiet w-full px-4"
                 >
                   Batal
                 </button>
@@ -475,118 +519,135 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
                 className="flex flex-col gap-4"
               >
                 {submitError && (
-                  <p role="alert" className="text-sm text-kv-alert">
-                    {submitError}
+                  <p
+                    role="alert"
+                    className="flex items-start gap-2 rounded-[4px] border border-kv-alert/50 bg-kv-obsidian px-3 py-2 text-sm text-kv-alert"
+                  >
+                    <CircleAlert
+                      aria-hidden="true"
+                      className="mt-0.5 size-4 shrink-0"
+                    />
+                    <span>{submitError}</span>
                   </p>
                 )}
 
                 {passwordLoadError && (
-                  <div className="flex flex-col items-start gap-2">
-                    <p role="alert" className="text-sm text-kv-alert">
-                      {passwordLoadError}
+                  <div className="flex flex-col items-start gap-2.5 rounded-[4px] border border-kv-alert/50 bg-kv-obsidian px-3 py-2.5">
+                    <p
+                      role="alert"
+                      className="flex items-start gap-2 text-sm text-kv-alert"
+                    >
+                      <CircleAlert
+                        aria-hidden="true"
+                        className="mt-0.5 size-4 shrink-0"
+                      />
+                      <span>{passwordLoadError}</span>
                     </p>
                     <button
                       ref={retryPasswordRef}
                       type="button"
                       onClick={retryPasswordLoad}
-                      className="inline-flex min-h-11 items-center justify-center rounded-[2px] border border-kv-steel bg-kv-graphite px-3 py-2 text-sm font-medium text-kv-amber transition-colors hover:border-kv-fog"
+                      className="kv-btn kv-btn-secondary min-h-11 px-3"
                     >
+                      <RefreshCw aria-hidden="true" className="size-4" />
                       Coba lagi
                     </button>
                   </div>
                 )}
 
                 {notesLoadError && (
-                  <div className="flex flex-col items-start gap-2">
-                    <p role="alert" className="text-sm text-kv-alert">
-                      {notesLoadError}
+                  <div className="flex flex-col items-start gap-2.5 rounded-[4px] border border-kv-alert/50 bg-kv-obsidian px-3 py-2.5">
+                    <p
+                      role="alert"
+                      className="flex items-start gap-2 text-sm text-kv-alert"
+                    >
+                      <CircleAlert
+                        aria-hidden="true"
+                        className="mt-0.5 size-4 shrink-0"
+                      />
+                      <span>{notesLoadError}</span>
                     </p>
                     <button
                       ref={retryNotesRef}
                       type="button"
                       onClick={retryNotesLoad}
                       disabled={notesLoading}
-                      className="inline-flex min-h-11 items-center justify-center rounded-[2px] border border-kv-steel bg-kv-graphite px-3 py-2 text-sm font-medium text-kv-amber transition-colors hover:border-kv-fog disabled:cursor-not-allowed disabled:opacity-40"
+                      className="kv-btn kv-btn-secondary min-h-11 px-3"
                     >
+                      <RefreshCw aria-hidden="true" className="size-4" />
                       Coba lagi
                     </button>
                   </div>
                 )}
 
                 <div className="flex flex-col gap-1.5">
-                  <label
-                    htmlFor={titleFieldId}
-                    className="text-sm font-medium text-kv-aluminium"
-                  >
+                  <label htmlFor={titleFieldId} className="kv-label">
                     Judul
                   </label>
-                  <input
-                    ref={titleRef}
-                    id={titleFieldId}
-                    data-testid="input-judul"
-                    type="text"
-                    value={title}
-                    onChange={(event) => {
-                      setTitle(event.target.value);
-                      clearFieldError("title");
-                    }}
-                    aria-invalid={invalid("title")}
-                    aria-describedby={errorId("title")}
-                    autoComplete="off"
-                    className="min-h-11 w-full rounded-[2px] border border-kv-steel bg-kv-obsidian px-3 py-2 text-base text-kv-aluminium"
-                  />
-                  {errors.title && (
-                    <p
-                      role="alert"
-                      id="galat-judul"
-                      className="text-sm text-kv-alert"
-                    >
-                      {errors.title}
-                    </p>
-                  )}
+                  <div className="relative">
+                    <FileText
+                      aria-hidden="true"
+                      strokeWidth={1.75}
+                      className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-kv-fog"
+                    />
+                    <input
+                      ref={titleRef}
+                      id={titleFieldId}
+                      data-testid="input-judul"
+                      type="text"
+                      value={title}
+                      onChange={(event) => {
+                        setTitle(event.target.value);
+                        clearFieldError("title");
+                      }}
+                      aria-invalid={invalid("title")}
+                      aria-describedby={errorId("title")}
+                      autoComplete="off"
+                      className="kv-input kv-input-icon"
+                    />
+                  </div>
+                  {fieldError("title")}
                 </div>
 
                 <div className="flex flex-col gap-1.5">
-                  <label
-                    htmlFor={usernameFieldId}
-                    className="text-sm font-medium text-kv-aluminium"
-                  >
+                  <label htmlFor={usernameFieldId} className="kv-label">
                     Nama pengguna
                   </label>
-                  <input
-                    ref={usernameRef}
-                    id={usernameFieldId}
-                    data-testid="input-username"
-                    type="text"
-                    value={username}
-                    onChange={(event) => {
-                      setUsername(event.target.value);
-                      clearFieldError("username");
-                    }}
-                    aria-invalid={invalid("username")}
-                    aria-describedby={errorId("username")}
-                    autoComplete="off"
-                    className="min-h-11 w-full rounded-[2px] border border-kv-steel bg-kv-obsidian px-3 py-2 text-base text-kv-aluminium"
-                  />
-                  {errors.username && (
-                    <p
-                      role="alert"
-                      id="galat-username"
-                      className="text-sm text-kv-alert"
-                    >
-                      {errors.username}
-                    </p>
-                  )}
+                  <div className="relative">
+                    <UserRound
+                      aria-hidden="true"
+                      strokeWidth={1.75}
+                      className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-kv-fog"
+                    />
+                    <input
+                      ref={usernameRef}
+                      id={usernameFieldId}
+                      data-testid="input-username"
+                      type="text"
+                      value={username}
+                      onChange={(event) => {
+                        setUsername(event.target.value);
+                        clearFieldError("username");
+                      }}
+                      aria-invalid={invalid("username")}
+                      aria-describedby={errorId("username")}
+                      autoComplete="off"
+                      className="kv-input kv-input-icon"
+                    />
+                  </div>
+                  {fieldError("username")}
                 </div>
 
                 <div className="flex flex-col gap-1.5">
-                  <label
-                    htmlFor={passwordFieldId}
-                    className="text-sm font-medium text-kv-aluminium"
-                  >
+                  <label htmlFor={passwordFieldId} className="kv-label">
                     Kata sandi
                   </label>
-                  <div className="flex flex-wrap items-stretch gap-2">
+                  <div className="relative">
+                    <KeyRound
+                      aria-hidden="true"
+                      strokeWidth={1.75}
+                      className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-kv-fog"
+                    />
                     <input
                       ref={passwordRef}
                       id={passwordFieldId}
@@ -600,33 +661,33 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
                       aria-invalid={invalid("password")}
                       aria-describedby={errorId("password")}
                       autoComplete="off"
-                      className="min-h-11 min-w-0 flex-1 rounded-[2px] border border-kv-steel bg-kv-obsidian px-3 py-2 font-mono text-base text-kv-aluminium"
+                      className="kv-input kv-input-icon font-mono"
                     />
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
                       onClick={() => setShowPassword((prev) => !prev)}
-                      className="inline-flex min-h-11 items-center justify-center rounded-[2px] border border-kv-steel bg-kv-graphite px-3 py-2 text-sm font-medium text-kv-amber transition-colors hover:border-kv-fog"
+                      className="kv-btn kv-btn-secondary min-h-11 px-3"
                     >
+                      {showPassword ? (
+                        <EyeOff aria-hidden="true" className="size-4" />
+                      ) : (
+                        <Eye aria-hidden="true" className="size-4" />
+                      )}
                       {showPassword ? "Sembunyikan" : "Tampilkan"}
                     </button>
                     <button
                       type="button"
                       aria-expanded={generatorOpen}
                       onClick={() => setGeneratorOpen((prev) => !prev)}
-                      className="inline-flex min-h-11 items-center justify-center rounded-[2px] border border-kv-steel bg-kv-graphite px-3 py-2 text-sm font-medium text-kv-amber transition-colors hover:border-kv-fog"
+                      className="kv-btn kv-btn-secondary min-h-11 px-3"
                     >
+                      <Wand2 aria-hidden="true" className="size-4" />
                       Generator
                     </button>
                   </div>
-                  {errors.password && (
-                    <p
-                      role="alert"
-                      id="galat-password"
-                      className="text-sm text-kv-alert"
-                    >
-                      {errors.password}
-                    </p>
-                  )}
+                  {fieldError("password")}
                   {generatorOpen && (
                     <GeneratorPanel
                       onUse={(value) => {
@@ -638,38 +699,34 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
                 </div>
 
                 <div className="flex flex-col gap-1.5">
-                  <label
-                    htmlFor={notesFieldId}
-                    className="text-sm font-medium text-kv-aluminium"
-                  >
+                  <label htmlFor={notesFieldId} className="kv-label">
                     Catatan
                   </label>
-                  <textarea
-                    ref={notesRef}
-                    id={notesFieldId}
-                    data-testid="input-notes"
-                    rows={5}
-                    value={notes}
-                    onChange={(event) => {
-                      setNotes(event.target.value);
-                      clearFieldError("notes");
-                    }}
-                    aria-invalid={invalid("notes")}
-                    aria-describedby={errorId("notes")}
-                    className="w-full rounded-[2px] border border-kv-steel bg-kv-obsidian px-3 py-2 font-mono text-base text-kv-aluminium"
-                  />
-                  {errors.notes && (
-                    <p
-                      role="alert"
-                      id="galat-notes"
-                      className="text-sm text-kv-alert"
-                    >
-                      {errors.notes}
-                    </p>
-                  )}
+                  <div className="relative">
+                    <StickyNote
+                      aria-hidden="true"
+                      strokeWidth={1.75}
+                      className="pointer-events-none absolute left-3 top-3 size-4 text-kv-fog"
+                    />
+                    <textarea
+                      ref={notesRef}
+                      id={notesFieldId}
+                      data-testid="input-notes"
+                      rows={5}
+                      value={notes}
+                      onChange={(event) => {
+                        setNotes(event.target.value);
+                        clearFieldError("notes");
+                      }}
+                      aria-invalid={invalid("notes")}
+                      aria-describedby={errorId("notes")}
+                      className="kv-input kv-input-icon font-mono"
+                    />
+                  </div>
+                  {fieldError("notes")}
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2 border-t border-kv-line pt-4">
                   <button
                     ref={saveRef}
                     type="submit"
@@ -680,15 +737,23 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
                       passwordLoadError !== null ||
                       notesLoadError !== null
                     }
-                    className="inline-flex min-h-11 items-center justify-center rounded-[2px] bg-kv-amber px-4 py-2 text-sm font-semibold text-kv-obsidian transition-colors hover:bg-kv-ember disabled:cursor-not-allowed disabled:opacity-40"
+                    className="kv-btn kv-btn-primary min-h-11 flex-1 px-4 sm:flex-none"
                   >
+                    {saving ? (
+                      <LoaderCircle
+                        aria-hidden="true"
+                        className="kv-spin size-4"
+                      />
+                    ) : (
+                      <Check aria-hidden="true" className="size-4" />
+                    )}
                     Simpan entri
                   </button>
                   <button
                     type="button"
                     onClick={handleClose}
                     disabled={saving}
-                    className="inline-flex min-h-11 items-center justify-center rounded-[2px] border border-kv-steel bg-kv-graphite px-4 py-2 text-sm font-medium text-kv-fog transition-colors hover:border-kv-fog hover:text-kv-aluminium disabled:cursor-not-allowed disabled:opacity-40"
+                    className="kv-btn kv-btn-quiet min-h-11 px-4"
                   >
                     Batal
                   </button>

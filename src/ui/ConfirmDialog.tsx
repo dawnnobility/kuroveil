@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef } from "react";
+import { LoaderCircle, TriangleAlert } from "lucide-react";
 import { motion, useReducedMotion } from "motion/react";
 
 const SHEET_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
@@ -58,7 +59,7 @@ export function ConfirmDialog({
     : { duration: 0.26, ease: SHEET_EASE };
 
   return (
-    <div className="fixed inset-0 z-40 flex items-end justify-center bg-kv-obsidian/[0.72] px-5 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
+    <div className="fixed inset-0 z-40 flex items-end justify-center bg-kv-obsidian/[0.72] px-4 pt-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] backdrop-blur-[2px] sm:items-center sm:p-6">
       <motion.div
         initial={initial}
         animate={animate}
@@ -72,21 +73,28 @@ export function ConfirmDialog({
           aria-labelledby={titleId}
           aria-describedby={messageId}
           data-testid="dialog-konfirmasi"
-          className="flex flex-col gap-4 rounded-[2px] border border-kv-steel bg-kv-graphite p-5"
+          className="kv-panel kv-brackets relative flex flex-col gap-4 rounded-[6px] border border-kv-steel bg-kv-graphite p-5 sm:p-6"
         >
-          <div className="flex flex-col gap-1.5">
-            <h2
-              id={titleId}
-              className="font-display text-xl leading-tight text-kv-aluminium"
-            >
-              {title}
-            </h2>
-            <p id={messageId} className="text-sm leading-relaxed text-kv-fog">
-              {message}
-            </p>
+          <span className="kv-keyline" />
+          <div className="flex items-start gap-3">
+            <span className="kv-icon-badge text-kv-alert" aria-hidden="true">
+              <TriangleAlert className="size-5" strokeWidth={1.75} />
+            </span>
+            <div className="flex min-w-0 flex-col gap-1.5">
+              <p className="kv-eyebrow text-kv-alert">Tindakan permanen</p>
+              <h2
+                id={titleId}
+                className="font-display text-xl leading-tight text-kv-aluminium"
+              >
+                {title}
+              </h2>
+              <p id={messageId} className="text-sm leading-relaxed text-kv-fog">
+                {message}
+              </p>
+            </div>
           </div>
 
-          <div className="flex flex-col gap-2">
+          <div className="flex flex-col gap-2 border-t border-kv-line pt-4">
             <button
               type="button"
               onClick={() => {
@@ -94,18 +102,22 @@ export function ConfirmDialog({
               }}
               disabled={busy}
               data-testid="tombol-konfirmasi"
-              className="inline-flex min-h-11 items-center justify-center rounded-[2px] bg-kv-alert px-4 py-2 text-sm font-semibold text-kv-obsidian transition-colors hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+              className="kv-btn w-full border-kv-alert bg-kv-alert px-4 text-kv-obsidian hover:bg-kv-alert/90"
             >
+              {busy && (
+                <LoaderCircle aria-hidden="true" className="kv-spin size-4" />
+              )}
               {confirmLabel}
             </button>
             <button
               ref={cancelRef}
               type="button"
               data-testid="tombol-batal-konfirmasi"
+              disabled={busy}
               onClick={() => {
                 if (!busy) onCancel();
               }}
-              className="inline-flex min-h-11 items-center justify-center rounded-[2px] border border-kv-steel bg-kv-graphite px-4 py-2 text-sm font-medium text-kv-fog transition-colors hover:border-kv-fog hover:text-kv-aluminium"
+              className="kv-btn kv-btn-secondary w-full px-4"
             >
               Batal
             </button>

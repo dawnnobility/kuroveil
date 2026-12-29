@@ -1,4 +1,11 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import {
+  CircleAlert,
+  Fingerprint,
+  KeyRound,
+  LoaderCircle,
+  ShieldCheck,
+} from "lucide-react";
 import { motion, useReducedMotion } from "motion/react";
 import { api, normalizeError } from "../lib/api";
 import { useVault } from "../store/useVault";
@@ -127,7 +134,7 @@ export function VerifySheet({ entryId, onClose, onVerified }: VerifySheetProps) 
     : { duration: 0.26, ease: SHEET_EASE };
 
   return (
-    <div className="fixed inset-0 z-40 flex items-end justify-center bg-kv-obsidian/[0.72] px-5 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
+    <div className="fixed inset-0 z-40 flex items-end justify-center bg-kv-obsidian/[0.72] px-4 pt-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] backdrop-blur-[2px] sm:items-center sm:p-6">
       <motion.div
         initial={initial}
         animate={animate}
@@ -139,76 +146,110 @@ export function VerifySheet({ entryId, onClose, onVerified }: VerifySheetProps) 
           aria-modal="true"
           aria-labelledby={titleId}
           data-testid="lembar-verifikasi"
-          className="flex flex-col gap-4 rounded-[2px] border border-kv-steel bg-kv-graphite p-5"
+          className="kv-panel kv-brackets relative flex flex-col gap-4 rounded-[6px] border border-kv-steel bg-kv-graphite p-5 sm:p-6"
         >
-          <div className="flex flex-col gap-1.5">
-            <h2 id={titleId} className="text-xl leading-tight text-kv-aluminium">
-              Verifikasi diperlukan
-            </h2>
-            <p className="text-sm leading-relaxed text-kv-fog">
-              Verifikasi untuk mengakses rahasia entri ini.
-            </p>
+          <span className="kv-keyline" />
+          <div className="flex items-start gap-3">
+            <span className="kv-icon-badge" aria-hidden="true">
+              <ShieldCheck className="size-5" strokeWidth={1.75} />
+            </span>
+            <div className="flex min-w-0 flex-col gap-1">
+              <p className="kv-eyebrow">Proteksi rahasia</p>
+              <h2
+                id={titleId}
+                className="font-display text-xl leading-tight text-kv-aluminium"
+              >
+                Verifikasi diperlukan
+              </h2>
+              <p className="text-sm leading-relaxed text-kv-fog">
+                Verifikasi untuk mengakses rahasia entri ini.
+              </p>
+            </div>
           </div>
 
           {error && (
-            <p role="alert" className="text-sm text-kv-alert">
-              {error}
+            <p
+              role="alert"
+              className="flex items-start gap-2 rounded-[4px] border border-kv-alert/50 bg-kv-obsidian px-3 py-2 text-sm text-kv-alert"
+            >
+              <CircleAlert
+                aria-hidden="true"
+                className="mt-0.5 size-4 shrink-0"
+              />
+              <span>{error}</span>
             </p>
           )}
 
-          <button
-            ref={biometricRef}
-            type="button"
-            data-testid="tombol-gunakan-sidik-jari"
-            onClick={() => void handleBiometric()}
-            disabled={pending}
-            className="inline-flex min-h-11 items-center justify-center rounded-[2px] bg-kv-amber px-4 py-2 text-sm font-semibold text-kv-obsidian transition-colors hover:bg-kv-ember disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            Gunakan sidik jari
-          </button>
+          <div className="flex flex-col gap-2">
+            <button
+              ref={biometricRef}
+              type="button"
+              data-testid="tombol-gunakan-sidik-jari"
+              onClick={() => void handleBiometric()}
+              disabled={pending}
+              className="kv-btn kv-btn-primary w-full px-4"
+            >
+              {pending ? (
+                <LoaderCircle aria-hidden="true" className="kv-spin size-4" />
+              ) : (
+                <Fingerprint aria-hidden="true" className="size-4" />
+              )}
+              Gunakan sidik jari
+            </button>
 
-          <button
-            type="button"
-            data-testid="tombol-pakai-kata-sandi-induk"
-            onClick={handleOpenPassword}
-            disabled={pending}
-            aria-expanded={passwordMode}
-            className="inline-flex min-h-11 items-center justify-center rounded-[2px] border border-kv-steel bg-kv-obsidian px-4 py-2 text-sm font-medium text-kv-amber transition-colors hover:border-kv-fog disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            Pakai kata sandi induk
-          </button>
+            <button
+              type="button"
+              data-testid="tombol-pakai-kata-sandi-induk"
+              onClick={handleOpenPassword}
+              disabled={pending}
+              aria-expanded={passwordMode}
+              className="kv-btn kv-btn-secondary w-full px-4"
+            >
+              <KeyRound aria-hidden="true" className="size-4" />
+              Pakai kata sandi induk
+            </button>
+          </div>
 
           {passwordMode && (
             <form
               onSubmit={(event) => void handlePasswordSubmit(event)}
-              className="flex flex-col gap-3"
+              className="kv-inset flex flex-col gap-3 rounded-[4px] p-3.5"
               noValidate
             >
               <div className="flex flex-col gap-1.5">
-                <label
-                  htmlFor={passwordId}
-                  className="text-sm font-medium text-kv-aluminium"
-                >
+                <label htmlFor={passwordId} className="kv-label">
                   Kata sandi induk
                 </label>
-                <input
-                  ref={passwordInputRef}
-                  id={passwordId}
-                  data-testid="input-verifikasi-kata-sandi"
-                  type="password"
-                  value={password}
-                  onChange={(event) => setPassword(event.target.value)}
-                  disabled={pending}
-                  autoComplete="current-password"
-                  className="min-h-11 w-full rounded-[2px] border border-kv-steel bg-kv-obsidian px-3 py-2 text-base text-kv-aluminium"
-                />
+                <div className="relative">
+                  <KeyRound
+                    aria-hidden="true"
+                    strokeWidth={1.75}
+                    className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-kv-fog"
+                  />
+                  <input
+                    ref={passwordInputRef}
+                    id={passwordId}
+                    data-testid="input-verifikasi-kata-sandi"
+                    type="password"
+                    value={password}
+                    onChange={(event) => setPassword(event.target.value)}
+                    disabled={pending}
+                    autoComplete="current-password"
+                    className="kv-input kv-input-icon"
+                  />
+                </div>
               </div>
               <button
                 type="submit"
                 data-testid="tombol-verifikasi"
                 disabled={pending}
-                className="inline-flex min-h-11 items-center justify-center rounded-[2px] bg-kv-amber px-4 py-2 text-sm font-semibold text-kv-obsidian transition-colors hover:bg-kv-ember disabled:cursor-not-allowed disabled:opacity-40"
+                className="kv-btn kv-btn-primary w-full px-4"
               >
+                {pending ? (
+                  <LoaderCircle aria-hidden="true" className="kv-spin size-4" />
+                ) : (
+                  <ShieldCheck aria-hidden="true" className="size-4" />
+                )}
                 Verifikasi
               </button>
             </form>
@@ -218,7 +259,7 @@ export function VerifySheet({ entryId, onClose, onVerified }: VerifySheetProps) 
             type="button"
             onClick={onClose}
             disabled={pending}
-            className="inline-flex min-h-11 items-center justify-center rounded-[2px] border border-kv-steel bg-kv-graphite px-4 py-2 text-sm font-medium text-kv-fog transition-colors hover:border-kv-fog hover:text-kv-aluminium disabled:cursor-not-allowed disabled:opacity-40"
+            className="kv-btn kv-btn-quiet w-full px-4"
           >
             Batal
           </button>

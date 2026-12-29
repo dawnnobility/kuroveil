@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { LoaderCircle, Vault } from "lucide-react";
 import { SESSION_POLL_MS, TOUCH_THROTTLE_MS } from "./lib/constants";
 import { useVault } from "./store/useVault";
 import { FirstRunScreen } from "./ui/FirstRunScreen";
@@ -55,11 +56,35 @@ export default function App() {
   return (
     <>
       <VeilBackdrop open={phase === "unlocked"} />
-      <main className="relative z-10 mx-auto flex min-h-dvh w-full max-w-[480px] flex-col px-5">
+      <div
+        aria-hidden="true"
+        className="kv-ambient pointer-events-none fixed inset-0 z-0"
+      />
+      <div
+        aria-hidden="true"
+        className="kv-blueprint pointer-events-none fixed inset-0 z-0"
+      />
+      <main className="relative z-10 mx-auto flex min-h-dvh w-full max-w-[1280px] flex-col px-4 sm:px-6 lg:px-10">
         {phase === "loading" && (
-          <p role="status" className="m-auto text-sm text-kv-fog">
-            Membuka…
-          </p>
+          <div
+            role="status"
+            className="m-auto flex flex-col items-center gap-4 py-16"
+          >
+            <span
+              aria-hidden="true"
+              className="relative grid size-14 place-items-center rounded-[6px] border border-kv-edge/70 bg-kv-graphite text-kv-amber shadow-[inset_0_1px_0_rgb(213_219_224/0.08)]"
+            >
+              <span className="absolute -inset-1.5 -z-10 rounded-[8px] border border-kv-amber/25" />
+              <Vault className="size-6" strokeWidth={1.75} />
+            </span>
+            <p className="flex items-center gap-2 text-sm text-kv-fog">
+              <LoaderCircle
+                aria-hidden="true"
+                className="kv-spin size-4 text-kv-amber"
+              />
+              Membuka…
+            </p>
+          </div>
         )}
         {phase === "firstRun" && <FirstRunScreen />}
         {phase === "locked" && <LockScreen />}

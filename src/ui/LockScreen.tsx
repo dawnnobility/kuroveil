@@ -1,5 +1,14 @@
 import { useId, useRef, useState, type FormEvent } from "react";
+import {
+  CircleAlert,
+  Fingerprint,
+  KeyRound,
+  LoaderCircle,
+  Unlock,
+} from "lucide-react";
 import { useVault } from "../store/useVault";
+import { BrandBar } from "./BrandBar";
+import { SecurityStrip } from "./SecurityStrip";
 
 export function LockScreen() {
   const unlock = useVault((state) => state.unlock);
@@ -35,65 +44,126 @@ export function LockScreen() {
   }
 
   return (
-    <section data-testid="layar-kunci" className="flex w-full flex-col gap-6 py-10">
-      <header className="flex flex-col gap-3">
-        <p className="font-mono text-xs uppercase tracking-[0.2em] text-kv-amber">
-          Kuroveil
-        </p>
-        <h1 className="font-display text-3xl leading-tight text-kv-aluminium">
-          Buka brankas
-        </h1>
-      </header>
+    <section
+      data-testid="layar-kunci"
+      className="flex w-full flex-1 flex-col gap-6 py-4 lg:gap-8 lg:py-6"
+    >
+      <BrandBar status="Terkunci" tone="locked" />
 
-      {biometricUnlock && (
-        <button
-          type="button"
-          data-testid="tombol-buka-sidik-jari"
-          onClick={() => void handleBiometric()}
-          disabled={submitting}
-          className="inline-flex min-h-11 items-center justify-center rounded-[2px] border border-kv-steel bg-kv-graphite px-4 py-2 text-sm font-medium text-kv-amber transition-colors hover:border-kv-fog disabled:cursor-not-allowed disabled:opacity-40"
-        >
-          Buka dengan sidik jari
-        </button>
-      )}
-
-      <form onSubmit={(event) => void handleSubmit(event)} className="flex flex-col gap-4" noValidate>
-        <div className="flex flex-col gap-1.5">
-          <label htmlFor={inputId} className="text-sm font-medium text-kv-aluminium">
-            Kata sandi induk
-          </label>
-          <input
-            ref={inputRef}
-            id={inputId}
-            data-testid="input-buka"
-            type="password"
-            value={password}
-            onChange={(event) => {
-              setPassword(event.target.value);
-              if (error) clearError();
-            }}
-            autoComplete="current-password"
-            aria-describedby={error ? errorId : undefined}
-            aria-invalid={error ? true : undefined}
-            className="min-h-11 w-full rounded-[2px] border border-kv-steel bg-kv-obsidian px-3 py-2 text-base text-kv-aluminium"
-          />
+      <div className="flex flex-1 flex-col justify-center gap-8 lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,440px)] lg:items-center lg:gap-16 xl:gap-24">
+        <div className="flex flex-col gap-5">
+          <p className="kv-eyebrow">Brankas pribadi</p>
+          <h1 className="max-w-[12ch] font-display text-[clamp(2.25rem,5.4vw,3.9rem)] leading-[1.04] text-kv-aluminium">
+            Buka brankas
+          </h1>
+          <p className="max-w-md text-base leading-relaxed text-kv-fog">
+            Rahasia tersimpan hanya di perangkat ini. Buka dengan kata sandi
+            induk atau sidik jari.
+          </p>
+          <SecurityStrip className="hidden lg:grid lg:max-w-md" />
         </div>
 
-        {error && (
-          <p id={errorId} role="alert" data-testid="galat" className="text-sm text-kv-alert">
-            {error}
-          </p>
-        )}
+        <div className="kv-panel kv-brackets relative w-full p-5 sm:p-6 lg:p-7">
+          <span className="kv-keyline" />
+          <div className="flex flex-col gap-4">
+            {biometricUnlock && (
+              <>
+                <button
+                  type="button"
+                  data-testid="tombol-buka-sidik-jari"
+                  onClick={() => void handleBiometric()}
+                  disabled={submitting}
+                  className="kv-btn kv-btn-secondary w-full border-kv-amber/50 bg-kv-obsidian px-4 text-kv-aluminium hover:border-kv-amber hover:text-kv-amber"
+                >
+                  {submitting ? (
+                    <LoaderCircle
+                      aria-hidden="true"
+                      className="kv-spin size-4 text-kv-amber"
+                    />
+                  ) : (
+                    <Fingerprint
+                      aria-hidden="true"
+                      strokeWidth={1.75}
+                      className="size-4 text-kv-amber"
+                    />
+                  )}
+                  Buka dengan sidik jari
+                </button>
+                <div className="flex items-center gap-3">
+                  <span className="h-px flex-1 bg-kv-line" />
+                  <span className="font-mono text-xs uppercase tracking-[0.2em] text-kv-fog">
+                    atau
+                  </span>
+                  <span className="h-px flex-1 bg-kv-line" />
+                </div>
+              </>
+            )}
 
-        <button
-          type="submit"
-          data-testid="tombol-buka"
-          disabled={submitting}
-          className="inline-flex min-h-11 items-center justify-center rounded-[2px] bg-kv-amber px-4 py-2 text-sm font-semibold text-kv-obsidian transition-colors hover:bg-kv-ember disabled:cursor-not-allowed disabled:opacity-40"
-        >
-          Buka brankas
-        </button>
-      </form>
+            <form
+              onSubmit={(event) => void handleSubmit(event)}
+              className="flex flex-col gap-4"
+              noValidate
+            >
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor={inputId} className="kv-label">
+                  Kata sandi induk
+                </label>
+                <div className="relative">
+                  <KeyRound
+                    aria-hidden="true"
+                    strokeWidth={1.75}
+                    className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-kv-fog"
+                  />
+                  <input
+                    ref={inputRef}
+                    id={inputId}
+                    data-testid="input-buka"
+                    type="password"
+                    value={password}
+                    onChange={(event) => {
+                      setPassword(event.target.value);
+                      if (error) clearError();
+                    }}
+                    autoComplete="current-password"
+                    aria-describedby={error ? errorId : undefined}
+                    aria-invalid={error ? true : undefined}
+                    className="kv-input kv-input-icon"
+                  />
+                </div>
+              </div>
+
+              {error && (
+                <p
+                  id={errorId}
+                  role="alert"
+                  data-testid="galat"
+                  className="flex items-start gap-2 rounded-[4px] border border-kv-alert/50 bg-kv-obsidian px-3 py-2 text-sm text-kv-alert"
+                >
+                  <CircleAlert
+                    aria-hidden="true"
+                    className="mt-0.5 size-4 shrink-0"
+                  />
+                  <span>{error}</span>
+                </p>
+              )}
+
+              <button
+                type="submit"
+                data-testid="tombol-buka"
+                disabled={submitting}
+                className="kv-btn kv-btn-primary w-full px-4"
+              >
+                {submitting ? (
+                  <LoaderCircle aria-hidden="true" className="kv-spin size-4" />
+                ) : (
+                  <Unlock aria-hidden="true" className="size-4" />
+                )}
+                Buka brankas
+              </button>
+            </form>
+          </div>
+        </div>
+      </div>
     </section>
   );
 }

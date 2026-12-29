@@ -1,4 +1,12 @@
 import { useEffect, useId, useRef, useState } from "react";
+import {
+  Check,
+  CircleAlert,
+  Copy,
+  Dices,
+  FileText,
+  KeyRound,
+} from "lucide-react";
 import { api, normalizeError } from "../lib/api";
 import {
   PASSPHRASE_WORDS_MAX,
@@ -118,41 +126,54 @@ export function GeneratorPanel({ onUse }: GeneratorPanelProps) {
     }
   }
 
+  const tabClass = (active: boolean) =>
+    `inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-[3px] border px-3 py-2 text-sm font-medium transition-colors duration-150 motion-reduce:transition-none ${
+      active
+        ? "border-kv-amber/60 bg-kv-amber/15 text-kv-amber"
+        : "border-transparent text-kv-fog hover:bg-kv-graphite hover:text-kv-aluminium"
+    }`;
+
   return (
     <section
       data-testid="panel-generator"
-      className="flex flex-col gap-3 rounded-[2px] border border-kv-steel bg-kv-obsidian/60 p-3"
+      className="kv-inset flex flex-col gap-3.5 rounded-[4px] p-3.5"
     >
-      <div className="flex gap-2" role="group" aria-label="Jenis generator">
+      <div
+        className="flex gap-1 rounded-[4px] border border-kv-steel bg-kv-graphite/70 p-1"
+        role="group"
+        aria-label="Jenis generator"
+      >
         <button
           type="button"
           aria-pressed={mode === "password"}
           onClick={() => setMode("password")}
-          className={`min-h-11 flex-1 rounded-[2px] border px-3 py-2 text-sm font-medium transition-colors ${
-            mode === "password"
-              ? "border-kv-amber text-kv-amber"
-              : "border-kv-steel text-kv-fog hover:border-kv-fog"
-          }`}
+          className={tabClass(mode === "password")}
         >
+          <KeyRound
+            aria-hidden="true"
+            strokeWidth={1.75}
+            className="size-4 shrink-0"
+          />
           Kata sandi
         </button>
         <button
           type="button"
           aria-pressed={mode === "passphrase"}
           onClick={() => setMode("passphrase")}
-          className={`min-h-11 flex-1 rounded-[2px] border px-3 py-2 text-sm font-medium transition-colors ${
-            mode === "passphrase"
-              ? "border-kv-amber text-kv-amber"
-              : "border-kv-steel text-kv-fog hover:border-kv-fog"
-          }`}
+          className={tabClass(mode === "passphrase")}
         >
+          <FileText
+            aria-hidden="true"
+            strokeWidth={1.75}
+            className="size-4 shrink-0"
+          />
           Frasa sandi
         </button>
       </div>
 
       {mode === "password" ? (
-        <div className="flex flex-col gap-3">
-          <div className="flex flex-col gap-1.5">
+        <div className="flex flex-col gap-2.5">
+          <div className="flex flex-col gap-1">
             <div className="flex items-center justify-between gap-2">
               <label
                 htmlFor={lengthId}
@@ -160,7 +181,7 @@ export function GeneratorPanel({ onUse }: GeneratorPanelProps) {
               >
                 Panjang
               </label>
-              <span className="font-mono text-sm text-kv-fog">
+              <span className="rounded-[3px] border border-kv-steel bg-kv-obsidian px-2 py-0.5 font-mono text-xs tabular-nums text-kv-aluminium">
                 {options.length}
               </span>
             </div>
@@ -184,13 +205,13 @@ export function GeneratorPanel({ onUse }: GeneratorPanelProps) {
             {TOGGLES.map(({ key, label }) => (
               <label
                 key={key}
-                className="flex min-h-11 items-center gap-2 text-sm text-kv-aluminium"
+                className="flex min-h-11 cursor-pointer items-center gap-2.5 rounded-[4px] border border-kv-steel bg-kv-obsidian/70 px-3 text-sm text-kv-aluminium transition-colors hover:border-kv-edge has-[:checked]:border-kv-edge"
               >
                 <input
                   type="checkbox"
                   checked={options[key]}
                   onChange={() => toggleOption(key)}
-                  className="size-4 accent-kv-amber"
+                  className="size-4 shrink-0 accent-kv-amber"
                 />
                 {label}
               </label>
@@ -214,46 +235,58 @@ export function GeneratorPanel({ onUse }: GeneratorPanelProps) {
             step={1}
             value={wordsText}
             onChange={(event) => setWordsText(event.target.value)}
-            className="min-h-11 w-full rounded-[2px] border border-kv-steel bg-kv-obsidian px-3 py-2 text-base text-kv-aluminium"
+            className="kv-input font-mono"
           />
         </div>
       )}
 
       {error && (
-        <p role="alert" className="text-sm text-kv-alert">
-          {error}
+        <p
+          role="alert"
+          className="flex items-start gap-2 text-sm text-kv-alert"
+        >
+          <CircleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+          <span>{error}</span>
         </p>
       )}
 
-      <output
-        data-testid="hasil-generator"
-        className="block break-all rounded-[2px] bg-kv-obsidian px-3 py-2 font-mono text-sm text-kv-aluminium"
-      >
-        {result}
-      </output>
+      <div className="flex flex-col gap-1.5">
+        <span className="font-mono text-xs uppercase tracking-[0.16em] text-kv-fog">
+          Hasil
+        </span>
+        <output
+          data-testid="hasil-generator"
+          className="block min-h-11 w-full break-all rounded-[4px] border border-kv-steel bg-kv-obsidian px-3 py-2.5 font-mono text-sm leading-relaxed text-kv-amber"
+        >
+          {result}
+        </output>
+      </div>
 
       <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
           onClick={() => void runGenerate()}
-          className="inline-flex min-h-11 items-center justify-center rounded-[2px] border border-kv-steel bg-kv-graphite px-3 py-2 text-sm font-medium text-kv-fog transition-colors hover:text-kv-amber"
+          className="kv-btn kv-btn-secondary min-h-11 px-3"
         >
+          <Dices aria-hidden="true" className="size-4" />
           Acak ulang
         </button>
         <button
           type="button"
           onClick={() => void handleCopy()}
           disabled={result === ""}
-          className="inline-flex min-h-11 items-center justify-center rounded-[2px] border border-kv-steel bg-kv-graphite px-3 py-2 text-sm font-medium text-kv-fog transition-colors hover:text-kv-amber disabled:cursor-not-allowed disabled:opacity-40"
+          className="kv-btn kv-btn-quiet min-h-11 px-3"
         >
+          <Copy aria-hidden="true" className="size-4" />
           Salin
         </button>
         <button
           type="button"
           onClick={() => onUse(result)}
           disabled={result === ""}
-          className="inline-flex min-h-11 items-center justify-center rounded-[2px] bg-kv-amber px-4 py-2 text-sm font-semibold text-kv-obsidian transition-colors hover:bg-kv-ember disabled:cursor-not-allowed disabled:opacity-40"
+          className="kv-btn kv-btn-primary min-h-11 ml-auto px-4"
         >
+          <Check aria-hidden="true" className="size-4" />
           Pakai
         </button>
       </div>

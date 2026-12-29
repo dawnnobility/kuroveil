@@ -47,7 +47,7 @@ function panelInnerClass(index: number): string {
     index % 2 === 0
       ? "bg-gradient-to-b from-kv-graphite via-kv-obsidian to-kv-graphite"
       : "bg-gradient-to-b from-kv-obsidian via-kv-graphite to-kv-obsidian";
-  return `h-full w-full origin-top border-r ${border} ${skew} ${gradient}`;
+  return `kv-veil h-full w-full origin-top border-r ${border} ${skew} ${gradient}`;
 }
 
 export function VeilBackdrop({ open }: { open: boolean }) {
@@ -82,6 +82,16 @@ export function VeilBackdrop({ open }: { open: boolean }) {
           );
         })}
       </div>
+      <div
+        className={`absolute inset-x-0 top-0 h-44 bg-gradient-to-b from-kv-obsidian/90 to-transparent transition-opacity duration-500 motion-reduce:transition-none ${
+          open ? "opacity-0" : "opacity-100"
+        }`}
+      />
+      <div
+        className={`absolute inset-x-0 bottom-0 h-60 bg-gradient-to-t from-kv-obsidian via-kv-obsidian/70 to-transparent transition-opacity duration-500 motion-reduce:transition-none ${
+          open ? "opacity-0" : "opacity-100"
+        }`}
+      />
       <div className="absolute inset-y-0 right-0 w-px bg-kv-amber/70" />
     </div>
   );

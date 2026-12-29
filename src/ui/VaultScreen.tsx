@@ -1,14 +1,27 @@
 import { useEffect, useId, useRef, useState } from "react";
+import {
+  CircleAlert,
+  Fingerprint,
+  KeyRound,
+  Layers,
+  LoaderCircle,
+  Lock,
+  Plus,
+  ScanSearch,
+  Search,
+} from "lucide-react";
 import { api } from "../lib/api";
 import { SEARCH_DEBOUNCE_MS } from "../lib/constants";
 import { attemptSecretAction } from "../lib/secretAction";
 import type { EntryMeta } from "../lib/types";
 import { trimWhitespace } from "../lib/validation";
 import { useVault } from "../store/useVault";
+import { BrandBar } from "./BrandBar";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { EntryCard } from "./EntryCard";
 import { EntryDetail } from "./EntryDetail";
 import { EntryForm } from "./EntryForm";
+import { SecurityStrip } from "./SecurityStrip";
 import { VerifySheet } from "./VerifySheet";
 
 type FormState =
@@ -195,108 +208,217 @@ export function VaultScreen() {
   }
 
   const kosong = !entriesLoading && entries.length === 0;
+  const hasQuery = trimWhitespace(query) !== "";
+  const countLabel = hasQuery
+    ? `${entries.length} hasil`
+    : `${entries.length} entri`;
   const detailVisible =
     selected !== null && form === null && deleteTarget === null && verifyEdit === null;
 
   return (
-    <section data-testid="layar-brankas" className="flex w-full flex-col gap-5 py-10">
-      <header className="flex items-start justify-between gap-3">
-        <div className="flex flex-col gap-3">
-          <p className="font-mono text-xs uppercase tracking-[0.2em] text-kv-amber">
-            Kuroveil
-          </p>
-          <h1 className="font-display text-3xl leading-tight text-kv-aluminium">
-            Brankas
-          </h1>
-        </div>
-        <div className="flex flex-wrap items-center justify-end gap-2">
+    <section
+      data-testid="layar-brankas"
+      className="flex w-full flex-1 flex-col gap-5 py-4 lg:gap-6 lg:py-6"
+    >
+      <BrandBar status="Terbuka" tone="open" />
+
+      <div className="grid gap-7 lg:flex-1 lg:grid-cols-[minmax(0,330px)_minmax(0,1fr)] lg:gap-10 xl:grid-cols-[minmax(0,360px)_minmax(0,1fr)] xl:gap-14">
+        <div className="flex flex-col gap-5 lg:sticky lg:top-6 lg:self-start">
+          <div className="flex flex-col gap-2.5">
+            <p className="kv-eyebrow">Brankas pribadi</p>
+            <h1 className="font-display text-[clamp(2.25rem,4.2vw,3rem)] leading-[1.04] text-kv-aluminium">
+              Brankas
+            </h1>
+            <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-kv-fog">
+              {!entriesLoading && (
+                <span className="inline-flex items-center gap-1.5 font-mono text-xs uppercase tracking-[0.12em] text-kv-fog">
+                  <Layers
+                    aria-hidden="true"
+                    strokeWidth={1.75}
+                    className="size-3.5 text-kv-amber"
+                  />
+                  {countLabel}
+                </span>
+              )}
+              <span className="hidden sm:inline">
+                Kata sandi tidak tampil tanpa verifikasi.
+              </span>
+            </p>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              data-testid="tombol-tambah"
+              onClick={() => setForm({ mode: "create" })}
+              className="kv-btn kv-btn-primary min-w-0 flex-1 px-4 sm:flex-none"
+            >
+              <Plus aria-hidden="true" className="size-4" />
+              Tambah entri
+            </button>
+            <button
+              type="button"
+              data-testid="tombol-kunci"
+              onClick={() => void lock()}
+              className="kv-btn kv-btn-secondary px-4"
+            >
+              <Lock aria-hidden="true" className="size-4" />
+              Kunci
+            </button>
+          </div>
+
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor={searchId} className="kv-label">
+              Cari judul atau nama pengguna
+            </label>
+            <div className="relative">
+              <Search
+                aria-hidden="true"
+                strokeWidth={1.75}
+                className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-kv-fog"
+              />
+              <input
+                id={searchId}
+                data-testid="input-cari"
+                type="search"
+                value={inputValue}
+                onChange={(event) => handleSearchChange(event.target.value)}
+                className="kv-input kv-input-icon"
+              />
+            </div>
+          </div>
+
           <button
             type="button"
-            data-testid="tombol-tambah"
-            onClick={() => setForm({ mode: "create" })}
-            className="inline-flex min-h-11 items-center justify-center rounded-[2px] bg-kv-amber px-4 py-2 text-sm font-semibold text-kv-obsidian transition-colors hover:bg-kv-ember"
+            role="switch"
+            aria-checked={biometricUnlock}
+            aria-busy={biometricSaving ? true : undefined}
+            data-testid="sakelar-sidik-jari"
+            onClick={() => void handleBiometricToggle()}
+            disabled={biometricSaving}
+            className={`inline-flex min-h-11 w-full items-center gap-3 rounded-[4px] border bg-kv-graphite px-3 py-2.5 text-left text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+              biometricUnlock
+                ? "border-kv-amber/70 text-kv-aluminium"
+                : "border-kv-edge text-kv-fog hover:border-kv-fog hover:text-kv-aluminium"
+            }`}
           >
-            Tambah entri
+            <span
+              aria-hidden="true"
+              className={`grid size-8 shrink-0 place-items-center rounded-[3px] border ${
+                biometricUnlock
+                  ? "border-kv-amber/40 bg-kv-amber/10 text-kv-amber"
+                  : "border-kv-line bg-kv-obsidian text-kv-fog"
+              }`}
+            >
+              <Fingerprint className="size-4" strokeWidth={1.75} />
+            </span>
+            <span className="min-w-0 flex-1">Buka dengan sidik jari</span>
+            <span
+              aria-hidden="true"
+              className={`flex h-6 w-11 shrink-0 items-center rounded-full border p-0.5 transition-colors duration-150 motion-reduce:transition-none ${
+                biometricUnlock
+                  ? "border-kv-amber bg-kv-amber/25"
+                  : "border-kv-edge bg-kv-obsidian"
+              }`}
+            >
+              <span
+                className={`block size-[18px] rounded-full transition-transform duration-150 motion-reduce:transition-none ${
+                  biometricUnlock
+                    ? "translate-x-[20px] bg-kv-amber"
+                    : "translate-x-0 bg-kv-fog"
+                }`}
+              />
+            </span>
           </button>
-          <button
-            type="button"
-            data-testid="tombol-kunci"
-            onClick={() => void lock()}
-            className="inline-flex min-h-11 items-center justify-center rounded-[2px] border border-kv-steel bg-kv-graphite px-4 py-2 text-sm font-medium text-kv-amber transition-colors hover:border-kv-fog"
-          >
-            Kunci
-          </button>
+
+          <SecurityStrip className="hidden lg:grid" />
         </div>
-      </header>
 
-      {error !== null && (
-        <p
-          role="alert"
-          data-testid="galat-sesi"
-          className="rounded-[2px] border border-kv-alert bg-kv-obsidian px-3 py-2 text-sm text-kv-alert"
-        >
-          {error}
-        </p>
-      )}
+        <div className="flex min-w-0 flex-col gap-4">
+          {error !== null && (
+            <p
+              role="alert"
+              data-testid="galat-sesi"
+              className="flex items-start gap-2.5 rounded-[4px] border border-kv-alert/50 bg-kv-obsidian px-3.5 py-2.5 text-sm text-kv-alert"
+            >
+              <CircleAlert
+                aria-hidden="true"
+                className="mt-0.5 size-4 shrink-0"
+              />
+              <span>{error}</span>
+            </p>
+          )}
 
-      <div className="flex flex-col gap-1.5">
-        <label htmlFor={searchId} className="text-sm font-medium text-kv-aluminium">
-          Cari judul atau nama pengguna
-        </label>
-        <input
-          id={searchId}
-          data-testid="input-cari"
-          type="search"
-          value={inputValue}
-          onChange={(event) => handleSearchChange(event.target.value)}
-          className="min-h-11 w-full rounded-[2px] border border-kv-steel bg-kv-obsidian px-3 py-2 text-base text-kv-aluminium"
-        />
+          <div className="flex items-center justify-between gap-3 border-b border-kv-line pb-2.5">
+            <h2 className="font-mono text-xs font-medium uppercase tracking-[0.2em] text-kv-fog">
+              Daftar entri
+            </h2>
+            {!entriesLoading && (
+              <span className="font-mono text-xs tabular-nums text-kv-fog">
+                {String(entries.length).padStart(2, "0")}
+              </span>
+            )}
+          </div>
+
+          {entriesLoading && (
+            <p
+              role="status"
+              className="flex items-center gap-2.5 rounded-[4px] border border-kv-line bg-kv-graphite/60 px-4 py-3 text-sm text-kv-fog"
+            >
+              <LoaderCircle
+                aria-hidden="true"
+                className="kv-spin size-4 text-kv-amber"
+              />
+              Memuat…
+            </p>
+          )}
+
+          <ul
+            data-testid="daftar-entri"
+            className="grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(min(100%,280px),1fr))]"
+          >
+            {entries.map((entry, index) => (
+              <EntryCard
+                key={entry.id}
+                entry={entry}
+                index={index}
+                onOpen={handleOpenEntry}
+              />
+            ))}
+          </ul>
+
+          {kosong && (
+            <div className="kv-panel kv-brackets relative flex flex-col items-center gap-3.5 border-dashed px-6 py-10 text-center">
+              <span className="kv-icon-badge">
+                {hasQuery ? (
+                  <ScanSearch
+                    aria-hidden="true"
+                    className="size-5"
+                    strokeWidth={1.75}
+                  />
+                ) : (
+                  <KeyRound
+                    aria-hidden="true"
+                    className="size-5"
+                    strokeWidth={1.75}
+                  />
+                )}
+              </span>
+              <p
+                data-testid="daftar-kosong"
+                className="max-w-xs text-sm leading-relaxed text-kv-fog"
+              >
+                {hasQuery
+                  ? "Tidak ada entri yang cocok."
+                  : "Belum ada entri. Tambahkan akun pertama."}
+              </p>
+            </div>
+          )}
+        </div>
       </div>
 
-      <button
-        type="button"
-        role="switch"
-        aria-checked={biometricUnlock}
-        aria-busy={biometricSaving ? true : undefined}
-        data-testid="sakelar-sidik-jari"
-        onClick={() => void handleBiometricToggle()}
-        disabled={biometricSaving}
-        className={`inline-flex min-h-11 items-center justify-between rounded-[2px] border bg-kv-graphite px-3 py-2 text-sm transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
-          biometricUnlock
-            ? "border-kv-amber text-kv-amber"
-            : "border-kv-steel text-kv-fog"
-        }`}
-      >
-        Buka dengan sidik jari
-      </button>
-
-      {entriesLoading && (
-        <p role="status" className="text-sm text-kv-fog">
-          Memuat…
-        </p>
-      )}
-
-      <ul data-testid="daftar-entri" className="flex flex-col gap-2">
-        {entries.map((entry, index) => (
-          <EntryCard
-            key={entry.id}
-            entry={entry}
-            index={index}
-            onOpen={handleOpenEntry}
-          />
-        ))}
-      </ul>
-
-      {kosong && (
-        <p data-testid="daftar-kosong" className="text-sm text-kv-fog">
-          {trimWhitespace(query) === ""
-            ? "Belum ada entri. Tambahkan akun pertama."
-            : "Tidak ada entri yang cocok."}
-        </p>
-      )}
-
       {detailVisible && selected && (
-        <div className="fixed inset-0 z-40 flex items-end justify-center overflow-y-auto bg-kv-obsidian/[0.72] px-5 pt-4 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
+        <div className="fixed inset-0 z-40 flex items-end justify-center overflow-y-auto bg-kv-obsidian/[0.72] px-4 pt-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] backdrop-blur-[2px] sm:items-center sm:p-6 lg:items-stretch lg:justify-end lg:p-0">
           <EntryDetail
             entry={selected}
             onClose={handleCloseDetail}

@@ -1,6 +1,15 @@
 import { useId, useState, type FormEvent } from "react";
+import {
+  CircleAlert,
+  KeyRound,
+  LoaderCircle,
+  LockKeyhole,
+  ShieldPlus,
+} from "lucide-react";
 import { MASTER_PASSWORD_MAX_LEN, MASTER_PASSWORD_MIN_LEN } from "../lib/constants";
 import { useVault } from "../store/useVault";
+import { BrandBar } from "./BrandBar";
+import { SecurityStrip } from "./SecurityStrip";
 
 export function FirstRunScreen() {
   const createVault = useVault((state) => state.createVault);
@@ -19,6 +28,12 @@ export function FirstRunScreen() {
   const errorId = useId();
 
   const length = [...password].length;
+  const meterOn = [
+    length >= 1,
+    length >= MASTER_PASSWORD_MIN_LEN,
+    length >= 16,
+    length >= 24,
+  ];
   const canSubmit =
     length >= MASTER_PASSWORD_MIN_LEN &&
     length <= MASTER_PASSWORD_MAX_LEN &&
@@ -36,100 +51,166 @@ export function FirstRunScreen() {
   }
 
   return (
-    <section data-testid="layar-buat" className="flex w-full flex-col gap-6 py-10">
-      <header className="flex flex-col gap-3">
-        <p className="font-mono text-xs uppercase tracking-[0.2em] text-kv-amber">
-          Kuroveil
-        </p>
-        <h1 className="font-display text-3xl leading-tight text-kv-aluminium">
-          Buat kata sandi induk
-        </h1>
-        <p id={hintId} className="text-sm leading-relaxed text-kv-fog">
-          Minimal 12 karakter. Kuroveil tidak bisa memulihkan kata sandi induk yang
-          lupa.
-        </p>
-      </header>
+    <section
+      data-testid="layar-buat"
+      className="flex w-full flex-1 flex-col gap-6 py-4 lg:gap-8 lg:py-6"
+    >
+      <BrandBar status="Persiapan" tone="starting" />
 
-      <form onSubmit={(event) => void handleSubmit(event)} className="flex flex-col gap-4" noValidate>
-        <div className="flex flex-col gap-1.5">
-          <label htmlFor={passwordId} className="text-sm font-medium text-kv-aluminium">
-            Kata sandi induk
-          </label>
-          <input
-            id={passwordId}
-            data-testid="input-kata-sandi-induk"
-            type="password"
-            value={password}
-            onChange={(event) => {
-              setPassword(event.target.value);
-              if (error) clearError();
-            }}
-            autoComplete="new-password"
-            aria-describedby={error ? `${hintId} ${errorId}` : hintId}
-            aria-invalid={error ? true : undefined}
-            className="min-h-11 w-full rounded-[2px] border border-kv-steel bg-kv-obsidian px-3 py-2 text-base text-kv-aluminium"
-          />
+      <div className="flex flex-1 flex-col justify-center gap-8 lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,460px)] lg:items-center lg:gap-16 xl:gap-24">
+        <div className="flex flex-col gap-5">
+          <p className="kv-eyebrow">Langkah pertama</p>
+          <h1 className="max-w-[14ch] font-display text-[clamp(2.1rem,4.6vw,3.3rem)] leading-[1.06] text-kv-aluminium">
+            Buat kata sandi induk
+          </h1>
+          <p
+            id={hintId}
+            className="max-w-md text-base leading-relaxed text-kv-fog"
+          >
+            Minimal 12 karakter. Kuroveil tidak bisa memulihkan kata sandi
+            induk yang lupa.
+          </p>
+          <SecurityStrip className="hidden lg:grid lg:max-w-md" />
         </div>
 
-        <div className="flex flex-col gap-1.5">
-          <label htmlFor={confirmId} className="text-sm font-medium text-kv-aluminium">
-            Ulangi kata sandi induk
-          </label>
-          <input
-            id={confirmId}
-            data-testid="input-ulangi"
-            type="password"
-            value={confirm}
-            onChange={(event) => {
-              setConfirm(event.target.value);
-              if (error) clearError();
-            }}
-            autoComplete="new-password"
-            aria-describedby={error ? errorId : undefined}
-            aria-invalid={error ? true : undefined}
-            className="min-h-11 w-full rounded-[2px] border border-kv-steel bg-kv-obsidian px-3 py-2 text-base text-kv-aluminium"
-          />
+        <div className="kv-panel kv-brackets relative w-full p-5 sm:p-6 lg:p-7">
+          <span className="kv-keyline" />
+          <form
+            onSubmit={(event) => void handleSubmit(event)}
+            className="flex flex-col gap-4"
+            noValidate
+          >
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor={passwordId} className="kv-label">
+                Kata sandi induk
+              </label>
+              <div className="relative">
+                <KeyRound
+                  aria-hidden="true"
+                  strokeWidth={1.75}
+                  className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-kv-fog"
+                />
+                <input
+                  id={passwordId}
+                  data-testid="input-kata-sandi-induk"
+                  type="password"
+                  value={password}
+                  onChange={(event) => {
+                    setPassword(event.target.value);
+                    if (error) clearError();
+                  }}
+                  autoComplete="new-password"
+                  aria-describedby={error ? `${hintId} ${errorId}` : hintId}
+                  aria-invalid={error ? true : undefined}
+                  className="kv-input kv-input-icon"
+                />
+              </div>
+              <div className="flex items-center gap-3 pt-0.5">
+                <div
+                  aria-hidden="true"
+                  className="flex flex-1 items-center gap-1.5"
+                >
+                  {meterOn.map((on, index) => (
+                    <span
+                      key={index}
+                      className={`h-1 flex-1 rounded-full transition-colors duration-200 motion-reduce:transition-none ${
+                        on ? "bg-kv-amber" : "bg-kv-steel"
+                      }`}
+                    />
+                  ))}
+                </div>
+                <span className="font-mono text-xs text-kv-fog">
+                  {length} karakter
+                </span>
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor={confirmId} className="kv-label">
+                Ulangi kata sandi induk
+              </label>
+              <div className="relative">
+                <LockKeyhole
+                  aria-hidden="true"
+                  strokeWidth={1.75}
+                  className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-kv-fog"
+                />
+                <input
+                  id={confirmId}
+                  data-testid="input-ulangi"
+                  type="password"
+                  value={confirm}
+                  onChange={(event) => {
+                    setConfirm(event.target.value);
+                    if (error) clearError();
+                  }}
+                  autoComplete="new-password"
+                  aria-describedby={error ? errorId : undefined}
+                  aria-invalid={error ? true : undefined}
+                  className="kv-input kv-input-icon"
+                />
+              </div>
+            </div>
+
+            <label
+              htmlFor={understandId}
+              className="flex min-h-11 cursor-pointer items-start gap-3 rounded-[4px] border border-kv-line bg-kv-obsidian/60 px-3 py-2.5 text-sm leading-relaxed text-kv-fog transition-colors hover:border-kv-edge has-[:checked]:border-kv-amber/50"
+            >
+              <input
+                id={understandId}
+                data-testid="cek-paham"
+                type="checkbox"
+                checked={understood}
+                onChange={(event) => {
+                  setUnderstood(event.target.checked);
+                  if (error) clearError();
+                }}
+                className="mt-1 size-4 shrink-0 accent-kv-amber"
+              />
+              Saya mengerti kata sandi induk tidak bisa dipulihkan.
+            </label>
+
+            {error && (
+              <p
+                id={errorId}
+                role="alert"
+                data-testid="galat"
+                className="flex items-start gap-2 rounded-[4px] border border-kv-alert/50 bg-kv-obsidian px-3 py-2 text-sm text-kv-alert"
+              >
+                <CircleAlert
+                  aria-hidden="true"
+                  className="mt-0.5 size-4 shrink-0"
+                />
+                <span>{error}</span>
+              </p>
+            )}
+
+            {submitting && (
+              <p role="status" className="flex items-center gap-2 text-sm text-kv-fog">
+                <LoaderCircle
+                  aria-hidden="true"
+                  className="kv-spin size-4 text-kv-amber"
+                />
+                Membuat brankas…
+              </p>
+            )}
+
+            <button
+              type="submit"
+              data-testid="tombol-buat"
+              disabled={!canSubmit || submitting}
+              className="kv-btn kv-btn-primary w-full px-4"
+            >
+              {submitting ? (
+                <LoaderCircle aria-hidden="true" className="kv-spin size-4" />
+              ) : (
+                <ShieldPlus aria-hidden="true" className="size-4" />
+              )}
+              Buat brankas
+            </button>
+          </form>
         </div>
-
-        <label
-          htmlFor={understandId}
-          className="flex min-h-11 items-center gap-3 text-sm leading-relaxed text-kv-fog"
-        >
-          <input
-            id={understandId}
-            data-testid="cek-paham"
-            type="checkbox"
-            checked={understood}
-            onChange={(event) => {
-              setUnderstood(event.target.checked);
-              if (error) clearError();
-            }}
-            className="size-4 shrink-0 accent-kv-amber"
-          />
-          Saya mengerti kata sandi induk tidak bisa dipulihkan.
-        </label>
-
-        {error && (
-          <p id={errorId} role="alert" data-testid="galat" className="text-sm text-kv-alert">
-            {error}
-          </p>
-        )}
-
-        {submitting && (
-          <p role="status" className="text-sm text-kv-fog">
-            Membuat brankas…
-          </p>
-        )}
-
-        <button
-          type="submit"
-          data-testid="tombol-buat"
-          disabled={!canSubmit || submitting}
-          className="inline-flex min-h-11 items-center justify-center rounded-[2px] bg-kv-amber px-4 py-2 text-sm font-semibold text-kv-obsidian transition-colors hover:bg-kv-ember disabled:cursor-not-allowed disabled:opacity-40"
-        >
-          Buat brankas
-        </button>
-      </form>
+      </div>
     </section>
   );
 }

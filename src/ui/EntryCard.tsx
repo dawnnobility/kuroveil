@@ -74,26 +74,30 @@ export function EntryCard({ entry, index, onOpen }: EntryCardProps) {
       initial={initial}
       animate={animate}
       transition={transition}
-      className="flex items-stretch overflow-hidden rounded-[2px] border border-kv-steel bg-kv-graphite"
+      className="kv-entry"
     >
+      <span aria-hidden="true" className="kv-index">
+        {String(index + 1).padStart(2, "0")}
+      </span>
       <button
         type="button"
         onClick={() => onOpen(entry.id)}
-        className="flex min-h-11 min-w-0 flex-1 flex-col items-start gap-0.5 px-3 py-2 text-left transition-colors hover:bg-kv-obsidian"
+        className="flex min-h-16 min-w-0 flex-1 flex-col justify-center gap-1 px-3.5 py-3 text-left transition-colors hover:bg-kv-obsidian/50"
       >
         <span className="flex w-full items-center gap-2">
-          <span className="truncate text-sm font-medium text-kv-aluminium">
+          <span className="truncate text-[15px] font-semibold leading-5 text-kv-aluminium">
             {entry.title}
           </span>
           {entry.hasNotes && (
             <StickyNote
               role="img"
               aria-label="Ada catatan"
-              className="size-4 shrink-0 text-kv-fog"
+              strokeWidth={1.75}
+              className="size-4 shrink-0 text-kv-amber/80"
             />
           )}
         </span>
-        <span className="w-full truncate font-mono text-xs text-kv-fog">
+        <span className="w-full truncate font-mono text-xs leading-4 text-kv-fog">
           {entry.username}
         </span>
       </button>
@@ -103,12 +107,16 @@ export function EntryCard({ entry, index, onOpen }: EntryCardProps) {
         data-copied={copied ? "true" : "false"}
         aria-label={`Salin nama pengguna ${entry.title}`}
         onClick={() => void handleCopy()}
-        className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center border-l border-kv-steel px-3 text-kv-fog transition-colors hover:text-kv-amber"
+        className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center border-l border-kv-line px-3.5 text-kv-fog transition-colors hover:bg-kv-obsidian hover:text-kv-amber"
       >
         {copied ? (
-          <Check aria-hidden="true" className="size-4 text-kv-amber" />
+          <Check
+            key="check"
+            aria-hidden="true"
+            className="kv-pop size-4 text-kv-amber"
+          />
         ) : (
-          <Copy aria-hidden="true" className="size-4" />
+          <Copy key="copy" aria-hidden="true" className="size-4" />
         )}
       </button>
     </motion.li>
