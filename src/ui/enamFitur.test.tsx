@@ -298,6 +298,85 @@ describe("kode 2FA di detail entri", () => {
     );
     expect(mocks.entryTotp).toHaveBeenCalledTimes(2);
   });
+
+  it("menyembunyikan kode kedaluwarsa dan menunggu kode baru", async () => {
+    vi.useFakeTimers();
+    let resolveSecond!: (value: {
+      code: string;
+      secondsRemaining: number;
+    }) => void;
+    const second = new Promise<{ code: string; secondsRemaining: number }>(
+      (resolve) => {
+        resolveSecond = resolve;
+      },
+    );
+    mocks.entryTotp
+      .mockResolvedValueOnce({ code: "123456", secondsRemaining: 2 })
+      .mockReturnValueOnce(second);
+    render(<EntryDetail entry={TOTP_ENTRY} onClose={vi.fn()} />);
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("tombol-tampilkan-totp"));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(screen.getByTestId("nilai-totp")).toHaveTextContent("123456");
+    expect(screen.getByTestId("sisa-totp")).toHaveTextContent("2 dtk");
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+    });
+    expect(mocks.entryTotp).toHaveBeenCalledTimes(2);
+    expect(screen.queryByTestId("nilai-totp")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("tombol-salin-totp")).not.toBeInTheDocument();
+    expect(screen.getByTestId("tombol-tampilkan-totp")).toBeInTheDocument();
+
+    await act(async () => {
+      resolveSecond({ code: "654321", secondsRemaining: 30 });
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(screen.getByTestId("nilai-totp")).toHaveTextContent("654321");
+    expect(screen.getByTestId("tombol-salin-totp")).toBeInTheDocument();
+  });
+
+  it("mengabaikan kode lama yang tiba setelah permintaan baru", async () => {
+    vi.useFakeTimers();
+    let resolveStale!: (value: {
+      code: string;
+      secondsRemaining: number;
+    }) => void;
+    const stale = new Promise<{ code: string; secondsRemaining: number }>(
+      (resolve) => {
+        resolveStale = resolve;
+      },
+    );
+    mocks.entryTotp
+      .mockResolvedValueOnce({ code: "111111", secondsRemaining: 2 })
+      .mockReturnValueOnce(stale)
+      .mockResolvedValueOnce({ code: "333333", secondsRemaining: 30 });
+    render(<EntryDetail entry={TOTP_ENTRY} onClose={vi.fn()} />);
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("tombol-tampilkan-totp"));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+    });
+    expect(mocks.entryTotp).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("tombol-tampilkan-totp"));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(mocks.entryTotp).toHaveBeenCalledTimes(3);
+    expect(screen.getByTestId("nilai-totp")).toHaveTextContent("333333");
+
+    await act(async () => {
+      resolveStale({ code: "222222", secondsRemaining: 1 });
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(screen.getByTestId("nilai-totp")).toHaveTextContent("333333");
+  });
 });
 
 describe("pengaturan kode 2FA di formulir entri", () => {

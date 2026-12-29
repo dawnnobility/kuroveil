@@ -85,6 +85,7 @@ export function EntryDetail({
   const currentEntryIdRef = useRef(entry.id);
   const mountedRef = useRef(true);
   const generationRef = useRef(0);
+  const totpRequestRef = useRef(0);
   currentEntryIdRef.current = entry.id;
 
   useBackButton(() => {
@@ -212,10 +213,15 @@ export function EntryDetail({
     showToast(error.message);
   }
 
+  function hideTotp() {
+    totpRequestRef.current += 1;
+    setTotpReveal(null);
+  }
+
   function requestVerification(action: () => Promise<void>) {
+    hideTotp();
     hideField("password");
     hideField("notes");
-    setTotpReveal(null);
     pendingActionRef.current = action;
     setVerifyOpen(true);
   }
@@ -368,12 +374,16 @@ export function EntryDetail({
   }
 
   async function runRevealTotp() {
+    const entryId = entry.id;
+    const generation = generationRef.current;
+    const requestId = ++totpRequestRef.current;
     busyActionsRef.current += 1;
     try {
-      const entryId = entry.id;
-      const generation = generationRef.current;
       const result = await attemptSecretAction(() => api.entryTotp(entryId));
-      if (!isActionCurrent(entryId, generation)) {
+      if (
+        !isActionCurrent(entryId, generation) ||
+        totpRequestRef.current !== requestId
+      ) {
         return;
       }
       if (result.ok) {
@@ -396,19 +406,23 @@ export function EntryDetail({
     }
   }
 
-  async function runCopyTotp(codeOverride?: string) {
-    const code =
-      codeOverride ??
+  async function runCopyTotp(source?: RevealedTotp) {
+    const revealed =
+      source ??
       (totpReveal !== null && totpReveal.entryId === entry.id
-        ? totpReveal.code
+        ? totpReveal
         : null);
-    if (code === null) return;
+    if (revealed === null) return;
+    if (revealed.expiresAt <= Date.now()) {
+      if (source !== undefined) void runRevealTotp();
+      return;
+    }
     busyActionsRef.current += 1;
     try {
       const entryId = entry.id;
       const generation = generationRef.current;
       const result = await attemptSecretAction(() =>
-        api.copyGenerated(code),
+        api.copyGenerated(revealed.code),
       );
       if (!isActionCurrent(entryId, generation)) {
         return;
@@ -424,7 +438,7 @@ export function EntryDetail({
         return;
       }
       if (result.verificationRequired) {
-        requestVerification(() => runCopyTotp(code));
+        requestVerification(() => runCopyTotp(revealed));
         return;
       }
       handleSecretError(result.error);
@@ -475,19 +489,26 @@ export function EntryDetail({
       : null;
   const notesValue =
     notesReveal && notesReveal.entryId === entry.id ? notesReveal.value : null;
-  const totpValue =
-    totpReveal && totpReveal.entryId === entry.id ? totpReveal.code : null;
+  const totpForEntry =
+    totpReveal !== null && totpReveal.entryId === entry.id
+      ? totpReveal
+      : null;
   const showPassword = !verifyOpen && passwordValue !== null;
   const showNotes = !verifyOpen && notesValue !== null;
-  const showTotp = !verifyOpen && totpValue !== null;
+  const totpActive = !verifyOpen && totpForEntry !== null;
   const totpSeconds = useCountdown(
-    showTotp && totpReveal !== null ? totpReveal.expiresAt : null,
+    !verifyOpen && totpForEntry !== null ? totpForEntry.expiresAt : null,
   );
+  const totpValue =
+    !verifyOpen && totpForEntry !== null && totpSeconds > 0
+      ? totpForEntry.code
+      : null;
+  const showTotp = totpValue !== null;
 
   useEffect(() => {
-    if (!showTotp || totpSeconds > 0) return;
+    if (!totpActive || totpSeconds > 0) return;
     void runRevealTotp();
-  }, [showTotp, totpSeconds]);
+  }, [totpActive, totpSeconds, entry.id]);
 
   const initial = reducedMotion ? { opacity: 0 } : { opacity: 0, y: 24 };
   const animate = reducedMotion ? { opacity: 1 } : { opacity: 1, y: 0 };
@@ -788,7 +809,7 @@ export function EntryDetail({
                     <button
                       type="button"
                       data-testid="tombol-sembunyikan-totp"
-                      onClick={() => setTotpReveal(null)}
+                      onClick={hideTotp}
                       className="kv-btn kv-btn-secondary min-h-11 px-3"
                     >
                       <EyeOff aria-hidden="true" className="size-4" />
