@@ -90,7 +90,10 @@ pub fn run() {
             commands::entries_search,
             commands::entry_reveal,
             commands::entry_copy_username,
-            commands::entry_copy_password,
+            commands::entry_copy_secret,
+            commands::entry_history,
+            commands::parse_otpauth,
+            commands::entry_open_site,
             commands::entry_copy_url,
             commands::entry_save,
             commands::entry_set_favorite,
@@ -105,7 +108,14 @@ pub fn run() {
             commands::vault_change_master_password,
             commands::vault_export_backup,
             commands::vault_pick_backup,
+            commands::vault_verify_backup,
             commands::vault_restore_backup,
+            commands::import_preview,
+            commands::import_apply,
+            commands::import_cancel,
+            commands::autofill_status,
+            commands::autofill_open_settings,
+            commands::native_set_language,
         ])
         .run(tauri::generate_context!())
         .expect("Kuroveil gagal berjalan");
