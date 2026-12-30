@@ -1506,6 +1506,31 @@ describe("banner pengingat cadangan", () => {
 });
 
 describe("EntryCard berjenis", () => {
+  it("menyusun nama pengguna dan URL situs dalam baris terpisah tanpa pemisah titik tengah", () => {
+    const entry = buatEntri({
+      id: "u1",
+      title: "GitHub",
+      username: "budi@example.id",
+      url: "https://github.com/login",
+    });
+    render(
+      <ul>
+        <EntryCard entry={entry} index={0} onOpen={vi.fn()} />
+      </ul>,
+    );
+
+    const username = screen.getByText("budi@example.id");
+    const url = screen.getByText("github.com", { selector: "span.truncate" });
+    const usernameRow = username.closest("span");
+    const urlRow = url.closest("span");
+    expect(usernameRow).toHaveClass("truncate");
+    expect(urlRow).toHaveClass("truncate");
+    const stack = usernameRow?.parentElement;
+    expect(stack).toHaveClass("flex-col", "gap-0.5");
+    expect(urlRow?.parentElement?.parentElement).toBe(stack);
+    expect(stack).not.toHaveTextContent("·");
+  });
+
   it("kartu menampilkan lencana Kartu dan tag tanpa nama pengguna maupun tombol salin nama pengguna", () => {
     const entry = buatEntri({
       id: "c1",
