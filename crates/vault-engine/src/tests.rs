@@ -1,28 +1,46 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use serde_json::json;
 use vault_core::PasswordOptions;
 use vault_core::VaultError;
-use vault_core::constants::{BACKGROUND_GRACE_MS, IDLE_LOCK_MS, KDF_FLOOR_M_KIB, KDF_FLOOR_T};
+use vault_core::constants::{
+    BACKGROUND_GRACE_MS, BACKUP_MAX_BYTES, IDLE_LOCK_MS, IMPORT_MAX_BYTES, KDF_FLOOR_M_KIB,
+    KDF_FLOOR_T,
+};
 use vault_core::crypto::KdfCost;
 use vault_core::envelope::Envelope;
 use vault_core::key::RandomSource;
 use vault_core::model::{
-    CardFields, EntryFilter, EntryInput, EntryKind, EntrySort, SecretField, TotpChange, TotpInput,
-    VaultSettings,
+    CardFields, Entry, EntryFilter, EntryInput, EntryKind, EntrySort, SecretField, TotpChange,
+    TotpInput, Vault, VaultSettings,
 };
 use vault_core::throttle::UnlockThrottle;
 
 use crate::{
-    Clock, CoreStatus, Engine, EnvelopeCandidate, HostState, KdfChoice, Prepared, PreparedWrite,
-    parse_otpauth,
+    BackupCheck, Clock, CommandError, CoreStatus, Engine, EnvelopeCandidate, HostState,
+    ImportPreview, ImportResult, KdfChoice, Prepared, PreparedWrite, RestoreMode, RestoreOutcome,
+    parse_backup_envelope, parse_otpauth, sanitize_backup_name,
 };
 
 const MASTER: &str = "KataSandiInduk!1";
+const NEW_MASTER: &str = "KataSandiBaru!2";
+const WRONG_MASTER: &str = "KataSandiSalah!3";
+const CSV_SATU: &[u8] = b"name,username,password,url\nGitHub,budi,rahasia123,https://github.com\n";
+const CSV_NEW: &[u8] = b"title,username,password\nBaru,citra,kedua\n";
+const CSV_DUA_BARU: &[u8] = b"title,username,password\nBaru,citra,kedua\nLain,budi,ketiga\n";
+const CSV_DUPLIKAT: &[u8] =
+    b"title,username,password,notes,url\nBank,budi,pertama,,\nBaru,citra,kedua,Kerja,\nKosong,,,,\n";
 
 #[derive(Default)]
 struct TestRng {
     next: u8,
+}
+
+impl TestRng {
+    fn with_seed(seed: u8) -> Self {
+        Self { next: seed }
+    }
 }
 
 impl RandomSource for TestRng {
@@ -926,4 +944,1365 @@ fn persiapan_verifikasi_dan_hibah_rahasia_memeriksa_sesi_dan_entri() {
     let error = engine.ensure_unlocked().unwrap_err();
     assert_eq!(error.code, "LOCKED");
     assert_eq!(error.message, "Brankas terkunci.");
+}
+
+fn engine_seeded(kdf: KdfChoice, clock: Arc<TestClock>, seed: u8) -> Engine {
+    Engine::new(clock, Box::new(TestRng::with_seed(seed)), kdf)
+}
+
+fn buat_dengan(engine: &mut Engine, throttle: &mut UnlockThrottle, master: &str) {
+    let prepared = engine
+        .create_vault(
+            master,
+            &mut HostState {
+                has_vault: false,
+                candidates: &[],
+                throttle,
+            },
+        )
+        .unwrap();
+    let Prepared::Write(write) = prepared else {
+        panic!("harus Write");
+    };
+    engine.commit_write(write.tx_id, throttle).unwrap();
+}
+
+fn siap() -> (Engine, Arc<TestClock>, UnlockThrottle) {
+    let clock = Arc::new(TestClock::new(1_000));
+    let mut engine = test_engine(clock.clone());
+    let mut throttle = UnlockThrottle::new();
+    buat_dan_commit(&mut engine, &mut throttle);
+    (engine, clock, throttle)
+}
+
+fn host(throttle: &mut UnlockThrottle) -> HostState<'_> {
+    HostState {
+        has_vault: true,
+        candidates: &[],
+        throttle,
+    }
+}
+
+fn ekspor(
+    engine: &mut Engine,
+    throttle: &mut UnlockThrottle,
+    master: &str,
+) -> Result<String, CommandError> {
+    engine.export_backup(master, &mut host(throttle))
+}
+
+fn cek_cadangan(
+    engine: &mut Engine,
+    throttle: &mut UnlockThrottle,
+    backup: &str,
+    master: &str,
+) -> Result<BackupCheck, CommandError> {
+    engine.verify_backup(backup, master, &mut host(throttle))
+}
+
+fn pulihkan(
+    engine: &mut Engine,
+    throttle: &mut UnlockThrottle,
+    backup: &str,
+    master: &str,
+    mode: RestoreMode,
+) -> Result<Prepared<RestoreOutcome>, CommandError> {
+    engine.restore_backup(backup, master, mode, &mut host(throttle))
+}
+
+fn terapkan_impor(
+    engine: &mut Engine,
+    throttle: &mut UnlockThrottle,
+    token: &str,
+    master: &str,
+) -> Result<Prepared<ImportResult>, CommandError> {
+    engine.apply_import(token, master, &mut host(throttle))
+}
+
+fn ganti_sandi(
+    engine: &mut Engine,
+    throttle: &mut UnlockThrottle,
+    current: &str,
+    new: &str,
+) -> Result<Prepared<()>, CommandError> {
+    engine.prepare_change_master_password(current, new, &mut host(throttle))
+}
+
+fn simpan(engine: &mut Engine, throttle: &mut UnlockThrottle, title: &str) -> String {
+    let write = write_dari(
+        engine
+            .save_entry(input_login(title, "budi", "sandi-rahasia"))
+            .unwrap(),
+    );
+    let id = write.result.id.clone();
+    engine.commit_write(write.tx_id, throttle).unwrap();
+    id
+}
+
+fn judul(engine: &mut Engine) -> Vec<String> {
+    let mut titles: Vec<String> = engine
+        .list_entries(EntryFilter::All, EntrySort::TitleAsc)
+        .unwrap()
+        .into_iter()
+        .map(|meta| meta.title)
+        .collect();
+    titles.sort();
+    titles
+}
+
+fn id_berjudul(engine: &mut Engine, title: &str) -> String {
+    engine
+        .list_entries(EntryFilter::All, EntrySort::TitleAsc)
+        .unwrap()
+        .into_iter()
+        .find(|meta| meta.title == title)
+        .expect("entri dengan judul tersebut harus ada")
+        .id
+}
+
+fn buka_dengan(
+    engine: &mut Engine,
+    throttle: &mut UnlockThrottle,
+    envelope_json: &str,
+    master: &str,
+) {
+    let envelope = Envelope::from_json(envelope_json).unwrap();
+    let candidates = [EnvelopeCandidate {
+        envelope,
+        from_backup: false,
+    }];
+    let mut host = HostState {
+        has_vault: true,
+        candidates: &candidates,
+        throttle,
+    };
+    engine.unlock(master, &mut host).unwrap();
+}
+
+fn backup_entry(
+    id: &str,
+    title: &str,
+    username: &str,
+    password: &str,
+    updated_at: Option<u64>,
+) -> Entry {
+    Entry {
+        id: id.to_string(),
+        kind: EntryKind::Login,
+        title: title.to_string(),
+        username: username.to_string(),
+        password: password.to_string(),
+        notes: String::new(),
+        url: String::new(),
+        favorite: false,
+        created_at: Some(0),
+        updated_at,
+        password_changed_at: Some(0),
+        totp: None,
+        tags: Vec::new(),
+        card: None,
+        password_history: Vec::new(),
+    }
+}
+
+fn backup_dari_vault(master_password: &str, vault: Vault) -> String {
+    let mut envelope_rng = TestRng::with_seed(150);
+    let (envelope, dek) = Envelope::create(master_password, cost_kecil(), &mut envelope_rng).unwrap();
+    let mut payload_rng = TestRng::with_seed(180);
+    envelope
+        .seal_payload(&dek, &vault, &mut payload_rng)
+        .unwrap()
+        .to_json()
+        .unwrap()
+}
+
+fn source_backup(master_password: &str, entries: &[(&str, &str, &str)]) -> String {
+    let clock = Arc::new(TestClock::new(1_000));
+    let mut engine = engine_seeded(KdfChoice::Fixed(cost_kecil()), clock, 100);
+    let mut throttle = UnlockThrottle::new();
+    buat_dengan(&mut engine, &mut throttle, master_password);
+    for (title, username, password) in entries {
+        let write = write_dari(
+            engine
+                .save_entry(input_login(title, username, password))
+                .unwrap(),
+        );
+        engine.commit_write(write.tx_id, &mut throttle).unwrap();
+    }
+    let mut host = HostState {
+        has_vault: true,
+        candidates: &[],
+        throttle: &mut throttle,
+    };
+    engine.export_backup(master_password, &mut host).unwrap()
+}
+
+fn ubah_backup(json: &str, master_password: &str, f: impl FnOnce(&mut Vault)) -> String {
+    let envelope = Envelope::from_json(json).unwrap();
+    let (mut vault, dek) = envelope.unlock(master_password).unwrap();
+    f(&mut vault);
+    let mut rng = TestRng::with_seed(210);
+    envelope
+        .seal_payload(&dek, &vault, &mut rng)
+        .unwrap()
+        .to_json()
+        .unwrap()
+}
+
+#[test]
+fn nama_cadangan_dibersihkan_dan_envelope_rusak_ditolak() {
+    assert_eq!(
+        sanitize_backup_name("kuroveil-cadangan-20261229.json"),
+        "kuroveil-cadangan-20261229.json"
+    );
+    assert_eq!(sanitize_backup_name("../../etc/passwd"), "etcpasswd.json");
+    assert_eq!(sanitize_backup_name(""), "kuroveil-cadangan.json");
+    assert_eq!(sanitize_backup_name("..."), "kuroveil-cadangan.json");
+    assert_eq!(sanitize_backup_name("cadangan"), "cadangan.json");
+    assert_eq!(sanitize_backup_name("a\\b/c:d"), "abcd.json");
+    assert_eq!(
+        sanitize_backup_name(&"a".repeat(100)),
+        format!("{}.json", "a".repeat(80))
+    );
+
+    assert_eq!(
+        parse_backup_envelope("bukan json").unwrap_err(),
+        VaultError::InvalidBackup
+    );
+    assert_eq!(
+        parse_backup_envelope("{}").unwrap_err(),
+        VaultError::InvalidBackup
+    );
+    let too_big = "x".repeat(BACKUP_MAX_BYTES + 1);
+    assert_eq!(
+        parse_backup_envelope(&too_big).unwrap_err(),
+        VaultError::InvalidBackup
+    );
+}
+
+#[test]
+fn impor_lebih_dari_batas_ditolak_import_too_large() {
+    let (mut engine, _clock, _throttle) = siap();
+    let bytes = vec![b'a'; IMPORT_MAX_BYTES + 1];
+    let error = engine.preview_import(&bytes).unwrap_err();
+    assert_eq!(error.code, "IMPORT_TOO_LARGE");
+    assert_eq!(
+        error.message,
+        "Berkas impor terlalu besar; maksimal 4 MiB dan 2.000 baris."
+    );
+}
+
+#[test]
+fn impor_kosong_dan_json_rusak_ditolak_dengan_kode_tepat() {
+    let (mut engine, _clock, _throttle) = siap();
+    assert_eq!(engine.preview_import(&[]).unwrap_err().code, "IMPORT_EMPTY");
+    assert_eq!(
+        engine.preview_import(b"   \n").unwrap_err().code,
+        "IMPORT_EMPTY"
+    );
+    assert_eq!(
+        engine.preview_import(b"{rusak").unwrap_err().code,
+        "IMPORT_UNSUPPORTED"
+    );
+    assert_eq!(
+        engine.preview_import(b"bukan format impor").unwrap_err().code,
+        "IMPORT_UNSUPPORTED"
+    );
+}
+
+#[test]
+fn impor_menghasilkan_preview_lalu_apply_menulis_sekali_dan_token_kedaluwarsa() {
+    let (mut engine, _clock, mut throttle) = siap();
+    let preview = engine.preview_import(CSV_SATU).unwrap();
+    assert_eq!(
+        preview,
+        ImportPreview {
+            token: preview.token.clone(),
+            total_rows: 1,
+            importable: 1,
+            duplicates: 0,
+            skipped: 0,
+            totp_skipped: 0,
+        }
+    );
+    assert_eq!(preview.token.len(), 32);
+    assert!(
+        preview
+            .token
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    );
+    assert_eq!(
+        serde_json::to_value(&preview).unwrap(),
+        json!({
+            "token": preview.token,
+            "totalRows": 1,
+            "importable": 1,
+            "duplicates": 0,
+            "skipped": 0,
+            "totpSkipped": 0,
+        })
+    );
+
+    let write = write_dari(terapkan_impor(&mut engine, &mut throttle, &preview.token, MASTER).unwrap());
+    assert_eq!(
+        write.result,
+        ImportResult {
+            imported: 1,
+            skipped_duplicates: 0,
+        }
+    );
+    assert_eq!(
+        serde_json::to_value(&write.result).unwrap(),
+        json!({"imported": 1, "skippedDuplicates": 0})
+    );
+    assert!(judul(&mut engine).is_empty());
+    engine.commit_write(write.tx_id, &mut throttle).unwrap();
+    assert_eq!(judul(&mut engine), vec!["GitHub"]);
+    let id = id_berjudul(&mut engine, "GitHub");
+    engine
+        .verify_master_password(&id, MASTER, &mut host(&mut throttle))
+        .unwrap();
+    assert_eq!(
+        engine.reveal(&id, SecretField::Password).unwrap(),
+        "rahasia123"
+    );
+    assert_eq!(
+        terapkan_impor(&mut engine, &mut throttle, &preview.token, MASTER)
+            .unwrap_err()
+            .code,
+        "IMPORT_SESSION_EXPIRED"
+    );
+}
+
+#[test]
+fn apply_import_gagal_simpan_mempertahankan_token_tertunda() {
+    let (mut engine, _clock, mut throttle) = siap();
+    let preview = engine.preview_import(CSV_NEW).unwrap();
+    let first = write_dari(terapkan_impor(&mut engine, &mut throttle, &preview.token, MASTER).unwrap());
+    engine.abort_write(first.tx_id);
+    assert!(judul(&mut engine).is_empty());
+    let second = write_dari(terapkan_impor(&mut engine, &mut throttle, &preview.token, MASTER).unwrap());
+    engine.commit_write(second.tx_id, &mut throttle).unwrap();
+    assert_eq!(judul(&mut engine), vec!["Baru"]);
+    assert_eq!(
+        terapkan_impor(&mut engine, &mut throttle, &preview.token, MASTER)
+            .unwrap_err()
+            .code,
+        "IMPORT_SESSION_EXPIRED"
+    );
+}
+
+#[test]
+fn preview_import_baru_membatalkan_token_lama() {
+    let (mut engine, _clock, mut throttle) = siap();
+    let first = engine.preview_import(CSV_NEW).unwrap();
+    let second = engine.preview_import(CSV_DUA_BARU).unwrap();
+    assert_ne!(first.token, second.token);
+    assert_eq!(
+        terapkan_impor(&mut engine, &mut throttle, &first.token, MASTER)
+            .unwrap_err()
+            .code,
+        "IMPORT_SESSION_EXPIRED"
+    );
+    engine.cancel_import(&first.token);
+    assert_eq!(
+        terapkan_impor(&mut engine, &mut throttle, &second.token, WRONG_MASTER)
+            .unwrap_err()
+            .code,
+        "INVALID_CREDENTIALS"
+    );
+    engine.cancel_import(&second.token);
+    assert_eq!(
+        terapkan_impor(&mut engine, &mut throttle, &second.token, MASTER)
+            .unwrap_err()
+            .code,
+        "IMPORT_SESSION_EXPIRED"
+    );
+}
+
+#[test]
+fn preview_import_menghitung_duplikat_dan_menolak_masukan_rusak() {
+    let (mut engine, clock, mut throttle) = siap();
+    simpan(&mut engine, &mut throttle, "Bank");
+    let own = ekspor(&mut engine, &mut throttle, MASTER).unwrap();
+
+    let first = engine.preview_import(CSV_DUPLIKAT).unwrap();
+    assert_eq!(first.total_rows, 3);
+    assert_eq!(first.importable, 1);
+    assert_eq!(first.duplicates, 1);
+    assert_eq!(first.skipped, 1);
+    assert_eq!(first.totp_skipped, 0);
+    assert_eq!(
+        first.total_rows,
+        first.importable + first.duplicates + first.skipped + first.totp_skipped
+    );
+
+    let second = engine.preview_import(CSV_NEW).unwrap();
+    assert_ne!(second.token, first.token);
+    assert_eq!(
+        terapkan_impor(&mut engine, &mut throttle, &first.token, MASTER)
+            .unwrap_err()
+            .code,
+        "IMPORT_SESSION_EXPIRED"
+    );
+
+    engine.cancel_import(&second.token);
+    engine.cancel_import(&second.token);
+    assert_eq!(
+        terapkan_impor(&mut engine, &mut throttle, &second.token, MASTER)
+            .unwrap_err()
+            .code,
+        "IMPORT_SESSION_EXPIRED"
+    );
+    assert_eq!(engine.preview_import(b"").unwrap_err().code, "IMPORT_EMPTY");
+    assert_eq!(
+        engine.preview_import(b"{rusak").unwrap_err().code,
+        "IMPORT_UNSUPPORTED"
+    );
+    assert_eq!(
+        engine
+            .preview_import(&vec![b'x'; IMPORT_MAX_BYTES + 1])
+            .unwrap_err()
+            .code,
+        "IMPORT_TOO_LARGE"
+    );
+
+    let third = engine.preview_import(CSV_NEW).unwrap();
+    clock.set_now(1_000 + IDLE_LOCK_MS);
+    assert_eq!(engine.preview_import(CSV_NEW).unwrap_err().code, "LOCKED");
+    assert!(!engine.status(true).unlocked);
+    buka_dengan(&mut engine, &mut throttle, &own, MASTER);
+    assert_eq!(
+        terapkan_impor(&mut engine, &mut throttle, &third.token, MASTER)
+            .unwrap_err()
+            .code,
+        "IMPORT_SESSION_EXPIRED"
+    );
+}
+
+#[test]
+fn preview_import_terkunci_menolak_tanpa_token() {
+    let mut engine = test_engine(Arc::new(TestClock::new(1_000)));
+    let mut throttle = UnlockThrottle::new();
+    assert_eq!(engine.preview_import(CSV_NEW).unwrap_err().code, "LOCKED");
+    assert_eq!(
+        terapkan_impor(&mut engine, &mut throttle, "token-apa-saja", MASTER)
+            .unwrap_err()
+            .code,
+        "LOCKED"
+    );
+}
+
+#[test]
+fn apply_import_token_salah_jeda_dan_abort_mempertahankan_token() {
+    let (mut engine, clock, mut throttle) = siap();
+    simpan(&mut engine, &mut throttle, "Bank");
+    let own = ekspor(&mut engine, &mut throttle, MASTER).unwrap();
+
+    let error = terapkan_impor(&mut engine, &mut throttle, "token-tidak-ada", MASTER).unwrap_err();
+    assert_eq!(error.code, "IMPORT_SESSION_EXPIRED");
+    assert_eq!(error.message, "Sesi impor sudah berakhir. Pilih ulang berkas.");
+
+    let preview = engine.preview_import(CSV_NEW).unwrap();
+    assert_eq!(
+        terapkan_impor(&mut engine, &mut throttle, "token-lain", MASTER)
+            .unwrap_err()
+            .code,
+        "IMPORT_SESSION_EXPIRED"
+    );
+    for _ in 0..3 {
+        let error = terapkan_impor(&mut engine, &mut throttle, &preview.token, WRONG_MASTER)
+            .unwrap_err();
+        assert_eq!(error.code, "INVALID_CREDENTIALS");
+        assert_eq!(error.message, "Kata sandi induk salah atau berkas rusak.");
+        assert_eq!(judul(&mut engine), vec!["Bank"]);
+    }
+    let error = terapkan_impor(&mut engine, &mut throttle, &preview.token, MASTER).unwrap_err();
+    assert_eq!(error.code, "TOO_MANY_ATTEMPTS");
+    assert_eq!(error.retry_after_seconds, Some(2));
+
+    clock.set_now(3_000);
+    let first = write_dari(terapkan_impor(&mut engine, &mut throttle, &preview.token, MASTER).unwrap());
+    engine.abort_write(first.tx_id);
+    assert_eq!(judul(&mut engine), vec!["Bank"]);
+    let second = write_dari(terapkan_impor(&mut engine, &mut throttle, &preview.token, MASTER).unwrap());
+    engine.commit_write(second.tx_id, &mut throttle).unwrap();
+    assert_eq!(judul(&mut engine), vec!["Bank", "Baru"]);
+    assert_eq!(
+        terapkan_impor(&mut engine, &mut throttle, &preview.token, MASTER)
+            .unwrap_err()
+            .code,
+        "IMPORT_SESSION_EXPIRED"
+    );
+
+    let next = engine.preview_import(CSV_NEW).unwrap();
+    engine.lock().unwrap();
+    assert_eq!(
+        terapkan_impor(&mut engine, &mut throttle, &next.token, MASTER)
+            .unwrap_err()
+            .code,
+        "LOCKED"
+    );
+    buka_dengan(&mut engine, &mut throttle, &own, MASTER);
+    assert_eq!(
+        terapkan_impor(&mut engine, &mut throttle, &next.token, MASTER)
+            .unwrap_err()
+            .code,
+        "IMPORT_SESSION_EXPIRED"
+    );
+
+    let last = engine.preview_import(CSV_NEW).unwrap();
+    clock.set_now(clock.now_ms() + IDLE_LOCK_MS);
+    assert_eq!(
+        terapkan_impor(&mut engine, &mut throttle, &last.token, MASTER)
+            .unwrap_err()
+            .code,
+        "LOCKED"
+    );
+    assert!(!engine.status(true).unlocked);
+    buka_dengan(&mut engine, &mut throttle, &own, MASTER);
+    assert_eq!(
+        terapkan_impor(&mut engine, &mut throttle, &last.token, MASTER)
+            .unwrap_err()
+            .code,
+        "IMPORT_SESSION_EXPIRED"
+    );
+}
+
+#[test]
+fn apply_import_menghitung_duplikat_baru_dan_semua_duplikat_tanpa_tulis() {
+    let (mut engine, _clock, mut throttle) = siap();
+    let preview = engine.preview_import(CSV_DUA_BARU).unwrap();
+    assert_eq!(preview.importable, 2);
+    let write = write_dari(engine.save_entry(input_login("Baru", "citra", "lokal")).unwrap());
+    engine.commit_write(write.tx_id, &mut throttle).unwrap();
+
+    let write = write_dari(terapkan_impor(&mut engine, &mut throttle, &preview.token, MASTER).unwrap());
+    assert_eq!(
+        write.result,
+        ImportResult {
+            imported: 1,
+            skipped_duplicates: 1,
+        }
+    );
+    assert_eq!(judul(&mut engine), vec!["Baru"]);
+    engine.commit_write(write.tx_id, &mut throttle).unwrap();
+    assert_eq!(judul(&mut engine), vec!["Baru", "Lain"]);
+    let lain = id_berjudul(&mut engine, "Lain");
+    engine
+        .verify_master_password(&lain, MASTER, &mut host(&mut throttle))
+        .unwrap();
+    assert_eq!(
+        engine.reveal(&lain, SecretField::Password).unwrap(),
+        "ketiga"
+    );
+    assert_eq!(
+        terapkan_impor(&mut engine, &mut throttle, &preview.token, MASTER)
+            .unwrap_err()
+            .code,
+        "IMPORT_SESSION_EXPIRED"
+    );
+
+    let (mut engine, _clock, mut throttle) = siap();
+    let preview = engine.preview_import(CSV_NEW).unwrap();
+    let write = write_dari(engine.save_entry(input_login("Baru", "citra", "lokal")).unwrap());
+    engine.commit_write(write.tx_id, &mut throttle).unwrap();
+    let Prepared::Unchanged(result) =
+        terapkan_impor(&mut engine, &mut throttle, &preview.token, MASTER).unwrap()
+    else {
+        panic!("harus Unchanged");
+    };
+    assert_eq!(
+        result,
+        ImportResult {
+            imported: 0,
+            skipped_duplicates: 1,
+        }
+    );
+    assert_eq!(judul(&mut engine), vec!["Baru"]);
+    assert_eq!(
+        terapkan_impor(&mut engine, &mut throttle, &preview.token, MASTER)
+            .unwrap_err()
+            .code,
+        "IMPORT_SESSION_EXPIRED"
+    );
+    let follow_up = engine.save_entry(input_login("Sesudah", "a", "b")).unwrap();
+    let write = write_dari(follow_up);
+    engine.commit_write(write.tx_id, &mut throttle).unwrap();
+    assert_eq!(judul(&mut engine), vec!["Baru", "Sesudah"]);
+}
+
+#[test]
+fn verifikasi_cadangan_menghitung_isi_dan_mencatat_gagal_sandi() {
+    let (mut engine, clock, mut throttle) = siap();
+    let bank = simpan(&mut engine, &mut throttle, "Bank");
+    let own = ekspor(&mut engine, &mut throttle, MASTER).unwrap();
+    let entries_before = judul(&mut engine);
+    assert!(parse_backup_envelope(&own).is_ok());
+
+    engine.lock().unwrap();
+    assert_eq!(
+        cek_cadangan(&mut engine, &mut throttle, &own, MASTER)
+            .unwrap_err()
+            .code,
+        "LOCKED"
+    );
+    assert_eq!(
+        cek_cadangan(&mut engine, &mut throttle, "{rusak", MASTER)
+            .unwrap_err()
+            .code,
+        "LOCKED"
+    );
+    assert_eq!(
+        ekspor(&mut engine, &mut throttle, MASTER)
+            .unwrap_err()
+            .code,
+        "LOCKED"
+    );
+    buka_dengan(&mut engine, &mut throttle, &own, MASTER);
+
+    for bad in [
+        "bukan json".to_string(),
+        "{}".to_string(),
+        "x".repeat(BACKUP_MAX_BYTES + 1),
+    ] {
+        let error = cek_cadangan(&mut engine, &mut throttle, &bad, MASTER).unwrap_err();
+        assert_eq!(error.code, "INVALID_BACKUP");
+        assert_eq!(error.message, "Berkas cadangan tidak valid.");
+    }
+    let checked = cek_cadangan(&mut engine, &mut throttle, &own, MASTER).unwrap();
+    assert_eq!(
+        checked,
+        BackupCheck {
+            entries: 1,
+            schema: 3,
+            same_vault: true,
+        }
+    );
+    assert_eq!(
+        serde_json::to_value(&checked).unwrap(),
+        json!({"entries": 1, "schema": 3, "sameVault": true})
+    );
+    assert_eq!(judul(&mut engine), entries_before);
+    assert_eq!(
+        engine
+            .reveal(&bank, SecretField::Password)
+            .unwrap_err()
+            .code,
+        "VERIFICATION_REQUIRED"
+    );
+
+    let other = source_backup(NEW_MASTER, &[("Sumber", "sari", "sandi-sumber")]);
+    assert_eq!(
+        cek_cadangan(&mut engine, &mut throttle, &other, NEW_MASTER).unwrap(),
+        BackupCheck {
+            entries: 1,
+            schema: 3,
+            same_vault: false,
+        }
+    );
+    let legacy = ubah_backup(&own, MASTER, |vault| vault.schema = 2);
+    assert_eq!(
+        cek_cadangan(&mut engine, &mut throttle, &legacy, MASTER).unwrap(),
+        BackupCheck {
+            entries: 1,
+            schema: 2,
+            same_vault: true,
+        }
+    );
+
+    clock.set_now(10_000);
+    for _ in 0..3 {
+        let error = cek_cadangan(&mut engine, &mut throttle, &own, WRONG_MASTER).unwrap_err();
+        assert_eq!(error.code, "INVALID_CREDENTIALS");
+    }
+    assert_eq!(
+        cek_cadangan(&mut engine, &mut throttle, &own, MASTER)
+            .unwrap_err()
+            .code,
+        "TOO_MANY_ATTEMPTS"
+    );
+    clock.set_now(12_001);
+    assert!(cek_cadangan(&mut engine, &mut throttle, &own, MASTER).is_ok());
+    assert_eq!(
+        engine
+            .reveal(&bank, SecretField::Password)
+            .unwrap_err()
+            .code,
+        "VERIFICATION_REQUIRED"
+    );
+    let t = clock.now_ms();
+    clock.set_now(t + IDLE_LOCK_MS - 1);
+    assert!(cek_cadangan(&mut engine, &mut throttle, &own, MASTER).is_ok());
+    clock.set_now(clock.now_ms() + IDLE_LOCK_MS);
+    assert!(!engine.status(true).unlocked);
+}
+
+#[test]
+fn restore_merge_tanpa_perubahan_menghasilkan_unchanged_dan_menutup_sewa_klip() {
+    let (mut engine, clock, mut throttle) = siap();
+    let local = simpan(&mut engine, &mut throttle, "Lokal");
+    let own = ekspor(&mut engine, &mut throttle, MASTER).unwrap();
+    assert_eq!(
+        cek_cadangan(&mut engine, &mut throttle, &own, MASTER).unwrap(),
+        BackupCheck {
+            entries: 1,
+            schema: 3,
+            same_vault: true,
+        }
+    );
+    engine
+        .verify_master_password(&local, MASTER, &mut host(&mut throttle))
+        .unwrap();
+    engine.prepare_copy_generated("rahasia-klip").unwrap();
+    engine.confirm_clipboard_write();
+    let preview = engine.preview_import(CSV_NEW).unwrap();
+    let backup = backup_dari_vault(
+        NEW_MASTER,
+        Vault {
+            schema: 3,
+            entries: vec![backup_entry(
+                &local,
+                "Lokal",
+                "budi",
+                "cadangan-kalah",
+                Some(0),
+            )],
+            settings: VaultSettings::default(),
+        },
+    );
+
+    clock.set_now(1_000 + IDLE_LOCK_MS - 10_000);
+    let Prepared::Unchanged(outcome) =
+        pulihkan(&mut engine, &mut throttle, &backup, NEW_MASTER, RestoreMode::Merge).unwrap()
+    else {
+        panic!("harus Unchanged");
+    };
+    assert_eq!(
+        outcome,
+        RestoreOutcome::Merge {
+            added: 0,
+            updated: 0,
+            unchanged: 1,
+        }
+    );
+    assert!(engine.take_clipboard_clear_request());
+    assert!(!engine.take_clipboard_clear_request());
+    assert_eq!(
+        engine
+            .reveal(&local, SecretField::Password)
+            .unwrap_err()
+            .code,
+        "VERIFICATION_REQUIRED"
+    );
+    assert_eq!(
+        terapkan_impor(&mut engine, &mut throttle, &preview.token, MASTER)
+            .unwrap_err()
+            .code,
+        "IMPORT_SESSION_EXPIRED"
+    );
+    assert_eq!(judul(&mut engine), vec!["Lokal"]);
+    let touched = clock.now_ms();
+    clock.set_now(touched + IDLE_LOCK_MS - 1);
+    assert!(engine.status(true).unlocked);
+    clock.set_now(clock.now_ms() + 1);
+    assert!(!engine.status(true).unlocked);
+}
+
+#[test]
+fn restore_merge_terkunci_sandi_salah_abort_dan_throttle() {
+    let (mut engine, clock, mut throttle) = siap();
+    let local = simpan(&mut engine, &mut throttle, "Lokal");
+    let own = ekspor(&mut engine, &mut throttle, MASTER).unwrap();
+    let backup = backup_dari_vault(
+        NEW_MASTER,
+        Vault {
+            schema: 3,
+            entries: vec![backup_entry(
+                "entri-baru",
+                "Tambahan",
+                "sari",
+                "sandi-tambahan",
+                Some(1_000),
+            )],
+            settings: VaultSettings::default(),
+        },
+    );
+    engine.lock().unwrap();
+    assert_eq!(
+        pulihkan(&mut engine, &mut throttle, &backup, NEW_MASTER, RestoreMode::Merge)
+            .unwrap_err()
+            .code,
+        "LOCKED"
+    );
+    assert_eq!(
+        pulihkan(&mut engine, &mut throttle, "{}", NEW_MASTER, RestoreMode::Merge)
+            .unwrap_err()
+            .code,
+        "LOCKED"
+    );
+    buka_dengan(&mut engine, &mut throttle, &own, MASTER);
+    engine
+        .verify_master_password(&local, MASTER, &mut host(&mut throttle))
+        .unwrap();
+    engine.prepare_copy_generated("rahasia-klip").unwrap();
+    engine.confirm_clipboard_write();
+    let preview = engine.preview_import(CSV_NEW).unwrap();
+
+    for _ in 0..3 {
+        assert_eq!(
+            pulihkan(
+                &mut engine,
+                &mut throttle,
+                &backup,
+                WRONG_MASTER,
+                RestoreMode::Merge
+            )
+            .unwrap_err()
+            .code,
+            "INVALID_CREDENTIALS"
+        );
+    }
+    let error = pulihkan(
+        &mut engine,
+        &mut throttle,
+        &backup,
+        NEW_MASTER,
+        RestoreMode::Merge,
+    )
+    .unwrap_err();
+    assert_eq!(error.code, "TOO_MANY_ATTEMPTS");
+    assert_eq!(error.retry_after_seconds, Some(2));
+    assert_eq!(judul(&mut engine), vec!["Lokal"]);
+    assert!(!engine.take_clipboard_clear_request());
+    assert_eq!(
+        engine.reveal(&local, SecretField::Password).unwrap(),
+        "sandi-rahasia"
+    );
+
+    clock.set_now(3_000);
+    let write = write_dari(
+        pulihkan(&mut engine, &mut throttle, &backup, NEW_MASTER, RestoreMode::Merge).unwrap(),
+    );
+    assert_eq!(
+        write.result,
+        RestoreOutcome::Merge {
+            added: 1,
+            updated: 0,
+            unchanged: 0,
+        }
+    );
+    engine.abort_write(write.tx_id);
+    assert_eq!(judul(&mut engine), vec!["Lokal"]);
+    assert_eq!(
+        engine.reveal(&local, SecretField::Password).unwrap(),
+        "sandi-rahasia"
+    );
+
+    let import = write_dari(terapkan_impor(&mut engine, &mut throttle, &preview.token, MASTER).unwrap());
+    engine.commit_write(import.tx_id, &mut throttle).unwrap();
+    assert_eq!(judul(&mut engine), vec!["Baru", "Lokal"]);
+    let write = write_dari(
+        pulihkan(&mut engine, &mut throttle, &backup, NEW_MASTER, RestoreMode::Merge).unwrap(),
+    );
+    engine.commit_write(write.tx_id, &mut throttle).unwrap();
+    assert_eq!(judul(&mut engine), vec!["Baru", "Lokal", "Tambahan"]);
+    assert!(engine.take_clipboard_clear_request());
+    assert_eq!(
+        engine
+            .reveal(&local, SecretField::Password)
+            .unwrap_err()
+            .code,
+        "VERIFICATION_REQUIRED"
+    );
+}
+
+#[test]
+fn restore_merge_menambah_memperbarui_dan_mempertahankan_header() {
+    let (mut engine, clock, mut throttle) = siap();
+    let update = simpan(&mut engine, &mut throttle, "Update");
+    clock.set_now(10_000);
+    engine
+        .verify_master_password(&update, MASTER, &mut host(&mut throttle))
+        .unwrap();
+    let mut input = input_login("Update", "budi", "lokal-baru");
+    input.id = Some(update.clone());
+    input.notes = "catatan".to_string();
+    let write = write_dari(engine.save_entry(input).unwrap());
+    engine.commit_write(write.tx_id, &mut throttle).unwrap();
+    let tetap = simpan(&mut engine, &mut throttle, "Tetap");
+    engine
+        .verify_master_password(&update, MASTER, &mut host(&mut throttle))
+        .unwrap();
+    assert_eq!(
+        engine.reveal(&update, SecretField::Password).unwrap(),
+        "lokal-baru"
+    );
+    engine.prepare_copy_generated("rahasia-klip").unwrap();
+    engine.confirm_clipboard_write();
+    let preview = engine.preview_import(CSV_NEW).unwrap();
+    let before = Envelope::from_json(&ekspor(&mut engine, &mut throttle, MASTER).unwrap()).unwrap();
+    let backup = backup_dari_vault(
+        NEW_MASTER,
+        Vault {
+            schema: 3,
+            entries: vec![
+                backup_entry(&update, "Update", "budi", "dari-cadangan", Some(20_000)),
+                backup_entry(&tetap, "Tetap", "budi", "cadangan-kalah", Some(10_000)),
+                backup_entry(
+                    "entri-baru-dari-cadangan",
+                    "Tambahan",
+                    "sari",
+                    "sandi-tambahan",
+                    Some(5_000),
+                ),
+            ],
+            settings: VaultSettings::default(),
+        },
+    );
+
+    clock.set_now(20_000);
+    let write = write_dari(
+        pulihkan(&mut engine, &mut throttle, &backup, NEW_MASTER, RestoreMode::Merge).unwrap(),
+    );
+    assert_eq!(
+        write.result,
+        RestoreOutcome::Merge {
+            added: 1,
+            updated: 1,
+            unchanged: 1,
+        }
+    );
+    assert_eq!(judul(&mut engine), vec!["Tetap", "Update"]);
+    assert!(!engine.take_clipboard_clear_request());
+
+    let after = Envelope::from_json(&write.envelope_json).unwrap();
+    assert_eq!(after.vault_id, before.vault_id);
+    assert_eq!(
+        serde_json::to_string(&after.kdf).unwrap(),
+        serde_json::to_string(&before.kdf).unwrap()
+    );
+    assert_eq!(
+        serde_json::to_string(&after.key_wrap).unwrap(),
+        serde_json::to_string(&before.key_wrap).unwrap()
+    );
+    assert_ne!(
+        serde_json::to_string(&after.payload).unwrap(),
+        serde_json::to_string(&before.payload).unwrap()
+    );
+
+    engine.commit_write(write.tx_id, &mut throttle).unwrap();
+    assert_eq!(judul(&mut engine), vec!["Tambahan", "Tetap", "Update"]);
+    assert!(engine.take_clipboard_clear_request());
+    assert!(!engine.take_clipboard_clear_request());
+    assert_eq!(
+        terapkan_impor(&mut engine, &mut throttle, &preview.token, MASTER)
+            .unwrap_err()
+            .code,
+        "IMPORT_SESSION_EXPIRED"
+    );
+    assert_eq!(
+        engine
+            .reveal(&update, SecretField::Password)
+            .unwrap_err()
+            .code,
+        "VERIFICATION_REQUIRED"
+    );
+    engine
+        .verify_master_password(&update, MASTER, &mut host(&mut throttle))
+        .unwrap();
+    assert_eq!(
+        engine.reveal(&update, SecretField::Password).unwrap(),
+        "dari-cadangan"
+    );
+    engine
+        .verify_master_password(&tetap, MASTER, &mut host(&mut throttle))
+        .unwrap();
+    assert_eq!(
+        engine.reveal(&tetap, SecretField::Password).unwrap(),
+        "sandi-rahasia"
+    );
+    let added = id_berjudul(&mut engine, "Tambahan");
+    engine
+        .verify_master_password(&added, MASTER, &mut host(&mut throttle))
+        .unwrap();
+    assert_eq!(
+        engine.reveal(&added, SecretField::Password).unwrap(),
+        "sandi-tambahan"
+    );
+}
+
+#[test]
+fn restore_replace_menjadi_write_dan_mengganti_isi_setelah_commit() {
+    let (mut engine, _clock, mut throttle) = siap();
+    let local = simpan(&mut engine, &mut throttle, "Lain");
+    engine
+        .verify_master_password(&local, MASTER, &mut host(&mut throttle))
+        .unwrap();
+    assert_eq!(
+        engine.reveal(&local, SecretField::Password).unwrap(),
+        "sandi-rahasia"
+    );
+    engine.prepare_copy_generated("rahasia-klip").unwrap();
+    engine.confirm_clipboard_write();
+    let preview = engine.preview_import(CSV_NEW).unwrap();
+    let backup = source_backup(NEW_MASTER, &[("Sumber", "sari", "sandi-sumber")]);
+    let source_vault_id = Envelope::from_json(&backup).unwrap().vault_id;
+
+    let write = write_dari(
+        pulihkan(
+            &mut engine,
+            &mut throttle,
+            &backup,
+            NEW_MASTER,
+            RestoreMode::Replace,
+        )
+        .unwrap(),
+    );
+    assert_eq!(
+        write.result,
+        RestoreOutcome::Replace {
+            status: CoreStatus {
+                has_vault: true,
+                unlocked: true,
+            },
+        }
+    );
+    assert_eq!(
+        serde_json::to_value(&write.result).unwrap(),
+        json!({
+            "mode": "replace",
+            "status": {"hasVault": true, "unlocked": true},
+        })
+    );
+    assert_eq!(
+        Envelope::from_json(&write.envelope_json).unwrap(),
+        Envelope::from_json(&backup).unwrap()
+    );
+    assert_eq!(judul(&mut engine), vec!["Lain"]);
+    assert_eq!(
+        engine.reveal(&local, SecretField::Password).unwrap(),
+        "sandi-rahasia"
+    );
+    assert!(!engine.take_clipboard_clear_request());
+
+    engine.commit_write(write.tx_id, &mut throttle).unwrap();
+    assert_eq!(judul(&mut engine), vec!["Sumber"]);
+    assert!(engine.take_clipboard_clear_request());
+    assert!(!engine.take_clipboard_clear_request());
+    assert_eq!(
+        Envelope::from_json(&write.envelope_json).unwrap().vault_id,
+        source_vault_id
+    );
+    assert_eq!(
+        terapkan_impor(&mut engine, &mut throttle, &preview.token, MASTER)
+            .unwrap_err()
+            .code,
+        "IMPORT_SESSION_EXPIRED"
+    );
+    let restored = id_berjudul(&mut engine, "Sumber");
+    assert_eq!(
+        engine
+            .reveal(&restored, SecretField::Password)
+            .unwrap_err()
+            .code,
+        "VERIFICATION_REQUIRED"
+    );
+    engine.grant_secret(&restored).unwrap();
+    assert_eq!(
+        engine.reveal(&restored, SecretField::Password).unwrap(),
+        "sandi-sumber"
+    );
+
+    engine.lock().unwrap();
+    buka_dengan(&mut engine, &mut throttle, &write.envelope_json, NEW_MASTER);
+    assert!(engine.status(true).unlocked);
+}
+
+#[test]
+fn restore_replace_terkunci_tetap_bisa_dan_abort_tidak_menyentuh_sesi() {
+    let (mut engine, _clock, mut throttle) = siap();
+    simpan(&mut engine, &mut throttle, "Lain");
+    let backup = source_backup(NEW_MASTER, &[("Sumber", "sari", "sandi-sumber")]);
+    engine.lock().unwrap();
+    assert_eq!(
+        pulihkan(
+            &mut engine,
+            &mut throttle,
+            "{}",
+            NEW_MASTER,
+            RestoreMode::Replace
+        )
+        .unwrap_err()
+        .code,
+        "INVALID_BACKUP"
+    );
+    let write = write_dari(
+        pulihkan(
+            &mut engine,
+            &mut throttle,
+            &backup,
+            NEW_MASTER,
+            RestoreMode::Replace,
+        )
+        .unwrap(),
+    );
+    assert!(!engine.status(true).unlocked);
+    engine.abort_write(write.tx_id);
+    assert!(!engine.status(true).unlocked);
+    assert!(!engine.take_clipboard_clear_request());
+    assert_eq!(
+        engine
+            .list_entries(EntryFilter::All, EntrySort::TitleAsc)
+            .unwrap_err()
+            .code,
+        "LOCKED"
+    );
+
+    let write = write_dari(
+        pulihkan(
+            &mut engine,
+            &mut throttle,
+            &backup,
+            NEW_MASTER,
+            RestoreMode::Replace,
+        )
+        .unwrap(),
+    );
+    engine.commit_write(write.tx_id, &mut throttle).unwrap();
+    assert_eq!(judul(&mut engine), vec!["Sumber"]);
+    assert_eq!(
+        engine.status(true),
+        CoreStatus {
+            has_vault: true,
+            unlocked: true,
+        }
+    );
+}
+
+#[test]
+fn restore_salah_sandi_kena_jeda_tanpa_menulis() {
+    let (mut engine, clock, mut throttle) = siap();
+    let backup = source_backup(NEW_MASTER, &[("Sumber", "sari", "sandi-sumber")]);
+    for _ in 0..3 {
+        assert_eq!(
+            pulihkan(
+                &mut engine,
+                &mut throttle,
+                &backup,
+                WRONG_MASTER,
+                RestoreMode::Replace
+            )
+            .unwrap_err()
+            .code,
+            "INVALID_CREDENTIALS"
+        );
+    }
+    let error = pulihkan(
+        &mut engine,
+        &mut throttle,
+        &backup,
+        NEW_MASTER,
+        RestoreMode::Replace,
+    )
+    .unwrap_err();
+    assert_eq!(error.code, "TOO_MANY_ATTEMPTS");
+    assert_eq!(error.retry_after_seconds, Some(2));
+    assert!(judul(&mut engine).is_empty());
+    clock.set_now(3_000);
+    let write = write_dari(
+        pulihkan(
+            &mut engine,
+            &mut throttle,
+            &backup,
+            NEW_MASTER,
+            RestoreMode::Replace,
+        )
+        .unwrap(),
+    );
+    engine.commit_write(write.tx_id, &mut throttle).unwrap();
+    assert_eq!(judul(&mut engine), vec!["Sumber"]);
+}
+
+#[test]
+fn ganti_kata_sandi_mengembalikan_write_dan_reset_jeda_setelah_commit() {
+    let (mut engine, clock, mut throttle) = siap();
+    simpan(&mut engine, &mut throttle, "Bank");
+    let before = Envelope::from_json(&ekspor(&mut engine, &mut throttle, MASTER).unwrap()).unwrap();
+    let preview = engine.preview_import(CSV_NEW).unwrap();
+
+    let error = ganti_sandi(&mut engine, &mut throttle, WRONG_MASTER, NEW_MASTER).unwrap_err();
+    assert_eq!(error.code, "INVALID_CREDENTIALS");
+    let write = write_dari(ganti_sandi(&mut engine, &mut throttle, MASTER, NEW_MASTER).unwrap());
+    assert_eq!(write.result, ());
+    let wrapped = Envelope::from_json(&write.envelope_json).unwrap();
+    assert_eq!(wrapped.vault_id, before.vault_id);
+    assert_ne!(
+        serde_json::to_string(&wrapped.key_wrap).unwrap(),
+        serde_json::to_string(&before.key_wrap).unwrap()
+    );
+    engine.abort_write(write.tx_id);
+
+    for _ in 0..2 {
+        assert_eq!(
+            ganti_sandi(&mut engine, &mut throttle, WRONG_MASTER, NEW_MASTER)
+                .unwrap_err()
+                .code,
+            "INVALID_CREDENTIALS"
+        );
+    }
+    let error = ganti_sandi(&mut engine, &mut throttle, MASTER, NEW_MASTER).unwrap_err();
+    assert_eq!(error.code, "TOO_MANY_ATTEMPTS");
+    assert_eq!(error.retry_after_seconds, Some(2));
+
+    clock.set_now(3_000);
+    let write = write_dari(ganti_sandi(&mut engine, &mut throttle, MASTER, NEW_MASTER).unwrap());
+    let wrapped_json = write.envelope_json.clone();
+    engine.commit_write(write.tx_id, &mut throttle).unwrap();
+    assert_eq!(
+        ganti_sandi(&mut engine, &mut throttle, WRONG_MASTER, NEW_MASTER)
+            .unwrap_err()
+            .code,
+        "INVALID_CREDENTIALS"
+    );
+    assert_eq!(
+        ekspor(&mut engine, &mut throttle, NEW_MASTER).unwrap(),
+        wrapped_json
+    );
+    assert_eq!(
+        ekspor(&mut engine, &mut throttle, MASTER)
+            .unwrap_err()
+            .code,
+        "INVALID_CREDENTIALS"
+    );
+
+    assert_eq!(
+        terapkan_impor(&mut engine, &mut throttle, &preview.token, MASTER)
+            .unwrap_err()
+            .code,
+        "INVALID_CREDENTIALS"
+    );
+    let write = write_dari(terapkan_impor(&mut engine, &mut throttle, &preview.token, NEW_MASTER).unwrap());
+    assert_eq!(
+        write.result,
+        ImportResult {
+            imported: 1,
+            skipped_duplicates: 0,
+        }
+    );
+    engine.commit_write(write.tx_id, &mut throttle).unwrap();
+    assert_eq!(judul(&mut engine), vec!["Bank", "Baru"]);
+    assert_eq!(
+        terapkan_impor(&mut engine, &mut throttle, &preview.token, NEW_MASTER)
+            .unwrap_err()
+            .code,
+        "IMPORT_SESSION_EXPIRED"
+    );
+
+    engine.lock().unwrap();
+    let envelope = Envelope::from_json(&wrapped_json).unwrap();
+    let candidates = [EnvelopeCandidate {
+        envelope,
+        from_backup: false,
+    }];
+    {
+        let mut host = HostState {
+            has_vault: true,
+            candidates: &candidates,
+            throttle: &mut throttle,
+        };
+        assert_eq!(
+            engine.unlock(MASTER, &mut host).unwrap_err().code,
+            "INVALID_CREDENTIALS"
+        );
+    }
+    {
+        let mut host = HostState {
+            has_vault: true,
+            candidates: &candidates,
+            throttle: &mut throttle,
+        };
+        engine.unlock(NEW_MASTER, &mut host).unwrap();
+    }
+}
+
+#[test]
+fn ganti_kata_sandi_dibatalkan_dan_memvalidasi_masukan() {
+    let (mut engine, _clock, mut throttle) = siap();
+    let before = ekspor(&mut engine, &mut throttle, MASTER).unwrap();
+    let error = ganti_sandi(&mut engine, &mut throttle, WRONG_MASTER, NEW_MASTER).unwrap_err();
+    assert_eq!(error.code, "INVALID_CREDENTIALS");
+    let error = ganti_sandi(&mut engine, &mut throttle, MASTER, "pendek").unwrap_err();
+    assert_eq!(error.code, "INVALID_MASTER_PASSWORD");
+    assert_eq!(
+        error.message,
+        "Kata sandi induk harus 12–1024 karakter dan tidak boleh hanya spasi."
+    );
+    let write = write_dari(ganti_sandi(&mut engine, &mut throttle, MASTER, NEW_MASTER).unwrap());
+    engine.abort_write(write.tx_id);
+    assert_eq!(ekspor(&mut engine, &mut throttle, MASTER).unwrap(), before);
+    assert_eq!(
+        ekspor(&mut engine, &mut throttle, NEW_MASTER)
+            .unwrap_err()
+            .code,
+        "INVALID_CREDENTIALS"
+    );
+    engine.lock().unwrap();
+    assert_eq!(
+        ganti_sandi(&mut engine, &mut throttle, MASTER, NEW_MASTER)
+            .unwrap_err()
+            .code,
+        "LOCKED"
+    );
+}
+
+#[test]
+fn perintah_cadangan_impor_dan_ganti_sandi_menolak_pending_write() {
+    let (mut engine, _clock, mut throttle) = siap();
+    let backup = ekspor(&mut engine, &mut throttle, MASTER).unwrap();
+    let preview = engine.preview_import(CSV_NEW).unwrap();
+    let write = write_dari(engine.save_entry(input_login("Baru", "x", "y")).unwrap());
+    assert_eq!(
+        pulihkan(
+            &mut engine,
+            &mut throttle,
+            &backup,
+            MASTER,
+            RestoreMode::Replace
+        )
+        .unwrap_err()
+        .code,
+        "INTERNAL"
+    );
+    assert_eq!(
+        pulihkan(&mut engine, &mut throttle, &backup, MASTER, RestoreMode::Merge)
+            .unwrap_err()
+            .code,
+        "INTERNAL"
+    );
+    assert_eq!(
+        terapkan_impor(&mut engine, &mut throttle, &preview.token, MASTER)
+            .unwrap_err()
+            .code,
+        "INTERNAL"
+    );
+    assert_eq!(
+        ganti_sandi(&mut engine, &mut throttle, MASTER, NEW_MASTER)
+            .unwrap_err()
+            .code,
+        "INTERNAL"
+    );
+    engine.abort_write(write.tx_id);
+    let write = write_dari(
+        pulihkan(
+            &mut engine,
+            &mut throttle,
+            &backup,
+            MASTER,
+            RestoreMode::Replace,
+        )
+        .unwrap(),
+    );
+    engine.abort_write(write.tx_id);
 }

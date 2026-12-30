@@ -15,7 +15,6 @@ use crate::clock::Clock;
 use crate::error::CommandError;
 use crate::types::{KdfChoice, Prepared, PreparedWrite};
 
-#[allow(dead_code)]
 #[derive(Zeroize, ZeroizeOnDrop)]
 pub(crate) struct PendingImport {
     pub(crate) token: String,
@@ -34,19 +33,16 @@ pub(crate) enum PendingCommit {
         sealed: Envelope,
         import_token: Option<String>,
     },
-    #[allow(dead_code)]
     MasterPassword {
         tx_id: u64,
         wrapped: Envelope,
     },
-    #[allow(dead_code)]
     RestoreReplace {
         tx_id: u64,
         envelope: Envelope,
         dek: Key,
         vault: Vault,
     },
-    #[allow(dead_code)]
     RestoreMerge {
         tx_id: u64,
         merged: Vault,

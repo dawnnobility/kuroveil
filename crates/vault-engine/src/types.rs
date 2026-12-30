@@ -1,4 +1,4 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use vault_core::crypto::KdfCost;
 use vault_core::envelope::Envelope;
 use vault_core::throttle::UnlockThrottle;
@@ -54,4 +54,48 @@ pub struct PreparedWrite<T> {
 pub struct TotpView {
     pub code: String,
     pub seconds_remaining: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RestoreMode {
+    Replace,
+    Merge,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "mode", rename_all = "lowercase")]
+pub enum RestoreOutcome {
+    Replace { status: CoreStatus },
+    Merge {
+        added: usize,
+        updated: usize,
+        unchanged: usize,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupCheck {
+    pub entries: usize,
+    pub schema: u32,
+    pub same_vault: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportPreview {
+    pub token: String,
+    pub total_rows: usize,
+    pub importable: usize,
+    pub duplicates: usize,
+    pub skipped: usize,
+    pub totp_skipped: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportResult {
+    pub imported: usize,
+    pub skipped_duplicates: usize,
 }
