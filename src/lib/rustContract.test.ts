@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import constantsRs from "../../crates/vault-core/src/constants.rs?raw";
 import errorRs from "../../crates/vault-core/src/error.rs?raw";
-import commandErrorRs from "../../src-tauri/src/error.rs?raw";
+import commandErrorRs from "../../crates/vault-engine/src/error.rs?raw";
 import * as constants from "./constants";
 import { TRANSLATIONS_EN } from "./i18n/errors";
 

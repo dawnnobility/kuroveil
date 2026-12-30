@@ -94,6 +94,10 @@
         fn now_ms(&self) -> u64 {
             self.0.load(Ordering::SeqCst)
         }
+
+        fn monotonic_ms(&self) -> u64 {
+            self.now_ms()
+        }
     }
 
     #[derive(Default)]

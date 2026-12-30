@@ -1,8 +1,7 @@
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::OnceLock;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-pub trait Clock: Send + Sync {
-    fn now_ms(&self) -> u64;
-}
+pub use vault_engine::Clock;
 
 pub struct SystemClock;
 
@@ -11,6 +10,12 @@ impl Clock for SystemClock {
         let Ok(elapsed) = SystemTime::now().duration_since(UNIX_EPOCH) else {
             return 0;
         };
+        u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
+    }
+
+    fn monotonic_ms(&self) -> u64 {
+        static START: OnceLock<Instant> = OnceLock::new();
+        let elapsed = START.get_or_init(Instant::now).elapsed();
         u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
     }
 }
@@ -26,5 +31,8 @@ mod tests {
 
         let dynamic: &dyn Clock = &clock;
         assert!(dynamic.now_ms() > 0);
+        let first = dynamic.monotonic_ms();
+        let second = dynamic.monotonic_ms();
+        assert!(second >= first);
     }
 }

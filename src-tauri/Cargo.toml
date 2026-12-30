@@ -22,6 +22,7 @@ tauri-plugin-dialog = "2"
 tauri-plugin-fs = "2"
 tokio = { version = "1", features = ["time"] }
 vault-core = { path = "../crates/vault-core" }
+vault-engine = { path = "../crates/vault-engine" }
 zeroize = { version = "1", features = ["derive"] }
 
 [target.'cfg(target_os = "android")'.dependencies]

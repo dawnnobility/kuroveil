@@ -1867,6 +1867,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "vault-core",
+ "vault-engine",
  "zeroize",
 ]
 
@@ -4021,6 +4022,16 @@ dependencies = [
  "sha2 0.10.9",
  "tempfile",
  "thiserror 2.0.27",
+ "zeroize",
+]
+
+[[package]]
+name = "vault-engine"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "vault-core",
  "zeroize",
 ]
 
