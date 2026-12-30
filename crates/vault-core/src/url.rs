@@ -50,7 +50,10 @@ fn parse_url(input: &str) -> Result<ParsedUrl, &'static str> {
     if trimmed.is_empty() {
         return Err(EMPTY_URL_ERROR);
     }
-    if trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) {
+    if trimmed
+        .chars()
+        .any(|c| c.is_control() || c.is_whitespace() || c == '\\')
+    {
         return Err(INVALID_URL_ERROR);
     }
 
@@ -252,6 +255,23 @@ mod tests {
             normalize_open_url("https://contoh.id./").unwrap(),
             "https://contoh.id/"
         );
+    }
+
+    #[test]
+    fn garis_miring_terbalik_ditolak_seperti_browser() {
+        for input in [
+            "https://evil.com\\@bank.com",
+            "https://bank.com\\@evil.com",
+            "https://contoh.id/masuk\\lanjut",
+            "evil.com\\@bank.com",
+        ] {
+            assert_eq!(
+                normalize_open_url(input),
+                Err(err("URL tidak valid.")),
+                "{input}"
+            );
+            assert_eq!(host_from_url(input), None, "{input}");
+        }
     }
 
     #[test]
