@@ -608,41 +608,77 @@ html[data-theme="fajar"] {
       0 18px 38px -18px color-mix(in srgb, var(--color-kv-veil) 82%, transparent);
   }
 
+  /*
+   * Splash keluar dengan melebur ke latar halaman: latar splash memudar ke
+   * transparan sementara segelnya terbang dan mengecil ke segel BrandBar,
+   * jadi tangan terasa menyatu dengan beranda yang sedang dikunci.
+   */
   .kv-splash {
     background-color: var(--color-kv-obsidian);
     opacity: 1;
-    transition: opacity 320ms ease-out;
+    transition:
+      background-color 640ms ease-out,
+      opacity 320ms ease-out;
   }
 
   .kv-splash[data-leaving="true"] {
-    opacity: 0;
+    background-color: transparent;
     pointer-events: none;
   }
 
+  .kv-splash[data-leaving="true"][data-docking="false"] {
+    opacity: 0;
+  }
+
+  .kv-splash-seal {
+    transform-origin: center;
+    transition: transform 640ms var(--ease-kv);
+    will-change: transform;
+  }
+
+  .kv-splash[data-leaving="true"][data-docking="true"] .kv-splash-seal {
+    transform: translate(var(--kv-dock-x), var(--kv-dock-y))
+      scale(var(--kv-dock-scale));
+  }
+
   .kv-splash-word {
-    animation: kv-fade-up 420ms var(--ease-kv) 520ms both;
+    animation: kv-fade-up 840ms var(--ease-kv) 1040ms both;
+  }
+
+  .kv-splash[data-leaving="true"] .kv-splash-word {
+    animation: none;
+    opacity: 0;
+    transform: translateY(10px);
+    transition:
+      opacity 280ms ease-out,
+      transform 280ms ease-out;
+  }
+
+  /* Segel tujuan disembunyikan selama splash keluar; segel terbang menggantikannya. */
+  html[data-splash="leaving"] [data-kv-mark-anchor] {
+    opacity: 0;
   }
 
   .kv-mark-frame {
     opacity: 0;
-    animation: kv-mark-fade 360ms ease-out 80ms both;
+    animation: kv-mark-fade 720ms ease-out 160ms both;
   }
 
   .kv-mark-arc {
     stroke-dasharray: 1 3;
     stroke-dashoffset: 1;
-    animation: kv-mark-draw 720ms var(--ease-kv) 60ms both;
+    animation: kv-mark-draw 1440ms var(--ease-kv) 120ms both;
   }
 
   .kv-mark-arc-b {
-    animation-delay: 140ms;
+    animation-delay: 280ms;
   }
 
   .kv-mark-key {
     opacity: 0;
     transform-box: fill-box;
     transform-origin: center;
-    animation: kv-mark-key-in 440ms var(--ease-kv) 520ms both;
+    animation: kv-mark-key-in 880ms var(--ease-kv) 1040ms both;
   }
 }
 

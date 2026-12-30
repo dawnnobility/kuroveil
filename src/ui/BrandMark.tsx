@@ -2,14 +2,21 @@ export interface BrandMarkProps {
   className?: string;
   /** Menggambar ulang segel dengan animasi garis untuk splash peluncuran. */
   draw?: boolean;
+  /** Menandai segel BrandBar sebagai titik mendarat segel splash. */
+  anchor?: boolean;
 }
 
-export function BrandMark({ className = "", draw = false }: BrandMarkProps) {
+export function BrandMark({
+  className = "",
+  draw = false,
+  anchor = false,
+}: BrandMarkProps) {
   return (
     <svg
       viewBox="0 0 64 64"
       aria-hidden="true"
       focusable="false"
+      data-kv-mark-anchor={anchor ? "" : undefined}
       className={`${draw ? "kv-mark-draw " : ""}${className}`}
     >
       <rect width="64" height="64" rx="14" fill="#0C1714" />

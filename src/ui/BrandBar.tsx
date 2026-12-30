@@ -36,7 +36,7 @@ export function BrandBar({
         className={`flex items-center justify-between gap-2 border-b border-kv-line pb-3.5 sm:gap-3 ${className}`}
       >
         <div className="flex min-w-0 items-center gap-2.5">
-          <BrandMark className="size-8 shrink-0" />
+          <BrandMark anchor className="size-8 shrink-0" />
           <span className="flex min-w-0 flex-col">
             <span className="truncate font-display text-xl font-semibold leading-none tracking-[-0.01em] text-kv-aluminium">
               Kuroveil
