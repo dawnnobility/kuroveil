@@ -205,7 +205,8 @@ impl VaultService {
                     self.clipboard.clear();
                 }
             }
-            Err(()) => self.clipboard.clear(),
+            // Isi papan klip tidak bisa dipastikan milik Kuroveil, jadi jangan dihapus.
+            Err(()) => {}
         }
     }
 

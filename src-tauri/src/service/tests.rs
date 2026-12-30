@@ -1939,7 +1939,7 @@
     }
 
     #[test]
-    fn housekeeping_tetap_membersihkan_bila_papan_klip_tidak_bisa_dibaca() {
+    fn housekeeping_tidak_menghapus_papan_klip_bila_isinya_tidak_bisa_dibaca() {
         let h = Harness::new();
         h.create();
         h.service.copy_generated("rahasia").unwrap();
@@ -1948,8 +1948,8 @@
         h.clock.set(20_000);
         h.service.housekeeping();
 
-        assert_eq!(h.clip.clears(), 1);
-        assert_eq!(h.clip.current(), None);
+        assert_eq!(h.clip.clears(), 0);
+        assert_eq!(h.clip.current().as_deref(), Some("rahasia"));
     }
 
     #[test]
