@@ -1599,6 +1599,32 @@ describe("EntryCard berjenis", () => {
     expect(screen.getByText("budi")).toBeInTheDocument();
     expect(screen.getByTestId("tombol-salin-username")).toBeInTheDocument();
   });
+
+  it("menaruh penanda catatan dan 2FA di baris tag dan menyembunyikan indeks di layar sempit", () => {
+    const entry = buatEntri({
+      id: "p1",
+      title: "GitHub",
+      hasNotes: true,
+      hasTotp: true,
+      tags: ["Kerja"],
+    });
+    render(
+      <ul>
+        <EntryCard entry={entry} index={0} onOpen={vi.fn()} />
+      </ul>,
+    );
+
+    const titleRow = screen.getByText("GitHub").parentElement;
+    expect(titleRow).not.toBeNull();
+    expect(within(titleRow!).queryByLabelText("Ada catatan")).not.toBeInTheDocument();
+    expect(within(titleRow!).queryByLabelText("Ada kode 2FA")).not.toBeInTheDocument();
+
+    const metaRow = screen.getByText("Kerja").parentElement;
+    expect(metaRow).not.toBeNull();
+    expect(within(metaRow!).getByLabelText("Ada catatan")).toBeInTheDocument();
+    expect(within(metaRow!).getByLabelText("Ada kode 2FA")).toBeInTheDocument();
+    expect(screen.getByText("01")).toHaveClass("hidden", "min-[380px]:flex");
+  });
 });
 
 describe("ExportBackupDialog preferensi cadangan", () => {

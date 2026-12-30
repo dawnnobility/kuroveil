@@ -91,7 +91,7 @@ export function EntryCard({ entry, index, onOpen }: EntryCardProps) {
 
   return (
     <li data-testid="kartu-entri" className="kv-entry">
-      <span aria-hidden="true" className="kv-index">
+      <span aria-hidden="true" className="kv-index hidden min-[380px]:flex">
         {String(index + 1).padStart(2, "0")}
       </span>
       <button
@@ -117,22 +117,6 @@ export function EntryCard({ entry, index, onOpen }: EntryCardProps) {
           >
             {t.kinds[entry.kind]}
           </span>
-          {entry.hasNotes && (
-            <StickyNote
-              role="img"
-              aria-label={t.entryCard.hasNotes}
-              strokeWidth={1.75}
-              className="size-4 shrink-0 text-kv-amber"
-            />
-          )}
-          {entry.hasTotp && (
-            <ShieldCheck
-              role="img"
-              aria-label={t.entryCard.hasTotp}
-              strokeWidth={1.75}
-              className="size-4 shrink-0 text-kv-amber"
-            />
-          )}
         </span>
         {(showUsername || hasUrl) && (
           <span className="flex w-full min-w-0 flex-col gap-0.5">
@@ -153,7 +137,7 @@ export function EntryCard({ entry, index, onOpen }: EntryCardProps) {
             )}
           </span>
         )}
-        {tags.length > 0 && (
+        {(tags.length > 0 || entry.hasNotes || entry.hasTotp) && (
           <span className="flex w-full flex-wrap items-center gap-1">
             {tags.map((tag, tagIndex) => (
               <span
@@ -163,6 +147,22 @@ export function EntryCard({ entry, index, onOpen }: EntryCardProps) {
                 {tag}
               </span>
             ))}
+            {entry.hasNotes && (
+              <StickyNote
+                role="img"
+                aria-label={t.entryCard.hasNotes}
+                strokeWidth={1.75}
+                className="size-4 shrink-0 text-kv-amber"
+              />
+            )}
+            {entry.hasTotp && (
+              <ShieldCheck
+                role="img"
+                aria-label={t.entryCard.hasTotp}
+                strokeWidth={1.75}
+                className="size-4 shrink-0 text-kv-amber"
+              />
+            )}
           </span>
         )}
       </button>
