@@ -10,6 +10,12 @@ import { LockScreen } from "./LockScreen";
 function resetStore() {
   useVault.setState({
     phase: "locked",
+    capabilities: {
+      biometric: true,
+      autofill: true,
+      nativeLanguage: true,
+      sync: false,
+    },
     biometricUnlock: false,
     biometricAvailable: true,
     error: null,
@@ -265,5 +271,30 @@ describe("LockScreen", () => {
     expect(
       screen.queryByTestId("input-sandi-pulihkan"),
     ).not.toBeInTheDocument();
+  });
+
+  it("menyembunyikan tombol sidik jari saat kapabilitas biometric mati", () => {
+    useVault.setState({
+      phase: "locked",
+      capabilities: {
+        biometric: false,
+        autofill: false,
+        nativeLanguage: false,
+        sync: false,
+      },
+      biometricUnlock: true,
+      biometricAvailable: true,
+      error: null,
+    });
+    render(<LockScreen />);
+
+    expect(
+      screen.queryByTestId("tombol-buka-sidik-jari"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Rahasia tersimpan hanya di perangkat ini. Buka dengan kata sandi induk.",
+      ),
+    ).toBeInTheDocument();
   });
 });

@@ -47,6 +47,12 @@ const CARD_NUMBER_ERROR = "Nomor kartu harus 12–19 digit angka.";
 function resetStore() {
   useVault.setState({
     phase: "unlocked",
+    capabilities: {
+      biometric: true,
+      autofill: true,
+      nativeLanguage: true,
+      sync: false,
+    },
     biometricUnlock: false,
     biometricAvailable: true,
     error: null,

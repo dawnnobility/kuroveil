@@ -13,6 +13,12 @@ let mocks: ApiMock;
 function resetStore() {
   useVault.setState({
     phase: "unlocked",
+    capabilities: {
+      biometric: true,
+      autofill: true,
+      nativeLanguage: true,
+      sync: false,
+    },
     entries: [],
     query: "",
     error: null,
@@ -401,5 +407,36 @@ describe("VerifySheet", () => {
     expect(useVault.getState().phase).toBe("locked");
     expect(onVerified).not.toHaveBeenCalled();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("langsung menampilkan form kata sandi saat kapabilitas biometric mati", async () => {
+    useVault.setState({
+      capabilities: {
+        biometric: false,
+        autofill: false,
+        nativeLanguage: false,
+        sync: false,
+      },
+    });
+    const user = userEvent.setup();
+    const { onVerified } = renderSheet();
+
+    expect(
+      screen.queryByTestId("tombol-gunakan-sidik-jari"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId("tombol-pakai-kata-sandi-induk"),
+    ).not.toBeInTheDocument();
+    const input = screen.getByTestId("input-verifikasi-kata-sandi");
+    expect(input).toHaveFocus();
+
+    await user.type(input, "sandi");
+    await user.click(screen.getByTestId("tombol-verifikasi"));
+
+    await waitFor(() =>
+      expect(mocks.verifyMasterPassword).toHaveBeenCalledWith("id", "sandi"),
+    );
+    expect(onVerified).toHaveBeenCalledTimes(1);
+    expect(mocks.verifyBiometric).not.toHaveBeenCalled();
   });
 });

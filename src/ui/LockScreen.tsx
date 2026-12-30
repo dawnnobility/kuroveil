@@ -19,6 +19,7 @@ export function LockScreen() {
   const { t } = useI18n();
   const unlock = useVault((state) => state.unlock);
   const unlockBiometric = useVault((state) => state.unlockBiometric);
+  const capabilities = useVault((state) => state.capabilities);
   const biometricUnlock = useVault((state) => state.biometricUnlock);
   const biometricAvailable = useVault((state) => state.biometricAvailable);
   const error = useVault((state) => state.error);
@@ -34,7 +35,8 @@ export function LockScreen() {
 
   const cooling = useCountdown(retryUntil) > 0;
   const hasError = error !== null || cooling;
-  const showBiometric = biometricUnlock && biometricAvailable;
+  const showBiometric =
+    capabilities.biometric && biometricUnlock && biometricAvailable;
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();

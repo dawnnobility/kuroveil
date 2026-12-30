@@ -349,6 +349,9 @@ export const en: Messages = {
     SITE_OPEN_FAILED: "Could not open the site.",
     AUTOFILL_SETTINGS_FAILED:
       "Could not open autofill settings.",
+    UNSUPPORTED: "This feature is only available in the Android app.",
+    STORAGE_CONFLICT:
+      "The vault was changed in another tab. Reload the page.",
     totpSecretRequired: "2FA secret is required.",
     totpSecretInvalid:
       "2FA secret must be valid Base32, 10–80 bytes after decoding.",

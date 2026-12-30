@@ -29,6 +29,13 @@ const DEFAULT_ENTRY_META: EntryMeta = {
   updatedAt: null,
 };
 
+const DEFAULT_CAPABILITIES = {
+  biometric: true,
+  autofill: true,
+  nativeLanguage: true,
+  sync: false,
+};
+
 const DEFAULTS: ApiResults = {
   status: DEFAULT_STATUS,
   createVault: DEFAULT_STATUS,
@@ -72,6 +79,8 @@ const DEFAULTS: ApiResults = {
   pickBackup: null,
   verifyBackup: { entries: 0, schema: 3, sameVault: false },
   restoreBackup: { mode: "replace", status: DEFAULT_STATUS },
+  capabilities: DEFAULT_CAPABILITIES,
+  lifecycle: null,
 };
 
 export function installApiMock(overrides: Partial<VaultApi> = {}): ApiMock {

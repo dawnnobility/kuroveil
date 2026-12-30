@@ -36,6 +36,12 @@ const ENTRY: EntryMeta = {
 function resetStore() {
   useVault.setState({
     phase: "unlocked",
+    capabilities: {
+      biometric: true,
+      autofill: true,
+      nativeLanguage: true,
+      sync: false,
+    },
     biometricUnlock: false,
     error: null,
     entries: [],

@@ -49,6 +49,7 @@ export function VaultScreen() {
   const query = useVault((state) => state.query);
   const setQuery = useVault((state) => state.setQuery);
   const reloadEntries = useVault((state) => state.reloadEntries);
+  const capabilities = useVault((state) => state.capabilities);
   const biometricUnlock = useVault((state) => state.biometricUnlock);
   const biometricAvailable = useVault((state) => state.biometricAvailable);
   const setBiometricUnlock = useVault((state) => state.setBiometricUnlock);
@@ -373,60 +374,66 @@ export function VaultScreen() {
             </div>
           </div>
 
-          <button
-            type="button"
-            role="switch"
-            aria-checked={biometricUnlock}
-            aria-busy={biometricSaving ? true : undefined}
-            aria-describedby={!biometricAvailable ? biometricInfoId : undefined}
-            data-testid="sakelar-sidik-jari"
-            onClick={() => void handleBiometricToggle()}
-            disabled={
-              biometricSaving || (!biometricAvailable && !biometricUnlock)
-            }
-            className={`inline-flex min-h-11 w-full items-center gap-3 rounded-[4px] border bg-kv-graphite px-3 py-2.5 text-left text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
-              biometricUnlock
-                ? "border-kv-amber/70 text-kv-aluminium"
-                : "border-kv-edge text-kv-fog hover:border-kv-fog hover:text-kv-aluminium"
-            }`}
-          >
-            <span
-              aria-hidden="true"
-              className={`grid size-8 shrink-0 place-items-center rounded-[3px] border ${
-                biometricUnlock
-                  ? "border-kv-amber/40 bg-kv-amber/10 text-kv-amber"
-                  : "border-kv-line bg-kv-obsidian text-kv-fog"
-              }`}
-            >
-              <Fingerprint className="size-4" strokeWidth={1.75} />
-            </span>
-            <span className="min-w-0 flex-1">{t.vault.biometricToggle}</span>
-            <span
-              aria-hidden="true"
-              className={`flex h-6 w-11 shrink-0 items-center rounded-full border p-0.5 transition-colors duration-150 ${
-                biometricUnlock
-                  ? "border-kv-amber bg-kv-amber/25"
-                  : "border-kv-edge bg-kv-obsidian"
-              }`}
-            >
-              <span
-                className={`block size-[18px] rounded-full transition-transform duration-150 ${
+          {capabilities.biometric && (
+            <>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={biometricUnlock}
+                aria-busy={biometricSaving ? true : undefined}
+                aria-describedby={
+                  !biometricAvailable ? biometricInfoId : undefined
+                }
+                data-testid="sakelar-sidik-jari"
+                onClick={() => void handleBiometricToggle()}
+                disabled={
+                  biometricSaving || (!biometricAvailable && !biometricUnlock)
+                }
+                className={`inline-flex min-h-11 w-full items-center gap-3 rounded-[4px] border bg-kv-graphite px-3 py-2.5 text-left text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
                   biometricUnlock
-                    ? "translate-x-[20px] bg-kv-amber"
-                    : "translate-x-0 bg-kv-fog"
+                    ? "border-kv-amber/70 text-kv-aluminium"
+                    : "border-kv-edge text-kv-fog hover:border-kv-fog hover:text-kv-aluminium"
                 }`}
-              />
-            </span>
-          </button>
+              >
+                <span
+                  aria-hidden="true"
+                  className={`grid size-8 shrink-0 place-items-center rounded-[3px] border ${
+                    biometricUnlock
+                      ? "border-kv-amber/40 bg-kv-amber/10 text-kv-amber"
+                      : "border-kv-line bg-kv-obsidian text-kv-fog"
+                  }`}
+                >
+                  <Fingerprint className="size-4" strokeWidth={1.75} />
+                </span>
+                <span className="min-w-0 flex-1">{t.vault.biometricToggle}</span>
+                <span
+                  aria-hidden="true"
+                  className={`flex h-6 w-11 shrink-0 items-center rounded-full border p-0.5 transition-colors duration-150 ${
+                    biometricUnlock
+                      ? "border-kv-amber bg-kv-amber/25"
+                      : "border-kv-edge bg-kv-obsidian"
+                  }`}
+                >
+                  <span
+                    className={`block size-[18px] rounded-full transition-transform duration-150 ${
+                      biometricUnlock
+                        ? "translate-x-[20px] bg-kv-amber"
+                        : "translate-x-0 bg-kv-fog"
+                    }`}
+                  />
+                </span>
+              </button>
 
-          {!biometricAvailable && (
-            <p
-              id={biometricInfoId}
-              data-testid="info-sidik-jari"
-              className="text-xs leading-relaxed text-kv-fog"
-            >
-              {t.vault.biometricUnavailable}
-            </p>
+              {!biometricAvailable && (
+                <p
+                  id={biometricInfoId}
+                  data-testid="info-sidik-jari"
+                  className="text-xs leading-relaxed text-kv-fog"
+                >
+                  {t.vault.biometricUnavailable}
+                </p>
+              )}
+            </>
           )}
 
           <SecurityStrip className="hidden lg:grid" />

@@ -33,6 +33,7 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
   const resetPrefs = usePrefs((state) => state.resetPrefs);
   const phase = useVault((state) => state.phase);
   const unlocked = phase === "unlocked";
+  const capabilities = useVault((state) => state.capabilities);
   const handleLocked = useVault((state) => state.handleLocked);
   const showToast = useVault((state) => state.showToast);
 
@@ -190,7 +191,9 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
                     onVerifyBackup={() => void handleVerifyPick()}
                     onImport={() => void handleImportPick()}
                   />
-                  <AutofillSection onSessionLocked={handleSessionLocked} />
+                  {capabilities.autofill && (
+                    <AutofillSection onSessionLocked={handleSessionLocked} />
+                  )}
                 </>
               )}
 

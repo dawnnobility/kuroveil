@@ -12,10 +12,12 @@ import { VaultScreen } from "./ui/VaultScreen";
 
 export default function App() {
   const phase = useVault((state) => state.phase);
+  const capabilities = useVault((state) => state.capabilities);
   const bootstrap = useVault((state) => state.bootstrap);
   const checkSession = useVault((state) => state.checkSession);
   const touch = useVault((state) => state.touch);
   const loadIdleLockMs = useVault((state) => state.loadIdleLockMs);
+  const applyLifecycle = useVault((state) => state.applyLifecycle);
   const refreshBiometricAvailability = useVault(
     (state) => state.refreshBiometricAvailability,
   );
@@ -28,20 +30,33 @@ export default function App() {
   }, [bootstrap]);
 
   useEffect(() => {
+    if (!capabilities.nativeLanguage) return;
     void Promise.resolve()
       .then(() => api.setNativeLanguage(language))
       .catch(() => {});
-  }, [language]);
+  }, [language, capabilities.nativeLanguage]);
 
   useEffect(() => {
     const handleVisibility = () => {
+      if (document.visibilityState === "hidden") {
+        void Promise.resolve()
+          .then(() => api.lifecycle(true))
+          .catch(() => {});
+        return;
+      }
       if (document.visibilityState === "visible") {
-        void refreshBiometricAvailability();
+        if (capabilities.biometric) {
+          void refreshBiometricAvailability();
+        }
+        void Promise.resolve()
+          .then(() => api.lifecycle(false))
+          .then((status) => applyLifecycle(status))
+          .catch(() => {});
       }
     };
     document.addEventListener("visibilitychange", handleVisibility);
     return () => document.removeEventListener("visibilitychange", handleVisibility);
-  }, [refreshBiometricAvailability]);
+  }, [capabilities.biometric, refreshBiometricAvailability, applyLifecycle]);
 
   useEffect(() => {
     if (phase !== "unlocked") return;

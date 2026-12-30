@@ -344,6 +344,9 @@ export const id = {
     SITE_OPEN_FAILED: "Tidak bisa membuka situs.",
     AUTOFILL_SETTINGS_FAILED:
       "Tidak bisa membuka pengaturan isi otomatis.",
+    UNSUPPORTED: "Fitur ini hanya tersedia di aplikasi Android.",
+    STORAGE_CONFLICT:
+      "Brankas diubah di tab lain. Muat ulang halaman.",
     totpSecretRequired: "Rahasia 2FA wajib diisi.",
     totpSecretInvalid:
       "Rahasia 2FA harus Base32 yang valid sepanjang 10–80 byte setelah didekode.",

@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { api, normalizeError } from "../lib/api";
+import { api, normalizeError, type Capabilities } from "../lib/api";
 import { getMessages } from "../lib/i18n";
 import { tagKey } from "../lib/tags";
 import type { EntryMeta, StatusView } from "../lib/types";
@@ -8,6 +8,22 @@ import { usePrefs } from "./usePrefs";
 
 export type VaultPhase = "loading" | "firstRun" | "locked" | "unlocked";
 
+const DEFAULT_CAPABILITIES: Capabilities = {
+  biometric: false,
+  autofill: false,
+  nativeLanguage: false,
+  sync: false,
+};
+
+function sameCapabilities(a: Capabilities, b: Capabilities): boolean {
+  return (
+    a.biometric === b.biometric &&
+    a.autofill === b.autofill &&
+    a.nativeLanguage === b.nativeLanguage &&
+    a.sync === b.sync
+  );
+}
+
 export interface VaultToast {
   id: number;
   message: string;
@@ -15,6 +31,7 @@ export interface VaultToast {
 
 export interface VaultState {
   phase: VaultPhase;
+  capabilities: Capabilities;
   biometricUnlock: boolean;
   biometricAvailable: boolean;
   error: string | null;
@@ -36,6 +53,7 @@ export interface VaultState {
   loadIdleLockMs: () => Promise<void>;
   setIdleLockMs: (idleLockMs: number) => void;
   handleLocked: (biometricUnlock?: boolean) => void;
+  applyLifecycle: (status: StatusView | null) => void;
   handleRestored: (status: StatusView) => void;
   clearError: () => void;
   reloadEntries: (options?: { silent?: boolean }) => Promise<void>;
@@ -58,6 +76,27 @@ export const useVault = create<VaultState>((set, get) => {
       return;
     }
     set({ biometricUnlock: status.biometricUnlock, error: null });
+  }
+
+  async function readCapabilities(): Promise<Capabilities | null> {
+    try {
+      return await api.capabilities();
+    } catch {
+      return null;
+    }
+  }
+
+  async function syncCapabilities(): Promise<void> {
+    if (get().phase !== "unlocked") return;
+    const capabilities = await readCapabilities();
+    if (capabilities === null || get().phase !== "unlocked") return;
+    if (sameCapabilities(get().capabilities, capabilities)) return;
+    set({ capabilities });
+    if (!capabilities.biometric) {
+      if (get().biometricAvailable) set({ biometricAvailable: false });
+      return;
+    }
+    await get().refreshBiometricAvailability();
   }
 
   function failureState(err: unknown): { error: string | null; retryUntil: number | null } {
@@ -83,6 +122,7 @@ export const useVault = create<VaultState>((set, get) => {
 
   return {
     phase: "loading",
+    capabilities: DEFAULT_CAPABILITIES,
     biometricUnlock: false,
     biometricAvailable: true,
     error: null,
@@ -96,20 +136,24 @@ export const useVault = create<VaultState>((set, get) => {
     lastActivityAt: 0,
 
     bootstrap: async () => {
-      const availability = Promise.resolve()
-        .then(() => api.biometricAvailable())
-        .catch(() => false);
       try {
-        const [status, biometricAvailable] = await Promise.all([
+        const [status, loadedCapabilities] = await Promise.all([
           api.status(),
-          availability,
+          readCapabilities(),
         ]);
+        const capabilities = loadedCapabilities ?? DEFAULT_CAPABILITIES;
+        const biometricAvailable = capabilities.biometric
+          ? await Promise.resolve()
+              .then(() => api.biometricAvailable())
+              .catch(() => false)
+          : false;
         set({
           phase: !status.hasVault
             ? "firstRun"
             : status.unlocked
               ? "unlocked"
               : "locked",
+          capabilities,
           biometricUnlock: status.biometricUnlock,
           biometricAvailable,
           error: null,
@@ -198,6 +242,7 @@ export const useVault = create<VaultState>((set, get) => {
       try {
         const status = await api.checkSession();
         applySessionStatus(status);
+        await syncCapabilities();
       } catch (err) {
         handleSessionError(err);
       }
@@ -248,6 +293,13 @@ export const useVault = create<VaultState>((set, get) => {
         biometricUnlock:
           biometricUnlock === undefined ? state.biometricUnlock : biometricUnlock,
       }));
+    },
+
+    applyLifecycle: (status) => {
+      if (status === null) return;
+      if (!status.unlocked && get().phase === "unlocked") {
+        get().handleLocked();
+      }
     },
 
     handleRestored: (status) => {
@@ -375,9 +427,14 @@ export const useVault = create<VaultState>((set, get) => {
     },
 
     refreshBiometricAvailability: async () => {
+      if (!get().capabilities.biometric) {
+        if (get().biometricAvailable) set({ biometricAvailable: false });
+        return;
+      }
       const biometricAvailable = await Promise.resolve()
         .then(() => api.biometricAvailable())
         .catch(() => false);
+      if (!get().capabilities.biometric) return;
       set({ biometricAvailable });
     },
   };

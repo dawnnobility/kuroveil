@@ -34,6 +34,12 @@ function restoreDocumentVisibility() {
 function resetStore() {
   useVault.setState({
     phase: "loading",
+    capabilities: {
+      biometric: false,
+      autofill: false,
+      nativeLanguage: false,
+      sync: false,
+    },
     biometricUnlock: false,
     error: null,
     entries: [],
@@ -534,5 +540,89 @@ describe("App", () => {
     expect(screen.getByTestId("layar-kunci")).toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 1 })).toBeInTheDocument();
     expect(usePrefs.getState().language).toBe("en");
+  });
+
+  it("memanggil lifecycle saat tersembunyi dan terkunci kembali saat terlihat", async () => {
+    vi.useFakeTimers();
+    const mocks = installApiMock({
+      status: async () => ({
+        hasVault: true,
+        unlocked: true,
+        biometricUnlock: false,
+      }),
+      checkSession: async () => ({
+        hasVault: true,
+        unlocked: true,
+        biometricUnlock: false,
+      }),
+      lifecycle: async (hidden) =>
+        hidden
+          ? null
+          : { hasVault: true, unlocked: false, biometricUnlock: false },
+    });
+
+    render(<App />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(screen.getByTestId("layar-brankas")).toBeInTheDocument();
+
+    await act(async () => {
+      setDocumentVisibility("hidden");
+      document.dispatchEvent(new Event("visibilitychange"));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(mocks.lifecycle).toHaveBeenCalledWith(true);
+    expect(screen.getByTestId("layar-brankas")).toBeInTheDocument();
+
+    await act(async () => {
+      setDocumentVisibility("visible");
+      document.dispatchEvent(new Event("visibilitychange"));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(mocks.lifecycle).toHaveBeenCalledWith(false);
+    expect(screen.getByTestId("layar-kunci")).toBeInTheDocument();
+  });
+
+  it("melewati pembaruan biometrik dan bahasa native saat kapabilitas mati", async () => {
+    vi.useFakeTimers();
+    const mocks = installApiMock({
+      status: async () => ({
+        hasVault: true,
+        unlocked: false,
+        biometricUnlock: true,
+      }),
+      capabilities: async () => ({
+        biometric: false,
+        autofill: false,
+        nativeLanguage: false,
+        sync: false,
+      }),
+    });
+
+    render(<App />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(screen.getByTestId("layar-kunci")).toBeInTheDocument();
+    expect(mocks.setNativeLanguage).not.toHaveBeenCalled();
+    expect(mocks.biometricAvailable).not.toHaveBeenCalled();
+    expect(
+      screen.queryByTestId("tombol-buka-sidik-jari"),
+    ).not.toBeInTheDocument();
+
+    await act(async () => {
+      usePrefs.getState().setLanguage("en");
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    await act(async () => {
+      setDocumentVisibility("visible");
+      document.dispatchEvent(new Event("visibilitychange"));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(mocks.setNativeLanguage).not.toHaveBeenCalled();
+    expect(mocks.biometricAvailable).not.toHaveBeenCalled();
+    expect(mocks.lifecycle).toHaveBeenCalledWith(false);
   });
 });

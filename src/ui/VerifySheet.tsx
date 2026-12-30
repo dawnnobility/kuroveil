@@ -26,10 +26,12 @@ export function VerifySheet({ entryId, onClose, onVerified }: VerifySheetProps) 
   const { t } = useI18n();
   const reducedMotion = useMotionReduced();
   const handleLocked = useVault((state) => state.handleLocked);
+  const capabilities = useVault((state) => state.capabilities);
   const biometricAvailable = useVault((state) => state.biometricAvailable);
+  const canBiometric = capabilities.biometric && biometricAvailable;
   const titleId = useId();
   const passwordId = useId();
-  const [passwordMode, setPasswordMode] = useState(!biometricAvailable);
+  const [passwordMode, setPasswordMode] = useState(!canBiometric);
   const [password, setPassword] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -51,7 +53,7 @@ export function VerifySheet({ entryId, onClose, onVerified }: VerifySheetProps) 
     if (active instanceof HTMLElement) {
       previousFocusRef.current = active;
     }
-    if (biometricAvailable) {
+    if (canBiometric) {
       biometricRef.current?.focus();
     }
     return () => {
@@ -68,10 +70,10 @@ export function VerifySheet({ entryId, onClose, onVerified }: VerifySheetProps) 
   }, []);
 
   useEffect(() => {
-    if (!biometricAvailable) {
+    if (!canBiometric) {
       setPasswordMode(true);
     }
-  }, [biometricAvailable]);
+  }, [canBiometric]);
 
   useEffect(() => {
     if (passwordMode) {
@@ -112,7 +114,7 @@ export function VerifySheet({ entryId, onClose, onVerified }: VerifySheetProps) 
   }
 
   async function handleBiometric() {
-    if (pending || cooling || !biometricAvailable) return;
+    if (pending || cooling || !canBiometric) return;
     setError(null);
     setPending(true);
     try {
@@ -191,7 +193,7 @@ export function VerifySheet({ entryId, onClose, onVerified }: VerifySheetProps) 
 
           <AttemptError error={error} retryUntil={retryUntil} />
 
-          {biometricAvailable && (
+          {canBiometric && (
             <div className="flex flex-col gap-2">
               <button
                 ref={biometricRef}

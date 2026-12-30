@@ -48,6 +48,12 @@ function resetPrefs() {
 function resetVault() {
   useVault.setState({
     phase: "loading",
+    capabilities: {
+      biometric: true,
+      autofill: true,
+      nativeLanguage: true,
+      sync: false,
+    },
     biometricUnlock: false,
     error: null,
     retryUntil: null,
@@ -584,5 +590,26 @@ describe("SettingsPanel isi otomatis, impor, uji, dan pulihkan cadangan", () => 
       "sandi-cadangan",
       "replace",
     );
+  });
+});
+
+describe("SettingsPanel kapabilitas", () => {
+  it("menyembunyikan bagian isi otomatis saat kapabilitas autofill mati", () => {
+    const mocks = installApiMock();
+    useVault.setState({
+      phase: "unlocked",
+      capabilities: {
+        biometric: false,
+        autofill: false,
+        nativeLanguage: false,
+        sync: false,
+      },
+    });
+
+    render(<SettingsPanel onClose={vi.fn()} />);
+
+    expect(screen.queryByTestId("bagian-autofill")).not.toBeInTheDocument();
+    expect(screen.getByTestId("pilih-bahasa-en")).toBeInTheDocument();
+    expect(mocks.autofillStatus).not.toHaveBeenCalled();
   });
 });

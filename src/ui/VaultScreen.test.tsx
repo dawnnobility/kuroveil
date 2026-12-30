@@ -24,6 +24,12 @@ import { VaultScreen } from "./VaultScreen";
 function resetStore() {
   useVault.setState({
     phase: "unlocked",
+    capabilities: {
+      biometric: true,
+      autofill: true,
+      nativeLanguage: true,
+      sync: false,
+    },
     biometricUnlock: false,
     biometricAvailable: true,
     error: null,
@@ -1722,5 +1728,21 @@ describe("ExportBackupDialog preferensi cadangan", () => {
       "Cadangan disimpan: kuroveil-cadangan-uji.json",
     );
     expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("menyembunyikan sakelar sidik jari saat kapabilitas biometric mati", async () => {
+    useVault.setState({
+      capabilities: {
+        biometric: false,
+        autofill: false,
+        nativeLanguage: false,
+        sync: false,
+      },
+    });
+    render(<VaultScreen />);
+    await screen.findByTestId("daftar-kosong");
+
+    expect(screen.queryByTestId("sakelar-sidik-jari")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("info-sidik-jari")).not.toBeInTheDocument();
   });
 });

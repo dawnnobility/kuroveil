@@ -1,11 +1,7 @@
 import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
-import {
-  ApiError,
-  api,
-  createTauriApi,
-  normalizeError,
-  type VaultApi,
-} from "./api";
+import { api } from "./api";
+import { ApiError, normalizeError, type VaultApi } from "./apiShared";
+import { createTauriApi } from "./tauriApi";
 import {
   BACKGROUND_GRACE_CHOICES_MS,
   CARD_HOLDER_MAX_LEN,
@@ -582,6 +578,24 @@ describe("createTauriApi", () => {
     });
   });
 
+  it("melaporkan kapabilitas platform Android", async () => {
+    const { fakeInvoke, tauri } = fakeTauri();
+    await expect(tauri.capabilities()).resolves.toEqual({
+      biometric: true,
+      autofill: true,
+      nativeLanguage: true,
+      sync: false,
+    });
+    expect(fakeInvoke).not.toHaveBeenCalled();
+  });
+
+  it("lifecycle mengembalikan null tanpa perintah native", async () => {
+    const { fakeInvoke, tauri } = fakeTauri();
+    await expect(tauri.lifecycle(true)).resolves.toBeNull();
+    await expect(tauri.lifecycle(false)).resolves.toBeNull();
+    expect(fakeInvoke).not.toHaveBeenCalled();
+  });
+
   it("membungkus penolakan menjadi ApiError dengan kode dan pesan dari Rust", async () => {
     const { fakeInvoke, tauri } = fakeTauri();
     fakeInvoke.mockRejectedValueOnce({
@@ -667,6 +681,13 @@ describe("normalizeError", () => {
       "BACKUP_TARGET_NOT_EMPTY",
       "BACKUP_READ_FAILED",
     ] as const) {
+      const error = normalizeError({ code, message: "pesan" });
+      expect(error.code).toBe(code);
+    }
+  });
+
+  it("menerima kode galat web W1", () => {
+    for (const code of ["UNSUPPORTED", "STORAGE_CONFLICT"] as const) {
       const error = normalizeError({ code, message: "pesan" });
       expect(error.code).toBe(code);
     }
@@ -814,10 +835,10 @@ describe("installApiMock", () => {
     vi.restoreAllMocks();
   });
 
-  it("memasang spy untuk semua 42 metode dengan nilai default", async () => {
+  it("memasang spy untuk semua 44 metode dengan nilai default", async () => {
     const mock: ApiMock = installApiMock();
     expect(Object.keys(mock).sort()).toEqual(
-      callCases.map((c) => c.name).sort(),
+      [...callCases.map((c) => c.name), "capabilities", "lifecycle"].sort(),
     );
 
     const statusDefault = {
@@ -927,10 +948,20 @@ describe("installApiMock", () => {
       mode: "replace",
       status: statusDefault,
     });
+    await expect(api.capabilities()).resolves.toEqual({
+      biometric: true,
+      autofill: true,
+      nativeLanguage: true,
+      sync: false,
+    });
+    await expect(api.lifecycle(true)).resolves.toBeNull();
+    await expect(api.lifecycle(false)).resolves.toBeNull();
 
     for (const testCase of callCases) {
       expect(mock[testCase.name], testCase.name).toBeDefined();
     }
+    expect(mock.capabilities).toBeDefined();
+    expect(mock.lifecycle).toBeDefined();
   });
 
   it("memakai override sebagai implementasi spy", async () => {

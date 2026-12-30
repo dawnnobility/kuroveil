@@ -45,6 +45,12 @@ const TOTP_ENTRY: EntryMeta = { ...ENTRY, hasTotp: true };
 function resetStore() {
   useVault.setState({
     phase: "unlocked",
+    capabilities: {
+      biometric: true,
+      autofill: true,
+      nativeLanguage: true,
+      sync: false,
+    },
     biometricUnlock: false,
     biometricAvailable: true,
     error: null,

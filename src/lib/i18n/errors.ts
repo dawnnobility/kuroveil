@@ -106,4 +106,8 @@ export const TRANSLATIONS_EN: Record<string, string> = {
     "Only otpauth://totp links are supported.",
   "Rahasia disalin. Papan klip dikosongkan dalam 20 detik.":
     "Secret copied. Clipboard clears in 20 seconds.",
+  "Fitur ini hanya tersedia di aplikasi Android.":
+    "This feature is only available in the Android app.",
+  "Brankas diubah di tab lain. Muat ulang halaman.":
+    "The vault was changed in another tab. Reload the page.",
 };

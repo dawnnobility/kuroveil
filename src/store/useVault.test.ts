@@ -8,6 +8,12 @@ import { useVault } from "./useVault";
 function resetStore() {
   useVault.setState({
     phase: "loading",
+    capabilities: {
+      biometric: true,
+      autofill: true,
+      nativeLanguage: true,
+      sync: false,
+    },
     biometricUnlock: false,
     biometricAvailable: true,
     error: null,
@@ -1376,6 +1382,128 @@ describe("useVault", () => {
         phase: "locked",
         idleLockMs: null,
         lastActivityAt: 0,
+      });
+    });
+  });
+
+  describe("kapabilitas dan lifecycle", () => {
+    it("menyimpan kapabilitas platform saat bootstrap", async () => {
+      mocks = installApiMock({
+        capabilities: async () => ({
+          biometric: true,
+          autofill: false,
+          nativeLanguage: false,
+          sync: false,
+        }),
+      });
+
+      await useVault.getState().bootstrap();
+
+      expect(useVault.getState().capabilities).toEqual({
+        biometric: true,
+        autofill: false,
+        nativeLanguage: false,
+        sync: false,
+      });
+      expect(mocks.biometricAvailable).toHaveBeenCalledTimes(1);
+    });
+
+    it("melewati pemeriksaan sidik jari dan memakai kapabilitas web saat bootstrap", async () => {
+      mocks = installApiMock({
+        capabilities: async () => ({
+          biometric: false,
+          autofill: false,
+          nativeLanguage: false,
+          sync: false,
+        }),
+      });
+
+      await useVault.getState().bootstrap();
+
+      expect(mocks.capabilities).toHaveBeenCalledTimes(1);
+      expect(mocks.biometricAvailable).not.toHaveBeenCalled();
+      expect(useVault.getState().capabilities).toEqual({
+        biometric: false,
+        autofill: false,
+        nativeLanguage: false,
+        sync: false,
+      });
+      expect(useVault.getState().biometricAvailable).toBe(false);
+    });
+
+    it("tidak memanggil biometricAvailable saat kapabilitas biometric mati", async () => {
+      mocks = installApiMock();
+      useVault.setState({
+        capabilities: {
+          biometric: false,
+          autofill: false,
+          nativeLanguage: false,
+          sync: false,
+        },
+        biometricAvailable: true,
+      });
+
+      await useVault.getState().refreshBiometricAvailability();
+
+      expect(mocks.biometricAvailable).not.toHaveBeenCalled();
+      expect(useVault.getState().biometricAvailable).toBe(false);
+    });
+
+    it("applyLifecycle mengabaikan null dan status yang tetap terbuka", () => {
+      useVault.setState({
+        phase: "unlocked",
+        entries: CONTOH_ENTRI,
+        allEntries: CONTOH_ENTRI,
+        query: "bank",
+      });
+
+      useVault.getState().applyLifecycle(null);
+      useVault.getState().applyLifecycle({
+        hasVault: true,
+        unlocked: true,
+        biometricUnlock: false,
+      });
+
+      expect(useVault.getState()).toMatchObject({
+        phase: "unlocked",
+        entries: CONTOH_ENTRI,
+        allEntries: CONTOH_ENTRI,
+        query: "bank",
+      });
+    });
+
+    it("applyLifecycle mengunci dan membersihkan data sesi saat status terkunci", () => {
+      useVault.setState({
+        phase: "unlocked",
+        biometricUnlock: true,
+        entries: CONTOH_ENTRI,
+        allEntries: CONTOH_ENTRI,
+        query: "bank",
+        entriesLoading: true,
+        toast: { id: 1, message: "Nama pengguna disalin" },
+        idleLockMs: 60_000,
+        lastActivityAt: 5_000,
+        error: "galat",
+        retryUntil: 10_000,
+      });
+
+      useVault.getState().applyLifecycle({
+        hasVault: true,
+        unlocked: false,
+        biometricUnlock: false,
+      });
+
+      expect(useVault.getState()).toMatchObject({
+        phase: "locked",
+        entries: [],
+        allEntries: [],
+        query: "",
+        entriesLoading: false,
+        toast: null,
+        idleLockMs: null,
+        lastActivityAt: 0,
+        error: null,
+        retryUntil: null,
       });
     });
   });
