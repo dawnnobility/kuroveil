@@ -48,6 +48,7 @@ function resetStore() {
   useVault.setState({
     phase: "unlocked",
     biometricUnlock: false,
+    biometricAvailable: true,
     error: null,
     entries: [],
     allEntries: [],
@@ -1680,6 +1681,50 @@ describe("EntryForm tautan otpauth", () => {
         }),
       ),
     );
+  });
+});
+
+describe("EntryForm validasi rahasia 2FA", () => {
+  it("menolak rahasia 2FA bukan Base32 secara inline, menandai input, fokus, dan tidak menyimpan", async () => {
+    const user = userEvent.setup();
+    render(<EntryForm entry={null} onClose={vi.fn()} onSaved={vi.fn()} />);
+
+    fillValid();
+    await user.click(screen.getByTestId("input-totp-aktif"));
+    const secret = screen.getByTestId("input-totp-rahasia");
+    fireEvent.change(secret, { target: { value: "bukan base32!" } });
+    await user.click(screen.getByTestId("tombol-simpan"));
+
+    const inline = await screen.findByText(
+      "Rahasia 2FA harus Base32 yang valid sepanjang 10–80 byte setelah didekode.",
+    );
+    expect(inline.closest("p")).toHaveAttribute("id", "galat-totp");
+    expect(secret).toHaveAttribute("aria-invalid", "true");
+    expect(secret).toHaveAttribute("aria-describedby", "galat-totp");
+    expect(secret).toHaveFocus();
+    expect(mocks.saveEntry).not.toHaveBeenCalled();
+  });
+
+  it("menampilkan galat server 2FA inline di field rahasia, bukan banner umum", async () => {
+    const user = userEvent.setup();
+    const pesan =
+      "Rahasia 2FA harus Base32 yang valid sepanjang 10–80 byte setelah didekode.";
+    mocks.saveEntry.mockRejectedValue(new ApiError("INVALID_ENTRY", pesan));
+    render(<EntryForm entry={null} onClose={vi.fn()} onSaved={vi.fn()} />);
+
+    fillValid();
+    await user.click(screen.getByTestId("input-totp-aktif"));
+    const secret = screen.getByTestId("input-totp-rahasia");
+    fireEvent.change(secret, { target: { value: "JBSWY3DPEHPK3PXP" } });
+    await user.click(screen.getByTestId("tombol-simpan"));
+
+    await waitFor(() => expect(mocks.saveEntry).toHaveBeenCalledTimes(1));
+    const inline = await screen.findByText(pesan);
+    expect(inline.closest("p")).toHaveAttribute("id", "galat-totp");
+    expect(secret).toHaveAttribute("aria-invalid", "true");
+    expect(secret).toHaveAttribute("aria-describedby", "galat-totp");
+    expect(secret).toHaveFocus();
+    expect(screen.getAllByText(pesan)).toHaveLength(1);
   });
 });
 

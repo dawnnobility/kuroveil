@@ -8,7 +8,12 @@ import { installApiMock } from "../test/api.mock";
 import { FirstRunScreen } from "./FirstRunScreen";
 
 function resetStore() {
-  useVault.setState({ phase: "firstRun", biometricUnlock: false, error: null });
+  useVault.setState({
+    phase: "firstRun",
+    biometricUnlock: false,
+    biometricAvailable: true,
+    error: null,
+  });
 }
 
 async function isiForm(
@@ -84,6 +89,45 @@ describe("FirstRunScreen", () => {
     await isiForm(user, "kata sandi panjang", "kata sandi pendek");
 
     expect(screen.getByTestId("tombol-buat")).toBeDisabled();
+  });
+
+  it("menampilkan petunjuk saat tombol nonaktif lalu menghilang saat form valid", async () => {
+    const user = userEvent.setup();
+    render(<FirstRunScreen />);
+
+    const tombol = screen.getByTestId("tombol-buat");
+    const petunjuk = screen.getByTestId("petunjuk-buat");
+    expect(petunjuk).toHaveTextContent(
+      "Isi kata sandi minimal 12 karakter, samakan ulangan, lalu centang pernyataan.",
+    );
+    expect(tombol).toHaveAttribute("aria-describedby", petunjuk.id);
+
+    await isiForm(user, "kata sandi panjang", "kata sandi panjang");
+
+    expect(tombol).toBeEnabled();
+    expect(tombol).not.toHaveAttribute("aria-describedby");
+    expect(screen.queryByTestId("petunjuk-buat")).not.toBeInTheDocument();
+  });
+
+  it("menampilkan galat ulangi inline, menghubungkan aria, lalu menghapusnya saat cocok", async () => {
+    const user = userEvent.setup();
+    render(<FirstRunScreen />);
+
+    const ulangi = screen.getByTestId("input-ulangi");
+    await isiForm(user, "kata sandi panjang", "kata sandi pendek");
+
+    const galat = screen.getByTestId("galat-ulangi");
+    expect(galat).toHaveTextContent("Ulangan kata sandi belum cocok.");
+    expect(ulangi).toHaveAttribute("aria-invalid", "true");
+    expect(ulangi).toHaveAttribute("aria-describedby", galat.id);
+    expect(screen.getByTestId("tombol-buat")).toBeDisabled();
+
+    fireEvent.change(ulangi, { target: { value: "kata sandi panjang" } });
+
+    expect(screen.queryByTestId("galat-ulangi")).not.toBeInTheDocument();
+    expect(ulangi).not.toHaveAttribute("aria-invalid");
+    expect(ulangi).not.toHaveAttribute("aria-describedby");
+    expect(screen.getByTestId("tombol-buat")).toBeEnabled();
   });
 
   it("menonaktifkan tombol saat checkbox tidak dicentang", async () => {

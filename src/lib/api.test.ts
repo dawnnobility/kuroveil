@@ -148,6 +148,12 @@ const callCases: CallCase[] = [
     run: (client) => client.disableBiometricUnlock(),
   },
   {
+    name: "biometricAvailable",
+    command: "biometric_available",
+    args: TIDAK,
+    run: (client) => client.biometricAvailable(),
+  },
+  {
     name: "checkSession",
     command: "session_check",
     args: TIDAK,
@@ -372,9 +378,9 @@ const callCases: CallCase[] = [
 ];
 
 describe("createTauriApi", () => {
-  it("memetakan 41 metode ke nama perintah dan argumen camelCase", async () => {
-    expect(callCases).toHaveLength(41);
-    expect(new Set(callCases.map((c) => c.name)).size).toBe(41);
+  it("memetakan 42 metode ke nama perintah dan argumen camelCase", async () => {
+    expect(callCases).toHaveLength(42);
+    expect(new Set(callCases.map((c) => c.name)).size).toBe(42);
 
     for (const testCase of callCases) {
       const { fakeInvoke, tauri } = fakeTauri();
@@ -625,7 +631,7 @@ describe("createTauriApi", () => {
     expect(error.message).toBe("Terjadi kesalahan internal.");
   });
 
-  it("semua 41 metode membungkus penolakan menjadi ApiError", async () => {
+  it("semua 42 metode membungkus penolakan menjadi ApiError", async () => {
     for (const testCase of callCases) {
       const { fakeInvoke, tauri } = fakeTauri();
       fakeInvoke.mockRejectedValueOnce({
@@ -808,7 +814,7 @@ describe("installApiMock", () => {
     vi.restoreAllMocks();
   });
 
-  it("memasang spy untuk semua 41 metode dengan nilai default", async () => {
+  it("memasang spy untuk semua 42 metode dengan nilai default", async () => {
     const mock: ApiMock = installApiMock();
     expect(Object.keys(mock).sort()).toEqual(
       callCases.map((c) => c.name).sort(),
@@ -845,6 +851,7 @@ describe("installApiMock", () => {
     await expect(api.lock()).resolves.toBeUndefined();
     await expect(api.enableBiometricUnlock()).resolves.toBeUndefined();
     await expect(api.disableBiometricUnlock()).resolves.toBeUndefined();
+    await expect(api.biometricAvailable()).resolves.toBe(true);
     await expect(api.checkSession()).resolves.toEqual(statusDefault);
     await expect(api.touchSession()).resolves.toEqual(statusDefault);
     await expect(api.verifyBiometric("a")).resolves.toBeUndefined();

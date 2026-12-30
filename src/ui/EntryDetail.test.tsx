@@ -527,12 +527,17 @@ describe("EntryDetail", () => {
 
     const detail = screen.getByTestId("detail-entri");
     expect(detail).toHaveClass("max-h-[calc(100dvh-2rem)]");
-    expect(detail).toHaveClass("overflow-y-auto");
+    expect(detail).toHaveClass("kv-panel", "kv-brackets");
+    expect(detail).not.toHaveClass("overflow-y-auto");
     expect(
       screen.getByRole("button", { name: "Kembali" }),
     ).toBeInTheDocument();
 
     const notesRegion = screen.getByRole("region", { name: "Catatan" });
+    const scroller = detail.querySelector(".overflow-y-auto");
+    expect(scroller).not.toBeNull();
+    expect(scroller).toHaveClass("min-h-0");
+    expect(scroller).toContainElement(notesRegion);
     await user.click(
       within(notesRegion).getByRole("button", { name: "Tampilkan" }),
     );

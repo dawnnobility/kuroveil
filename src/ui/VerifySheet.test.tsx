@@ -19,6 +19,7 @@ function resetStore() {
     toast: null,
     entriesLoading: false,
     biometricUnlock: false,
+    biometricAvailable: true,
   });
 }
 
@@ -100,6 +101,35 @@ describe("VerifySheet", () => {
     renderSheet();
 
     expect(screen.getByTestId("tombol-gunakan-sidik-jari")).toHaveFocus();
+  });
+
+  it("langsung membuka mode kata sandi dan memfokuskan input saat sidik jari tidak tersedia", () => {
+    useVault.setState({ biometricAvailable: false });
+    renderSheet();
+
+    expect(
+      screen.queryByTestId("tombol-gunakan-sidik-jari"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId("tombol-pakai-kata-sandi-induk"),
+    ).not.toBeInTheDocument();
+    const input = screen.getByTestId("input-verifikasi-kata-sandi");
+    expect(input).toHaveFocus();
+    expect(screen.getByTestId("tombol-verifikasi")).toBeInTheDocument();
+  });
+
+  it("beralih ke mode kata sandi saat sidik jari menjadi tidak tersedia", () => {
+    renderSheet();
+    expect(screen.getByTestId("tombol-gunakan-sidik-jari")).toBeInTheDocument();
+
+    act(() => {
+      useVault.setState({ biometricAvailable: false });
+    });
+
+    expect(
+      screen.queryByTestId("tombol-gunakan-sidik-jari"),
+    ).not.toBeInTheDocument();
+    expect(screen.getByTestId("input-verifikasi-kata-sandi")).toHaveFocus();
   });
 
   it("mengembalikan fokus ke tombol pemicu saat ditutup lewat Batal", async () => {

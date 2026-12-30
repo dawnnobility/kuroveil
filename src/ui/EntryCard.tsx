@@ -135,7 +135,7 @@ export function EntryCard({ entry, index, onOpen }: EntryCardProps) {
           )}
         </span>
         {(showUsername || hasUrl) && (
-          <span className="flex w-full items-center gap-1.5">
+          <span className="flex w-full min-w-0 flex-col gap-0.5">
             {showUsername && (
               <span className="truncate font-mono text-xs leading-4 text-kv-fog">
                 {entry.username}
@@ -143,7 +143,6 @@ export function EntryCard({ entry, index, onOpen }: EntryCardProps) {
             )}
             {hasUrl && (
               <span className="flex min-w-0 items-center gap-1 font-mono text-xs leading-4 text-kv-fog/80">
-                {showUsername && <span aria-hidden="true">·</span>}
                 <Link2
                   aria-hidden="true"
                   strokeWidth={1.75}

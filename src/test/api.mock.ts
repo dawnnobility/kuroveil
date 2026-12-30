@@ -37,6 +37,7 @@ const DEFAULTS: ApiResults = {
   lock: undefined,
   enableBiometricUnlock: undefined,
   disableBiometricUnlock: undefined,
+  biometricAvailable: true,
   checkSession: DEFAULT_STATUS,
   touchSession: DEFAULT_STATUS,
   verifyBiometric: undefined,

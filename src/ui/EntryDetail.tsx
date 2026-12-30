@@ -742,8 +742,9 @@ export function EntryDetail({
       >
         <section
           data-testid="detail-entri"
-          className="kv-panel kv-brackets kv-drawer-shadow relative flex max-h-[calc(100dvh-2rem)] flex-col gap-5 overflow-y-auto p-5 sm:p-6 lg:h-full lg:max-h-none lg:rounded-none lg:border-y-0 lg:border-r-0 lg:border-l lg:p-7"
+          className="kv-panel kv-brackets kv-drawer-shadow relative flex max-h-[calc(100dvh-2rem)] flex-col lg:h-full lg:max-h-none lg:rounded-none lg:border-y-0 lg:border-r-0 lg:border-l"
         >
+          <div className="flex min-h-0 flex-col gap-5 overflow-y-auto p-5 sm:p-6 lg:p-7">
           <div className="flex items-center justify-between gap-3">
             <button
               ref={backRef}
@@ -1175,6 +1176,7 @@ export function EntryDetail({
               )}
             </div>
           )}
+          </div>
         </section>
       </motion.div>
 

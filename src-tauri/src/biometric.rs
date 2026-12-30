@@ -38,6 +38,19 @@ impl PluginBiometric {
 }
 
 impl BiometricGate for PluginBiometric {
+    #[cfg(mobile)]
+    fn is_available(&self) -> bool {
+        self.app
+            .biometric()
+            .status()
+            .is_ok_and(|status| status.is_available)
+    }
+
+    #[cfg(not(mobile))]
+    fn is_available(&self) -> bool {
+        false
+    }
+
     fn verify_presence(&self) -> Result<(), ()> {
         let challenge = challenge_from(&mut OsRandom)?;
         let options = AuthOptions {

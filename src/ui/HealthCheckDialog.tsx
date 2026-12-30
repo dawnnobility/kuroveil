@@ -146,9 +146,10 @@ export function HealthCheckDialog({
           aria-modal="true"
           aria-labelledby={titleId}
           data-testid="dialog-buku-periksa"
-          className="kv-panel kv-brackets relative flex max-h-[calc(100dvh-2rem)] flex-col gap-4 overflow-y-auto p-5 sm:p-6"
+          className="kv-panel kv-brackets relative flex max-h-[calc(100dvh-2rem)] flex-col"
         >
           <span className="kv-keyline" />
+          <div className="flex min-h-0 flex-col gap-4 overflow-y-auto p-5 sm:p-6">
           <div className="flex items-start justify-between gap-3">
             <div className="flex items-start gap-3">
               <span className="kv-icon-badge" aria-hidden="true">
@@ -294,6 +295,7 @@ export function HealthCheckDialog({
               )}
             </>
           )}
+          </div>
         </section>
       </motion.div>
     </div>

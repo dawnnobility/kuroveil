@@ -78,13 +78,13 @@ export function ExportBackupDialog({ onClose }: ExportBackupDialogProps) {
         backupFileName(),
         language,
       );
-      if (!mountedRef.current) return;
-      setPending(false);
-      setPassword("");
       if (saved !== null) {
         markBackupExported(Date.now());
         showToast(t.toasts.backupExported(saved));
       }
+      if (!mountedRef.current) return;
+      setPending(false);
+      setPassword("");
       onClose();
     } catch (err) {
       if (!mountedRef.current) return;
@@ -126,9 +126,10 @@ export function ExportBackupDialog({ onClose }: ExportBackupDialogProps) {
           aria-modal="true"
           aria-labelledby={titleId}
           data-testid="dialog-ekspor-cadangan"
-          className="kv-panel kv-brackets relative flex max-h-[calc(100dvh-2rem)] flex-col gap-4 overflow-y-auto p-5 sm:p-6"
+          className="kv-panel kv-brackets relative flex max-h-[calc(100dvh-2rem)] flex-col"
         >
           <span className="kv-keyline" />
+          <div className="flex min-h-0 flex-col gap-4 overflow-y-auto p-5 sm:p-6">
           <div className="flex items-start gap-3">
             <span className="kv-icon-badge" aria-hidden="true">
               <Download className="size-5" strokeWidth={1.75} />
@@ -196,6 +197,7 @@ export function ExportBackupDialog({ onClose }: ExportBackupDialogProps) {
               </button>
             </div>
           </form>
+          </div>
         </div>
       </motion.div>
     </div>

@@ -25,6 +25,7 @@ function resetStore() {
   useVault.setState({
     phase: "unlocked",
     biometricUnlock: false,
+    biometricAvailable: true,
     error: null,
     entries: [],
     allEntries: [],
@@ -371,6 +372,46 @@ describe("VaultScreen", () => {
         biometricUnlock: true,
         toast: { message: "Buka dengan sidik jari diaktifkan." },
       });
+    });
+
+    it("menonaktifkan sakelar dan menjelaskan bila sidik jari tidak tersedia", async () => {
+      useVault.setState({ biometricUnlock: false, biometricAvailable: false });
+      render(<VaultScreen />);
+      await screen.findByTestId("daftar-kosong");
+
+      const sakelar = screen.getByTestId("sakelar-sidik-jari");
+      const info = screen.getByTestId("info-sidik-jari");
+      expect(sakelar).toBeDisabled();
+      expect(info).toHaveTextContent(
+        "Sidik jari tidak tersedia atau belum terdaftar di perangkat ini. Atur di pengaturan sistem, lalu coba lagi.",
+      );
+      expect(sakelar).toHaveAttribute("aria-describedby", info.id);
+    });
+
+    it("tetap bisa mematikan sidik jari yang sudah aktif saat sensor tidak tersedia", async () => {
+      useVault.setState({ biometricUnlock: true, biometricAvailable: false });
+      const user = userEvent.setup();
+      render(<VaultScreen />);
+      await screen.findByTestId("daftar-kosong");
+
+      const sakelar = screen.getByTestId("sakelar-sidik-jari");
+      expect(sakelar).toBeEnabled();
+      expect(sakelar).toHaveAttribute("aria-checked", "true");
+
+      await user.click(sakelar);
+
+      await waitFor(() =>
+        expect(mocks.disableBiometricUnlock).toHaveBeenCalledTimes(1),
+      );
+      expect(useVault.getState().biometricUnlock).toBe(false);
+    });
+
+    it("menyembunyikan info saat sidik jari tersedia", async () => {
+      render(<VaultScreen />);
+      await screen.findByTestId("daftar-kosong");
+
+      expect(screen.getByTestId("sakelar-sidik-jari")).toBeEnabled();
+      expect(screen.queryByTestId("info-sidik-jari")).not.toBeInTheDocument();
     });
   });
 
@@ -1596,5 +1637,36 @@ describe("ExportBackupDialog preferensi cadangan", () => {
     ).toHaveTextContent("Gagal menyimpan cadangan.");
     expect(usePrefs.getState().lastBackupAt).toBeNull();
     expect(usePrefs.getState().backupSnoozeUntil).toBeNull();
+  });
+
+  it("tetap mencatat cadangan dan menampilkan toast walau dialog dilepas sebelum ekspor selesai", async () => {
+    let resolveExport!: (value: string | null) => void;
+    mocks.exportBackup.mockImplementation(
+      () =>
+        new Promise<string | null>((resolve) => {
+          resolveExport = resolve;
+        }),
+    );
+    const onClose = vi.fn();
+    const { unmount } = render(<ExportBackupDialog onClose={onClose} />);
+
+    fireEvent.change(screen.getByTestId("input-sandi-ekspor"), {
+      target: { value: "sandi-induk-panjang" },
+    });
+    fireEvent.click(screen.getByTestId("tombol-ekspor-cadangan"));
+    await waitFor(() => expect(mocks.exportBackup).toHaveBeenCalledTimes(1));
+
+    unmount();
+
+    await act(async () => {
+      resolveExport("kuroveil-cadangan-uji.json");
+      await Promise.resolve();
+    });
+
+    expect(usePrefs.getState().lastBackupAt).toEqual(expect.any(Number));
+    expect(useVault.getState().toast?.message).toBe(
+      "Cadangan disimpan: kuroveil-cadangan-uji.json",
+    );
+    expect(onClose).not.toHaveBeenCalled();
   });
 });

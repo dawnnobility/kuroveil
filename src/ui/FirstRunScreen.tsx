@@ -29,6 +29,8 @@ export function FirstRunScreen() {
   const understandId = useId();
   const hintId = useId();
   const errorId = useId();
+  const mismatchId = useId();
+  const submitHintId = useId();
 
   const length = [...password].length;
   const meterOn = [
@@ -43,6 +45,11 @@ export function FirstRunScreen() {
     /\S/.test(password) &&
     password === confirm &&
     understood;
+  const mismatch = confirm !== "" && password !== confirm;
+  const confirmDescribedBy =
+    [mismatch ? mismatchId : null, error ? errorId : null]
+      .filter(Boolean)
+      .join(" ") || undefined;
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -148,11 +155,24 @@ export function FirstRunScreen() {
                     if (error) clearError();
                   }}
                   autoComplete="new-password"
-                  aria-describedby={error ? errorId : undefined}
-                  aria-invalid={error ? true : undefined}
+                  aria-describedby={confirmDescribedBy}
+                  aria-invalid={mismatch || error ? true : undefined}
                   className="kv-input kv-input-icon"
                 />
               </div>
+              {mismatch && (
+                <p
+                  id={mismatchId}
+                  data-testid="galat-ulangi"
+                  className="flex items-start gap-2 text-sm text-kv-alert"
+                >
+                  <CircleAlert
+                    aria-hidden="true"
+                    className="mt-0.5 size-4 shrink-0"
+                  />
+                  <span>{t.firstRun.repeatMismatch}</span>
+                </p>
+              )}
             </div>
 
             <label
@@ -202,6 +222,7 @@ export function FirstRunScreen() {
               type="submit"
               data-testid="tombol-buat"
               disabled={!canSubmit || submitting}
+              aria-describedby={!canSubmit ? submitHintId : undefined}
               className="kv-btn kv-btn-primary w-full px-4"
             >
               {submitting ? (
@@ -211,6 +232,16 @@ export function FirstRunScreen() {
               )}
               {t.firstRun.submit}
             </button>
+
+            {!canSubmit && (
+              <p
+                id={submitHintId}
+                data-testid="petunjuk-buat"
+                className="text-xs leading-relaxed text-kv-fog"
+              >
+                {t.firstRun.submitHint}
+              </p>
+            )}
           </form>
         </div>
       </div>

@@ -46,6 +46,7 @@ function resetStore() {
   useVault.setState({
     phase: "unlocked",
     biometricUnlock: false,
+    biometricAvailable: true,
     error: null,
     retryUntil: null,
     entries: [],
@@ -124,6 +125,102 @@ describe("ganti kata sandi induk", () => {
     expect(useVault.getState().toast?.message).toBe(
       "Kata sandi induk diperbarui.",
     );
+  });
+
+  it("menandai field ulangi, menghubungkan galat, dan memfokuskan ulangi saat tidak cocok", async () => {
+    render(<ChangePasswordDialog onClose={vi.fn()} />);
+
+    fireEvent.change(screen.getByTestId("input-sandi-sekarang"), {
+      target: { value: "sandi-lama-panjang" },
+    });
+    fireEvent.change(screen.getByTestId("input-sandi-baru"), {
+      target: { value: "sandi-baru-panjang" },
+    });
+    const ulang = screen.getByTestId("input-sandi-ulang");
+    fireEvent.change(ulang, { target: { value: "beda-panjang" } });
+    fireEvent.click(screen.getByTestId("tombol-simpan-sandi-baru"));
+
+    const galat = await screen.findByTestId("galat-ganti-sandi");
+    expect(ulang).toHaveAttribute("aria-invalid", "true");
+    expect(ulang).toHaveAttribute("aria-describedby", galat.id);
+    expect(ulang).toHaveFocus();
+    expect(screen.getByTestId("input-sandi-sekarang")).not.toHaveAttribute(
+      "aria-invalid",
+    );
+    expect(screen.getByTestId("input-sandi-baru")).not.toHaveAttribute(
+      "aria-invalid",
+    );
+
+    fireEvent.change(ulang, { target: { value: "sandi-baru-panjang" } });
+
+    expect(screen.queryByTestId("galat-ganti-sandi")).not.toBeInTheDocument();
+    expect(ulang).not.toHaveAttribute("aria-invalid");
+    expect(ulang).not.toHaveAttribute("aria-describedby");
+  });
+
+  it("menandai dan memfokuskan sandi sekarang saat server menolak kredensial", async () => {
+    const pesan = "Kata sandi induk salah atau berkas rusak.";
+    mocks.changeMasterPassword.mockRejectedValue(
+      new ApiError("INVALID_CREDENTIALS", pesan),
+    );
+    render(<ChangePasswordDialog onClose={vi.fn()} />);
+
+    const sekarang = screen.getByTestId("input-sandi-sekarang");
+    const baru = screen.getByTestId("input-sandi-baru");
+    fireEvent.change(sekarang, { target: { value: "sandi-lama-salah" } });
+    fireEvent.change(baru, { target: { value: "sandi-baru-panjang" } });
+    fireEvent.change(screen.getByTestId("input-sandi-ulang"), {
+      target: { value: "sandi-baru-panjang" },
+    });
+    fireEvent.click(screen.getByTestId("tombol-simpan-sandi-baru"));
+
+    const galat = await screen.findByTestId("galat-ganti-sandi");
+    expect(galat).toHaveTextContent(pesan);
+    expect(sekarang).toHaveAttribute("aria-invalid", "true");
+    expect(sekarang).toHaveAttribute("aria-describedby", galat.id);
+    expect(sekarang).toHaveFocus();
+    expect(baru).not.toHaveAttribute("aria-invalid");
+    expect(screen.getByTestId("input-sandi-ulang")).not.toHaveAttribute(
+      "aria-invalid",
+    );
+
+    fireEvent.change(sekarang, { target: { value: "sandi-lama-benar" } });
+
+    expect(screen.queryByTestId("galat-ganti-sandi")).not.toBeInTheDocument();
+    expect(sekarang).not.toHaveAttribute("aria-invalid");
+  });
+
+  it("menandai dan memfokuskan sandi baru saat server menolak kata sandi baru", async () => {
+    const pesan =
+      "Kata sandi induk harus 12–1024 karakter dan tidak boleh hanya spasi.";
+    mocks.changeMasterPassword.mockRejectedValue(
+      new ApiError("INVALID_MASTER_PASSWORD", pesan),
+    );
+    render(<ChangePasswordDialog onClose={vi.fn()} />);
+
+    fireEvent.change(screen.getByTestId("input-sandi-sekarang"), {
+      target: { value: "sandi-lama-panjang" },
+    });
+    const baru = screen.getByTestId("input-sandi-baru");
+    fireEvent.change(baru, { target: { value: "sandi-baru-panjang" } });
+    fireEvent.change(screen.getByTestId("input-sandi-ulang"), {
+      target: { value: "sandi-baru-panjang" },
+    });
+    fireEvent.click(screen.getByTestId("tombol-simpan-sandi-baru"));
+
+    const galat = await screen.findByTestId("galat-ganti-sandi");
+    expect(galat).toHaveTextContent(pesan);
+    expect(baru).toHaveAttribute("aria-invalid", "true");
+    expect(baru.getAttribute("aria-describedby")).toContain(galat.id);
+    expect(baru).toHaveFocus();
+    expect(screen.getByTestId("input-sandi-sekarang")).not.toHaveAttribute(
+      "aria-invalid",
+    );
+
+    fireEvent.change(baru, { target: { value: "sandi-baru-lebih-panjang" } });
+
+    expect(screen.queryByTestId("galat-ganti-sandi")).not.toBeInTheDocument();
+    expect(baru).not.toHaveAttribute("aria-invalid");
   });
 });
 

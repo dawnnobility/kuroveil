@@ -16,6 +16,7 @@ export interface VaultToast {
 export interface VaultState {
   phase: VaultPhase;
   biometricUnlock: boolean;
+  biometricAvailable: boolean;
   error: string | null;
   retryUntil: number | null;
   entries: EntryMeta[];
@@ -38,6 +39,7 @@ export interface VaultState {
   showToast: (message: string) => void;
   clearToast: (id: number) => void;
   setBiometricUnlock: (enabled: boolean) => Promise<void>;
+  refreshBiometricAvailability: () => Promise<void>;
 }
 
 export const useVault = create<VaultState>((set, get) => {
@@ -78,6 +80,7 @@ export const useVault = create<VaultState>((set, get) => {
   return {
     phase: "loading",
     biometricUnlock: false,
+    biometricAvailable: true,
     error: null,
     retryUntil: null,
     entries: [],
@@ -87,8 +90,14 @@ export const useVault = create<VaultState>((set, get) => {
     toast: null,
 
     bootstrap: async () => {
+      const availability = Promise.resolve()
+        .then(() => api.biometricAvailable())
+        .catch(() => false);
       try {
-        const status = await api.status();
+        const [status, biometricAvailable] = await Promise.all([
+          api.status(),
+          availability,
+        ]);
         set({
           phase: !status.hasVault
             ? "firstRun"
@@ -96,6 +105,7 @@ export const useVault = create<VaultState>((set, get) => {
               ? "unlocked"
               : "locked",
           biometricUnlock: status.biometricUnlock,
+          biometricAvailable,
           error: null,
           retryUntil: null,
         });
@@ -320,6 +330,13 @@ export const useVault = create<VaultState>((set, get) => {
       } finally {
         biometricSaving = false;
       }
+    },
+
+    refreshBiometricAvailability: async () => {
+      const biometricAvailable = await Promise.resolve()
+        .then(() => api.biometricAvailable())
+        .catch(() => false);
+      set({ biometricAvailable });
     },
   };
 });

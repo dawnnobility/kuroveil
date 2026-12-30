@@ -15,6 +15,9 @@ export default function App() {
   const bootstrap = useVault((state) => state.bootstrap);
   const checkSession = useVault((state) => state.checkSession);
   const touch = useVault((state) => state.touch);
+  const refreshBiometricAvailability = useVault(
+    (state) => state.refreshBiometricAvailability,
+  );
   const reducedMotion = useMotionReduced();
   const language = usePrefs((state) => state.language);
   const lastTouchRef = useRef<number | null>(null);
@@ -28,6 +31,16 @@ export default function App() {
       .then(() => api.setNativeLanguage(language))
       .catch(() => {});
   }, [language]);
+
+  useEffect(() => {
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") {
+        void refreshBiometricAvailability();
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibility);
+    return () => document.removeEventListener("visibilitychange", handleVisibility);
+  }, [refreshBiometricAvailability]);
 
   useEffect(() => {
     if (phase !== "unlocked") return;

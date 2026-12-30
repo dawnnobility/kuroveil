@@ -9,6 +9,7 @@ function resetStore() {
   useVault.setState({
     phase: "loading",
     biometricUnlock: false,
+    biometricAvailable: true,
     error: null,
     entries: [],
     allEntries: [],
@@ -135,6 +136,47 @@ describe("useVault", () => {
 
       expect(useVault.getState().phase).toBe("locked");
       expect(useVault.getState().error).toBe("jaringan putus");
+    });
+
+    it("menyimpan ketersediaan sidik jari dari api saat bootstrap", async () => {
+      mocks = installApiMock({
+        status: async () => ({
+          hasVault: true,
+          unlocked: false,
+          biometricUnlock: true,
+        }),
+        biometricAvailable: async () => false,
+      });
+
+      await useVault.getState().bootstrap();
+
+      expect(mocks.biometricAvailable).toHaveBeenCalledTimes(1);
+      expect(useVault.getState()).toMatchObject({
+        phase: "locked",
+        biometricUnlock: true,
+        biometricAvailable: false,
+      });
+    });
+
+    it("menganggap sidik jari tidak tersedia saat perintah ketersediaan gagal", async () => {
+      installApiMock({
+        status: async () => ({
+          hasVault: true,
+          unlocked: false,
+          biometricUnlock: true,
+        }),
+        biometricAvailable: async () => {
+          throw new Error("plugin tidak tersedia");
+        },
+      });
+
+      await useVault.getState().bootstrap();
+
+      expect(useVault.getState()).toMatchObject({
+        phase: "locked",
+        biometricAvailable: false,
+        error: null,
+      });
     });
   });
 
@@ -1219,6 +1261,31 @@ describe("useVault", () => {
         biometricUnlock: false,
         toast: null,
       });
+    });
+  });
+
+  describe("refreshBiometricAvailability", () => {
+    it("memperbarui ketersediaan sidik jari dari api", async () => {
+      mocks = installApiMock({ biometricAvailable: async () => true });
+      useVault.setState({ biometricAvailable: false });
+
+      await useVault.getState().refreshBiometricAvailability();
+
+      expect(mocks.biometricAvailable).toHaveBeenCalledTimes(1);
+      expect(useVault.getState().biometricAvailable).toBe(true);
+    });
+
+    it("menandai tidak tersedia saat perintah gagal", async () => {
+      installApiMock({
+        biometricAvailable: async () => {
+          throw new ApiError("INTERNAL", "Terjadi kesalahan internal.");
+        },
+      });
+      useVault.setState({ biometricAvailable: true });
+
+      await useVault.getState().refreshBiometricAvailability();
+
+      expect(useVault.getState().biometricAvailable).toBe(false);
     });
   });
 });

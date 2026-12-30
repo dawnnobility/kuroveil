@@ -26,9 +26,10 @@ export function VerifySheet({ entryId, onClose, onVerified }: VerifySheetProps) 
   const { t } = useI18n();
   const reducedMotion = useMotionReduced();
   const handleLocked = useVault((state) => state.handleLocked);
+  const biometricAvailable = useVault((state) => state.biometricAvailable);
   const titleId = useId();
   const passwordId = useId();
-  const [passwordMode, setPasswordMode] = useState(false);
+  const [passwordMode, setPasswordMode] = useState(!biometricAvailable);
   const [password, setPassword] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -50,7 +51,9 @@ export function VerifySheet({ entryId, onClose, onVerified }: VerifySheetProps) 
     if (active instanceof HTMLElement) {
       previousFocusRef.current = active;
     }
-    biometricRef.current?.focus();
+    if (biometricAvailable) {
+      biometricRef.current?.focus();
+    }
     return () => {
       mountedRef.current = false;
       const previous = previousFocusRef.current;
@@ -63,6 +66,12 @@ export function VerifySheet({ entryId, onClose, onVerified }: VerifySheetProps) 
       }
     };
   }, []);
+
+  useEffect(() => {
+    if (!biometricAvailable) {
+      setPasswordMode(true);
+    }
+  }, [biometricAvailable]);
 
   useEffect(() => {
     if (passwordMode) {
@@ -103,7 +112,7 @@ export function VerifySheet({ entryId, onClose, onVerified }: VerifySheetProps) 
   }
 
   async function handleBiometric() {
-    if (pending || cooling) return;
+    if (pending || cooling || !biometricAvailable) return;
     setError(null);
     setPending(true);
     try {
@@ -183,35 +192,37 @@ export function VerifySheet({ entryId, onClose, onVerified }: VerifySheetProps) 
 
           <AttemptError error={error} retryUntil={retryUntil} />
 
-          <div className="flex flex-col gap-2">
-            <button
-              ref={biometricRef}
-              type="button"
-              data-testid="tombol-gunakan-sidik-jari"
-              onClick={() => void handleBiometric()}
-              disabled={pending || cooling}
-              className="kv-btn kv-btn-primary w-full px-4"
-            >
-              {pending ? (
-                <LoaderCircle aria-hidden="true" className="kv-spin size-4" />
-              ) : (
-                <Fingerprint aria-hidden="true" className="size-4" />
-              )}
-              {t.verify.biometric}
-            </button>
+          {biometricAvailable && (
+            <div className="flex flex-col gap-2">
+              <button
+                ref={biometricRef}
+                type="button"
+                data-testid="tombol-gunakan-sidik-jari"
+                onClick={() => void handleBiometric()}
+                disabled={pending || cooling}
+                className="kv-btn kv-btn-primary w-full px-4"
+              >
+                {pending ? (
+                  <LoaderCircle aria-hidden="true" className="kv-spin size-4" />
+                ) : (
+                  <Fingerprint aria-hidden="true" className="size-4" />
+                )}
+                {t.verify.biometric}
+              </button>
 
-            <button
-              type="button"
-              data-testid="tombol-pakai-kata-sandi-induk"
-              onClick={handleOpenPassword}
-              disabled={pending || cooling}
-              aria-expanded={passwordMode}
-              className="kv-btn kv-btn-secondary w-full px-4"
-            >
-              <KeyRound aria-hidden="true" className="size-4" />
-              {t.verify.useMasterPassword}
-            </button>
-          </div>
+              <button
+                type="button"
+                data-testid="tombol-pakai-kata-sandi-induk"
+                onClick={handleOpenPassword}
+                disabled={pending || cooling}
+                aria-expanded={passwordMode}
+                className="kv-btn kv-btn-secondary w-full px-4"
+              >
+                <KeyRound aria-hidden="true" className="size-4" />
+                {t.verify.useMasterPassword}
+              </button>
+            </div>
+          )}
 
           {passwordMode && (
             <form

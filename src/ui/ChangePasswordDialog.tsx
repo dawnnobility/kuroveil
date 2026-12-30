@@ -26,15 +26,21 @@ export function ChangePasswordDialog({ onClose }: ChangePasswordDialogProps) {
   const nextId = useId();
   const repeatId = useId();
   const hintId = useId();
+  const errorId = useId();
 
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
   const [repeat, setRepeat] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [errorField, setErrorField] = useState<
+    "current" | "next" | "repeat" | null
+  >(null);
   const [retryUntil, setRetryUntil] = useState<number | null>(null);
 
   const currentRef = useRef<HTMLInputElement>(null);
+  const nextRef = useRef<HTMLInputElement>(null);
+  const repeatRef = useRef<HTMLInputElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const mountedRef = useRef(true);
 
@@ -70,12 +76,27 @@ export function ChangePasswordDialog({ onClose }: ChangePasswordDialogProps) {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [pending, onClose]);
 
+  // Fokus dipindahkan setelah input aktif kembali; saat menunggu input dinonaktifkan.
+  useEffect(() => {
+    if (pending || errorField === null) return;
+    const target =
+      errorField === "current"
+        ? currentRef
+        : errorField === "next"
+          ? nextRef
+          : repeatRef;
+    target.current?.focus();
+  }, [pending, errorField]);
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (pending || cooling) return;
     setError(null);
+    setErrorField(null);
     if (next !== repeat) {
       setError(t.changePassword.mismatch);
+      setErrorField("repeat");
+      repeatRef.current?.focus();
       return;
     }
     setPending(true);
@@ -103,6 +124,13 @@ export function ChangePasswordDialog({ onClose }: ChangePasswordDialogProps) {
         return;
       }
       setError(normalized.message);
+      if (normalized.code === "INVALID_CREDENTIALS") {
+        setErrorField("current");
+        currentRef.current?.focus();
+      } else if (normalized.code === "INVALID_MASTER_PASSWORD") {
+        setErrorField("next");
+        nextRef.current?.focus();
+      }
     }
   }
 
@@ -125,9 +153,10 @@ export function ChangePasswordDialog({ onClose }: ChangePasswordDialogProps) {
           aria-modal="true"
           aria-labelledby={titleId}
           data-testid="dialog-ganti-sandi"
-          className="kv-panel kv-brackets relative flex max-h-[calc(100dvh-2rem)] flex-col gap-4 overflow-y-auto p-5 sm:p-6"
+          className="kv-panel kv-brackets relative flex max-h-[calc(100dvh-2rem)] flex-col"
         >
           <span className="kv-keyline" />
+          <div className="flex min-h-0 flex-col gap-4 overflow-y-auto p-5 sm:p-6">
           <div className="flex items-start gap-3">
             <span className="kv-icon-badge" aria-hidden="true">
               <KeyRound className="size-5" strokeWidth={1.75} />
@@ -146,7 +175,7 @@ export function ChangePasswordDialog({ onClose }: ChangePasswordDialogProps) {
             </div>
           </div>
 
-          <AttemptError error={error} retryUntil={retryUntil} testId="galat-ganti-sandi" />
+          <AttemptError error={error} retryUntil={retryUntil} id={errorId} testId="galat-ganti-sandi" />
 
           <form
             onSubmit={(event) => void handleSubmit(event)}
@@ -163,9 +192,19 @@ export function ChangePasswordDialog({ onClose }: ChangePasswordDialogProps) {
                 data-testid="input-sandi-sekarang"
                 type="password"
                 value={current}
-                onChange={(event) => setCurrent(event.target.value)}
+                onChange={(event) => {
+                  setCurrent(event.target.value);
+                  if (errorField === "current") {
+                    setErrorField(null);
+                    setError(null);
+                  }
+                }}
                 disabled={pending}
                 autoComplete="current-password"
+                aria-invalid={errorField === "current" ? true : undefined}
+                aria-describedby={
+                  error && errorField === "current" ? errorId : undefined
+                }
                 className="kv-input"
               />
             </div>
@@ -174,14 +213,26 @@ export function ChangePasswordDialog({ onClose }: ChangePasswordDialogProps) {
                 {t.changePassword.next}
               </label>
               <input
+                ref={nextRef}
                 id={nextId}
                 data-testid="input-sandi-baru"
                 type="password"
                 value={next}
-                onChange={(event) => setNext(event.target.value)}
+                onChange={(event) => {
+                  setNext(event.target.value);
+                  if (errorField === "next") {
+                    setErrorField(null);
+                    setError(null);
+                  }
+                }}
                 disabled={pending}
                 autoComplete="new-password"
-                aria-describedby={hintId}
+                aria-invalid={errorField === "next" ? true : undefined}
+                aria-describedby={
+                  error && errorField === "next"
+                    ? `${hintId} ${errorId}`
+                    : hintId
+                }
                 className="kv-input"
               />
               <p id={hintId} className="text-xs text-kv-fog">
@@ -193,13 +244,24 @@ export function ChangePasswordDialog({ onClose }: ChangePasswordDialogProps) {
                 {t.changePassword.repeat}
               </label>
               <input
+                ref={repeatRef}
                 id={repeatId}
                 data-testid="input-sandi-ulang"
                 type="password"
                 value={repeat}
-                onChange={(event) => setRepeat(event.target.value)}
+                onChange={(event) => {
+                  setRepeat(event.target.value);
+                  if (errorField === "repeat") {
+                    setErrorField(null);
+                    setError(null);
+                  }
+                }}
                 disabled={pending}
                 autoComplete="new-password"
+                aria-invalid={errorField === "repeat" ? true : undefined}
+                aria-describedby={
+                  error && errorField === "repeat" ? errorId : undefined
+                }
                 className="kv-input"
               />
             </div>
@@ -229,6 +291,7 @@ export function ChangePasswordDialog({ onClose }: ChangePasswordDialogProps) {
               </button>
             </div>
           </form>
+          </div>
         </div>
       </motion.div>
     </div>

@@ -48,6 +48,7 @@ export function VaultScreen() {
   const setQuery = useVault((state) => state.setQuery);
   const reloadEntries = useVault((state) => state.reloadEntries);
   const biometricUnlock = useVault((state) => state.biometricUnlock);
+  const biometricAvailable = useVault((state) => state.biometricAvailable);
   const setBiometricUnlock = useVault((state) => state.setBiometricUnlock);
   const lock = useVault((state) => state.lock);
   const showToast = useVault((state) => state.showToast);
@@ -83,6 +84,7 @@ export function VaultScreen() {
   const mountedRef = useRef(true);
   const searchId = useId();
   const sortId = useId();
+  const biometricInfoId = useId();
 
   const selectedFromEntries =
     selectedId === null
@@ -154,6 +156,7 @@ export function VaultScreen() {
 
   async function handleBiometricToggle() {
     if (biometricSavingRef.current) return;
+    if (!biometricAvailable && !biometricUnlock) return;
     biometricSavingRef.current = true;
     setBiometricSaving(true);
     try {
@@ -370,9 +373,12 @@ export function VaultScreen() {
             role="switch"
             aria-checked={biometricUnlock}
             aria-busy={biometricSaving ? true : undefined}
+            aria-describedby={!biometricAvailable ? biometricInfoId : undefined}
             data-testid="sakelar-sidik-jari"
             onClick={() => void handleBiometricToggle()}
-            disabled={biometricSaving}
+            disabled={
+              biometricSaving || (!biometricAvailable && !biometricUnlock)
+            }
             className={`inline-flex min-h-11 w-full items-center gap-3 rounded-[4px] border bg-kv-graphite px-3 py-2.5 text-left text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
               biometricUnlock
                 ? "border-kv-amber/70 text-kv-aluminium"
@@ -407,6 +413,16 @@ export function VaultScreen() {
               />
             </span>
           </button>
+
+          {!biometricAvailable && (
+            <p
+              id={biometricInfoId}
+              data-testid="info-sidik-jari"
+              className="text-xs leading-relaxed text-kv-fog"
+            >
+              {t.vault.biometricUnavailable}
+            </p>
+          )}
 
           <SecurityStrip className="hidden lg:grid" />
         </div>

@@ -8,7 +8,12 @@ import { installApiMock } from "../test/api.mock";
 import { LockScreen } from "./LockScreen";
 
 function resetStore() {
-  useVault.setState({ phase: "locked", biometricUnlock: false, error: null });
+  useVault.setState({
+    phase: "locked",
+    biometricUnlock: false,
+    biometricAvailable: true,
+    error: null,
+  });
 }
 
 beforeEach(() => {
@@ -40,6 +45,27 @@ describe("LockScreen", () => {
     expect(
       screen.queryByRole("button", { name: "Buka dengan sidik jari" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("menyembunyikan tombol sidik jari dan memakai deskripsi kata sandi saat sidik jari tidak tersedia", () => {
+    useVault.setState({
+      phase: "locked",
+      biometricUnlock: true,
+      biometricAvailable: false,
+      error: null,
+    });
+    render(<LockScreen />);
+
+    expect(
+      screen.queryByTestId("tombol-buka-sidik-jari"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Rahasia tersimpan hanya di perangkat ini. Buka dengan kata sandi induk.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("input-buka")).toBeInTheDocument();
+    expect(screen.getByTestId("tombol-buka")).toBeInTheDocument();
   });
 
   it("menampilkan layar kunci dan galat dalam bahasa Inggris", async () => {

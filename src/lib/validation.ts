@@ -9,6 +9,8 @@ import {
   TAG_MAX_CHARS,
   TAG_MAX_COUNT,
   TITLE_MAX_LEN,
+  TOTP_SECRET_MAX_BYTES,
+  TOTP_SECRET_MIN_BYTES,
   URL_MAX_LEN,
   USERNAME_MAX_LEN,
 } from "./constants";
@@ -60,6 +62,41 @@ export function cleanTags(raw: readonly string[]): string[] {
     }
   }
   return tags;
+}
+
+// Menyamakan pembersihan rahasia 2FA dengan clean_secret di Rust:
+// buang spasi Unicode dan tanda hubung, huruf besar, lalu potong "=" di ujung.
+export function cleanTotpSecret(raw: string): string {
+  return raw
+    .replace(/[\p{White_Space}-]/gu, "")
+    .replace(/[a-z]/g, (char) => char.toUpperCase())
+    .replace(/=+$/, "");
+}
+
+const BASE32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+
+export function isValidTotpSecret(raw: string): boolean {
+  const secret = cleanTotpSecret(raw);
+  if (secret === "" || !/^[A-Z2-7]+$/.test(secret)) return false;
+  const remainder = secret.length % 8;
+  if (remainder === 1 || remainder === 3 || remainder === 6) return false;
+
+  let buffer = 0;
+  let bits = 0;
+  let bytes = 0;
+  for (const char of secret) {
+    buffer = (buffer << 5) | BASE32_ALPHABET.indexOf(char);
+    bits += 5;
+    if (bits >= 8) {
+      bits -= 8;
+      bytes += 1;
+      buffer &= (1 << bits) - 1;
+    }
+  }
+  if (bits > 0 && buffer !== 0) return false;
+  return (
+    bytes >= TOTP_SECRET_MIN_BYTES && bytes <= TOTP_SECRET_MAX_BYTES
+  );
 }
 
 export function validateEntryInput(

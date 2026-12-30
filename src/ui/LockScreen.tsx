@@ -19,6 +19,7 @@ export function LockScreen() {
   const unlock = useVault((state) => state.unlock);
   const unlockBiometric = useVault((state) => state.unlockBiometric);
   const biometricUnlock = useVault((state) => state.biometricUnlock);
+  const biometricAvailable = useVault((state) => state.biometricAvailable);
   const error = useVault((state) => state.error);
   const retryUntil = useVault((state) => state.retryUntil);
   const clearError = useVault((state) => state.clearError);
@@ -32,6 +33,7 @@ export function LockScreen() {
 
   const cooling = useCountdown(retryUntil) > 0;
   const hasError = error !== null || cooling;
+  const showBiometric = biometricUnlock && biometricAvailable;
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -46,7 +48,7 @@ export function LockScreen() {
   }
 
   async function handleBiometric() {
-    if (submitting || cooling) return;
+    if (submitting || cooling || !showBiometric) return;
     clearError();
     setSubmitting(true);
     await unlockBiometric();
@@ -68,7 +70,9 @@ export function LockScreen() {
             <em className="kv-display-em">{t.lock.titleEm}</em>
           </h1>
           <p className="max-w-md text-base leading-relaxed text-kv-fog">
-            {t.lock.description}
+            {showBiometric
+              ? t.lock.description
+              : t.lock.descriptionNoBiometric}
           </p>
           <SecurityStrip className="hidden lg:grid lg:max-w-md" />
         </div>
@@ -76,7 +80,7 @@ export function LockScreen() {
         <div className="kv-panel kv-brackets relative w-full p-5 sm:p-6 lg:p-7">
           <span className="kv-keyline" />
           <div className="flex flex-col gap-4">
-            {biometricUnlock && (
+            {showBiometric && (
               <>
                 <button
                   type="button"

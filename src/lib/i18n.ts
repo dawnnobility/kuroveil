@@ -41,6 +41,9 @@ const id = {
     understand: "Saya mengerti kata sandi induk tidak bisa dipulihkan.",
     creating: "Membuat brankas…",
     submit: "Buat brankas",
+    repeatMismatch: "Ulangan kata sandi belum cocok.",
+    submitHint:
+      "Isi kata sandi minimal 12 karakter, samakan ulangan, lalu centang pernyataan.",
   },
   lock: {
     eyebrow: "Brankas pribadi",
@@ -48,6 +51,8 @@ const id = {
     titleEm: "brankas",
     description:
       "Rahasia tersimpan hanya di perangkat ini. Buka dengan kata sandi induk atau sidik jari.",
+    descriptionNoBiometric:
+      "Rahasia tersimpan hanya di perangkat ini. Buka dengan kata sandi induk.",
     biometric: "Buka dengan sidik jari",
     masterPassword: "Kata sandi induk",
     submit: "Buka brankas",
@@ -63,6 +68,8 @@ const id = {
     lock: "Kunci",
     searchLabel: "Cari judul, nama pengguna, atau URL",
     biometricToggle: "Buka dengan sidik jari",
+    biometricUnavailable:
+      "Sidik jari tidak tersedia atau belum terdaftar di perangkat ini. Atur di pengaturan sistem, lalu coba lagi.",
     listHeading: "Daftar entri",
     filterLabel: "Saring",
     filterAll: "Semua",
@@ -325,6 +332,8 @@ const id = {
     AUTOFILL_SETTINGS_FAILED:
       "Tidak bisa membuka pengaturan isi otomatis.",
     totpSecretRequired: "Rahasia 2FA wajib diisi.",
+    totpSecretInvalid:
+      "Rahasia 2FA harus Base32 yang valid sepanjang 10–80 byte setelah didekode.",
     tooManyAttempts: (seconds: number) =>
       `Terlalu banyak percobaan. Coba lagi dalam ${seconds} detik.`,
   },
@@ -488,6 +497,9 @@ const en: Messages = {
     understand: "I understand the master password cannot be recovered.",
     creating: "Creating vault…",
     submit: "Create vault",
+    repeatMismatch: "The repeated password does not match yet.",
+    submitHint:
+      "Use at least 12 characters, match the repeat, and tick the statement.",
   },
   lock: {
     eyebrow: "Private vault",
@@ -495,6 +507,8 @@ const en: Messages = {
     titleEm: "vault",
     description:
       "Secrets stay on this device only. Unlock with your master password or fingerprint.",
+    descriptionNoBiometric:
+      "Secrets stay on this device only. Unlock with your master password.",
     biometric: "Unlock with fingerprint",
     masterPassword: "Master password",
     submit: "Unlock vault",
@@ -512,6 +526,8 @@ const en: Messages = {
     lock: "Lock",
     searchLabel: "Search titles, usernames, or URLs",
     biometricToggle: "Unlock with fingerprint",
+    biometricUnavailable:
+      "Fingerprint is unavailable or not enrolled on this device. Add one in system settings, then try again.",
     listHeading: "Entries",
     filterLabel: "Filter",
     filterAll: "All",
@@ -776,6 +792,8 @@ const en: Messages = {
     AUTOFILL_SETTINGS_FAILED:
       "Could not open autofill settings.",
     totpSecretRequired: "2FA secret is required.",
+    totpSecretInvalid:
+      "2FA secret must be valid Base32, 10–80 bytes after decoding.",
     tooManyAttempts: (seconds: number) =>
       `Too many attempts. Try again in ${seconds} ${seconds === 1 ? "second" : "seconds"}.`,
   },

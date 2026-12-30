@@ -58,6 +58,7 @@ import { useI18n } from "../lib/useI18n";
 import {
   cleanTags,
   digitsOnly,
+  isValidTotpSecret,
   trimWhitespace,
   validateEntryInput,
   type EntryFieldErrors,
@@ -254,6 +255,7 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
   const tagInputRef = useRef<HTMLInputElement>(null);
   const totpSecretRef = useRef<HTMLInputElement>(null);
   const saveRef = useRef<HTMLButtonElement>(null);
+  const submitErrorRef = useRef<HTMLParagraphElement>(null);
   const retryPasswordRef = useRef<HTMLButtonElement>(null);
   const retryNotesRef = useRef<HTMLButtonElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
@@ -296,6 +298,11 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
       titleRef.current?.focus();
     }
   }, [entry]);
+
+  useEffect(() => {
+    if (submitError === null) return;
+    submitErrorRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [submitError]);
 
   useEffect(() => {
     if (loading || document.visibilityState === "hidden") return;
@@ -749,6 +756,16 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
       handleLocked();
       return;
     }
+    if (
+      result.error.code === "INVALID_ENTRY" &&
+      result.error.message.includes("2FA") &&
+      kind === "login" &&
+      totpChoice === "set"
+    ) {
+      setTotpError(result.error.message);
+      totpSecretRef.current?.focus();
+      return;
+    }
     setSubmitError(result.error.message);
   }
 
@@ -791,6 +808,11 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
       }
       if (secret === "") {
         setTotpError(t.errors.totpSecretRequired);
+        totpSecretRef.current?.focus();
+        return;
+      }
+      if (!isValidTotpSecret(secret)) {
+        setTotpError(t.errors.totpSecretInvalid);
         totpSecretRef.current?.focus();
         return;
       }
@@ -872,9 +894,10 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
             aria-modal={verifyOpen ? undefined : "true"}
             aria-labelledby={dialogTitleId}
             data-testid="formulir-entri"
-            className="kv-panel kv-brackets relative flex max-h-[calc(100dvh-2rem)] flex-col gap-4 overflow-y-auto p-5 sm:p-6"
+            className="kv-panel kv-brackets relative flex max-h-[calc(100dvh-2rem)] flex-col"
           >
             <span className="kv-keyline" />
+            <div className="flex min-h-0 flex-col gap-4 overflow-y-auto p-5 sm:p-6">
             <div className="flex items-start gap-3">
               <span className="kv-icon-badge" aria-hidden="true">
                 <SquarePen className="size-5" strokeWidth={1.75} />
@@ -920,6 +943,7 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
               >
                 {submitError && (
                   <p
+                    ref={submitErrorRef}
                     role="alert"
                     className="flex items-start gap-2 rounded-[4px] border border-kv-alert/50 bg-kv-obsidian px-3 py-2 text-sm text-kv-alert"
                   >
@@ -1445,7 +1469,7 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
                               aria-hidden="true"
                               className="mt-0.5 size-4 shrink-0"
                             />
-                            <span>{totpError}</span>
+                            <span>{translate(totpError, language)}</span>
                           </p>
                         )}
                       </div>
@@ -1685,6 +1709,7 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
                 </div>
               </form>
             )}
+            </div>
           </section>
         </motion.div>
       </div>

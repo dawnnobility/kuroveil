@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import type { CardFields, EntryKind } from "./types";
 import {
   cleanTags,
+  cleanTotpSecret,
   digitsOnly,
+  isValidTotpSecret,
   trimWhitespace,
   validateEntryInput,
 } from "./validation";
@@ -59,6 +61,48 @@ describe("trimWhitespace", () => {
     expect(trimWhitespace(" \uFEFFBank\uFEFF ")).toBe("\uFEFFBank\uFEFF");
     expect(trimWhitespace("")).toBe("");
     expect(trimWhitespace("   ")).toBe("");
+  });
+});
+
+describe("cleanTotpSecret", () => {
+  it("membuang spasi dan tanda hubung, membesarkan huruf, lalu memotong = di ujung", () => {
+    expect(cleanTotpSecret(" jbsw y3dp-ehpk3pxp== ")).toBe(
+      "JBSWY3DPEHPK3PXP",
+    );
+    expect(cleanTotpSecret("gezd\u0085gnbv\tgy3t\nqojq")).toBe(
+      "GEZDGNBVGY3TQOJQ",
+    );
+    expect(cleanTotpSecret("JBSW=Y3DP")).toBe("JBSW=Y3DP");
+    expect(cleanTotpSecret("====")).toBe("");
+  });
+});
+
+describe("isValidTotpSecret", () => {
+  it("menerima Base32 valid 10–80 byte setelah didekode", () => {
+    expect(isValidTotpSecret("JBSWY3DPEHPK3PXP")).toBe(true);
+    expect(
+      isValidTotpSecret("gezd gnbv-gy3t qojq gezd gnbv gy3t qojq"),
+    ).toBe(true);
+    expect(isValidTotpSecret("  JBSWY3DPEHPK3PXP==  ")).toBe(true);
+    expect(isValidTotpSecret("A".repeat(16))).toBe(true);
+    expect(isValidTotpSecret("A".repeat(128))).toBe(true);
+  });
+
+  it("menolak rahasia kosong, karakter di luar alfabet, dan panjang di luar batas", () => {
+    expect(isValidTotpSecret("")).toBe(false);
+    expect(isValidTotpSecret("   ")).toBe(false);
+    expect(isValidTotpSecret("bukan base32!")).toBe(false);
+    expect(isValidTotpSecret("JBSWY3DP1")).toBe(false);
+    expect(isValidTotpSecret("A".repeat(15))).toBe(false);
+    expect(isValidTotpSecret("A".repeat(17))).toBe(false);
+    expect(isValidTotpSecret("A".repeat(130))).toBe(false);
+  });
+
+  it("menolak panjang mod 8 yang tidak sah dan bit sisa yang bukan nol", () => {
+    expect(isValidTotpSecret("A".repeat(19))).toBe(false);
+    expect(isValidTotpSecret("A".repeat(22))).toBe(false);
+    expect(isValidTotpSecret(`${"A".repeat(17)}E`)).toBe(true);
+    expect(isValidTotpSecret(`${"A".repeat(17)}B`)).toBe(false);
   });
 });
 

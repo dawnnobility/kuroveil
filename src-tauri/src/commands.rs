@@ -205,6 +205,14 @@ pub async fn vault_disable_biometric_unlock(
 }
 
 #[tauri::command]
+pub async fn biometric_available(
+    service: State<'_, Arc<VaultService>>,
+) -> Result<bool, CommandError> {
+    let service = Arc::clone(service.inner());
+    run_blocking(move || Ok(service.biometric_available())).await
+}
+
+#[tauri::command]
 pub async fn session_check(
     service: State<'_, Arc<VaultService>>,
 ) -> Result<StatusView, CommandError> {

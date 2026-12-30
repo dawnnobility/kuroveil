@@ -33,6 +33,10 @@ use crate::system::{HostSystem, SystemGateway};
 pub use vault_core::SecretField;
 
 pub trait BiometricGate: Send + Sync {
+    // Perangkat tanpa sensor atau tanpa sidik jari terdaftar memakai default ini.
+    fn is_available(&self) -> bool {
+        false
+    }
     fn verify_presence(&self) -> Result<(), ()>;
     fn encrypt_dek(&self, plaintext: &str) -> Result<String, ()>;
     fn decrypt_dek(&self, ciphertext: &str) -> Result<String, ()>;
@@ -172,6 +176,10 @@ impl VaultService {
         let mut session = self.lock_session();
         self.enforce(&mut session, now);
         self.status_view(&session)
+    }
+
+    pub fn biometric_available(&self) -> bool {
+        self.biometric.is_available()
     }
 
     pub fn create_vault(&self, master_password: &str) -> Result<StatusView, CommandError> {
@@ -1146,6 +1154,7 @@ mod tests {
 
     #[derive(Default)]
     struct FakeBiometric {
+        available: AtomicBool,
         verify_results: Mutex<VecDeque<Result<(), ()>>>,
         encrypt_results: Mutex<VecDeque<Result<String, ()>>>,
         decrypt_results: Mutex<VecDeque<Result<String, ()>>>,
@@ -1187,6 +1196,10 @@ mod tests {
     }
 
     impl BiometricGate for FakeBiometric {
+        fn is_available(&self) -> bool {
+            self.available.load(Ordering::SeqCst)
+        }
+
         fn verify_presence(&self) -> Result<(), ()> {
             lock(&self.verify_calls).push(());
             lock(&self.verify_results).pop_front().unwrap_or(Ok(()))
@@ -2114,6 +2127,18 @@ mod tests {
 
         h.service.disable_biometric_unlock();
         assert!(!h.service.status().biometric_unlock);
+    }
+
+    #[test]
+    fn biometric_available_mengikuti_gate() {
+        let h = Harness::new();
+        assert!(!h.service.biometric_available());
+
+        h.bio.available.store(true, Ordering::SeqCst);
+        assert!(h.service.biometric_available());
+
+        h.bio.available.store(false, Ordering::SeqCst);
+        assert!(!h.service.biometric_available());
     }
 
     #[test]

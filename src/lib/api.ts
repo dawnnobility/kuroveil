@@ -111,6 +111,7 @@ export interface VaultApi {
   lock(): Promise<void>;
   enableBiometricUnlock(): Promise<void>;
   disableBiometricUnlock(): Promise<void>;
+  biometricAvailable(): Promise<boolean>;
   checkSession(): Promise<StatusView>;
   touchSession(): Promise<StatusView>;
   verifyBiometric(entryId: string): Promise<void>;
@@ -185,6 +186,7 @@ export function createTauriApi(invokeFn: typeof invoke = invoke): VaultApi {
     lock: () => call("vault_lock"),
     enableBiometricUnlock: () => call("vault_enable_biometric_unlock"),
     disableBiometricUnlock: () => call("vault_disable_biometric_unlock"),
+    biometricAvailable: () => call("biometric_available"),
     checkSession: () => call("session_check"),
     touchSession: () => call("session_touch"),
     verifyBiometric: (entryId) => call("verify_biometric", { entryId }),

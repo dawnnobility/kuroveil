@@ -89,6 +89,7 @@ pub fn run() {
             commands::vault_lock,
             commands::vault_enable_biometric_unlock,
             commands::vault_disable_biometric_unlock,
+            commands::biometric_available,
             commands::session_check,
             commands::session_touch,
             commands::verify_biometric,

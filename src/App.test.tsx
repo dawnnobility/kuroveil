@@ -335,6 +335,37 @@ describe("App", () => {
     expect(mocks.checkSession).toHaveBeenCalledTimes(1);
   });
 
+  it("memperbarui ketersediaan sidik jari saat dokumen kembali terlihat", async () => {
+    vi.useFakeTimers();
+    const mocks = installApiMock({
+      status: async () => ({
+        hasVault: true,
+        unlocked: false,
+        biometricUnlock: true,
+      }),
+      biometricAvailable: async () => false,
+    });
+    render(<App />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(
+      screen.getByRole("heading", { level: 1, name: "Buka brankas" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("tombol-buka-sidik-jari"),
+    ).not.toBeInTheDocument();
+
+    mocks.biometricAvailable.mockResolvedValue(true);
+    await act(async () => {
+      setDocumentVisibility("visible");
+      document.dispatchEvent(new Event("visibilitychange"));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(screen.getByTestId("tombol-buka-sidik-jari")).toBeInTheDocument();
+  });
+
   it("menampilkan banner galat sesi lalu menghapusnya setelah poll sukses", async () => {
     vi.useFakeTimers();
     const mocks = installApiMock({
