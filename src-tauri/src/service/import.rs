@@ -8,6 +8,7 @@ use vault_core::{duplicate_key, parse_import};
 
 use super::{ImportPreview, ImportResult, PendingImport, VaultService};
 use crate::error::CommandError;
+use crate::throttle::with_unlock_throttle;
 
 impl VaultService {
     pub fn preview_import(&self, bytes: &[u8]) -> Result<ImportPreview, CommandError> {
@@ -60,9 +61,10 @@ impl VaultService {
                 _ => return Err(CommandError::import_session_expired()),
             }
         };
-        session
-            .verify_master_password(master_password, now)
-            .map_err(CommandError::from_vault)?;
+        with_unlock_throttle(&self.dir, |throttle| {
+            session.verify_master_password(master_password, now, throttle)
+        })
+        .map_err(CommandError::from_vault)?;
         let total = entries.len();
         let (staged, skipped_duplicates) = session
             .stage_import(entries, now)

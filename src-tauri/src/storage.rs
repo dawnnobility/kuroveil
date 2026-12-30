@@ -166,7 +166,7 @@ pub fn remove_biometric(dir: &Path) {
     let _ = fs::remove_file(dir.join(BIOMETRIC_FILE));
 }
 
-fn write_synced(path: &Path, bytes: &[u8]) -> Result<(), VaultError> {
+pub(crate) fn write_synced(path: &Path, bytes: &[u8]) -> Result<(), VaultError> {
     let mut file = File::create(path).map_err(|_| VaultError::StorageFailed)?;
     if file.write_all(bytes).and_then(|_| file.sync_all()).is_err() {
         drop(file);

@@ -40,6 +40,7 @@
     const VAULT_FILE: &str = "vault.json";
     const BACKUP_FILE: &str = "vault.bak.json";
     const BIOMETRIC_FILE: &str = "biometric.json";
+    const THROTTLE_FILE: &str = "throttle.json";
     const CSV_DUPLIKAT: &[u8] =
         b"title,username,password,notes,url\nBank,budi,pertama,,\nBaru,citra,kedua,Kerja,\nKosong,,,,\n";
     const CSV_NEW: &[u8] =
@@ -426,6 +427,18 @@
 
         fn create(&self) {
             self.service.create_vault(MASTER).unwrap();
+        }
+
+        fn service_lain(&self) -> VaultService {
+            VaultService::new(
+                self.dir.clone(),
+                Arc::new(self.clock.clone()),
+                self.bio.clone(),
+                self.clip.clone(),
+                fixed_kdf(),
+            )
+            .with_system(self.system.clone())
+            .with_autofill(self.autofill.clone())
         }
 
         fn save_sample(&self, title: &str) -> EntryMeta {
@@ -2114,6 +2127,95 @@
         expect_err(h.service.unlock(WRONG_MASTER), "INVALID_CREDENTIALS");
         let error = expect_err(h.service.unlock(MASTER), "TOO_MANY_ATTEMPTS");
         assert_eq!(error.message, "Terlalu banyak percobaan. Coba lagi dalam 2 detik.");
+    }
+
+    #[test]
+    fn jeda_dipakai_bersama_oleh_aplikasi_dan_isi_otomatis() {
+        let h = Harness::new();
+        h.create();
+        h.save_sample("Bank");
+        h.service.lock().unwrap();
+
+        for _ in 0..3 {
+            expect_err(h.service.unlock(WRONG_MASTER), "INVALID_CREDENTIALS");
+        }
+        assert!(h.dir.join(THROTTLE_FILE).exists());
+        assert_eq!(
+            AutofillControl::unlock(h.autofill.as_ref(), &h.dir, MASTER, "", 0),
+            Err(AutofillError::TooManyAttempts(2))
+        );
+
+        h.clock.set(2_000);
+        AutofillControl::unlock(h.autofill.as_ref(), &h.dir, MASTER, "", 2_000).unwrap();
+        assert!(!h.dir.join(THROTTLE_FILE).exists());
+        AutofillControl::cancel_active(h.autofill.as_ref());
+
+        for _ in 0..3 {
+            assert_eq!(
+                AutofillControl::unlock(h.autofill.as_ref(), &h.dir, WRONG_MASTER, "", 2_000),
+                Err(AutofillError::InvalidCredentials)
+            );
+        }
+        let error = expect_err(h.service.unlock(MASTER), "TOO_MANY_ATTEMPTS");
+        assert_eq!(error.retry_after_seconds, Some(2));
+
+        h.clock.set(4_000);
+        h.service.unlock(MASTER).unwrap();
+        assert!(!h.dir.join(THROTTLE_FILE).exists());
+    }
+
+    #[test]
+    fn jeda_bertahan_untuk_service_dan_isi_otomatis_baru() {
+        let h = Harness::new();
+        h.create();
+        h.save_sample("Bank");
+        h.service.lock().unwrap();
+
+        for _ in 0..3 {
+            expect_err(h.service.unlock(WRONG_MASTER), "INVALID_CREDENTIALS");
+        }
+        let service_baru = h.service_lain();
+        let error = expect_err(service_baru.unlock(MASTER), "TOO_MANY_ATTEMPTS");
+        assert_eq!(error.retry_after_seconds, Some(2));
+
+        let isi_otomatis_baru = AutofillSession::new();
+        assert_eq!(
+            isi_otomatis_baru.unlock(&h.dir, MASTER, "", 0),
+            Err(AutofillError::TooManyAttempts(2))
+        );
+
+        h.clock.set(2_000);
+        service_baru.unlock(MASTER).unwrap();
+        assert!(!h.dir.join(THROTTLE_FILE).exists());
+        service_baru.lock().unwrap();
+
+        for _ in 0..3 {
+            assert_eq!(
+                isi_otomatis_baru.unlock(&h.dir, WRONG_MASTER, "", 2_000),
+                Err(AutofillError::InvalidCredentials)
+            );
+        }
+        assert!(h.dir.join(THROTTLE_FILE).exists());
+        let service_lagi = h.service_lain();
+        let error = expect_err(service_lagi.unlock(MASTER), "TOO_MANY_ATTEMPTS");
+        assert_eq!(error.retry_after_seconds, Some(2));
+    }
+
+    #[test]
+    fn berkas_jeda_rusak_tidak_menghalangi_unlock() {
+        let h = Harness::new();
+        h.create();
+        h.service.lock().unwrap();
+        fs::write(h.dir.join(THROTTLE_FILE), b"rusak").unwrap();
+
+        h.service.unlock(MASTER).unwrap();
+        h.service.lock().unwrap();
+        fs::write(
+            h.dir.join(THROTTLE_FILE),
+            r#"{"version":2,"throttle":{"failedAttempts":9,"throttleUntilMs":9999999999999}}"#,
+        )
+        .unwrap();
+        h.service.unlock(MASTER).unwrap();
     }
 
     #[test]

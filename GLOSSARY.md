@@ -81,7 +81,7 @@ Izin 60 detik tetap untuk satu **Entri** setelah verifikasi sidik jari atau **Ka
 _Avoid_: Grace period, sesi biometrik
 
 **Jeda setelah salah**:
-Jeda wajib setelah **Kata sandi induk** salah tiga kali berturut-turut: 2, 4, 8, 16, lalu 30 detik. Hitungan ada di memori dan hilang bila proses mati; sukses mereset. Berlaku untuk buka brankas, verifikasi, ganti kata sandi, ekspor, uji/pulihkan cadangan, dan impor. Di kode: `TOO_MANY_ATTEMPTS`.
+Jeda wajib setelah **Kata sandi induk** salah tiga kali berturut-turut: 2, 4, 8, 16, lalu 30 detik. Hitungan disimpan di `throttle.json` di folder data aplikasi, dipakai bersama aplikasi dan **Isi otomatis**, dan tetap ada setelah proses mati; sukses mereset. Berlaku untuk buka brankas, verifikasi, ganti kata sandi, ekspor, uji/pulihkan cadangan, dan impor. Di kode: `TOO_MANY_ATTEMPTS`.
 _Avoid_: Rate limit, throttle, banned
 
 **Buka dengan sidik jari**:

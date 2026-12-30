@@ -15,13 +15,13 @@ Yang sudah berjalan:
 - Buku periksa brankas menampilkan jumlah semua entri serta daftar entri Login dengan kata sandi lemah, dipakai ulang, basi (lebih dari 180 hari), atau tanpa 2FA.
 - Buka situs membuka URL `http` atau `https` entri Login di browser perangkat.
 - Nama pengguna bisa disalin tanpa verifikasi. Penyalinan field rahasia (kata sandi, catatan, field Kartu) dilakukan di Rust, dan papan klip dibersihkan setelah 20 detik.
-- Ganti kata sandi induk, kunci otomatis setelah diam 2 menit atau 30 detik di latar belakang, dan jeda 2–30 detik setelah tiga kali salah kata sandi induk.
+- Ganti kata sandi induk, kunci otomatis setelah diam 2 menit atau 30 detik di latar belakang, dan jeda 2–30 detik setelah tiga kali salah kata sandi induk. Jeda berlaku sama untuk aplikasi dan isi otomatis, serta tetap ada setelah aplikasi ditutup.
 - Cadangan terenkripsi bisa diekspor, diuji tanpa mengubah brankas, dipulihkan dengan mode ganti (dari layar kunci atau Pengaturan) atau gabung (hanya di Pengaturan). Pengingat cadangan muncul setelah 30 hari sejak ekspor terakhir, atau 7 hari sejak entri tertua bila belum pernah ekspor, dan bisa ditunda 7 hari.
 - Impor entri Login dari CSV atau Bitwarden JSON tanpa enkripsi, maksimal 4 MiB dan 2.000 baris atau item. Entri lama tidak ditimpa dan duplikat dilewati.
 - Isi otomatis Android 8+ (API 26+) untuk entri Login lewat layanan Autofill sistem. Butuh kata sandi induk, tanpa sidik jari.
 - Generator kata sandi acak dan frasa sandi EFF berjalan di Rust.
 - Bahasa Indonesia dan Inggris, tema Malam dan Fajar, serta buka dengan sidik jari.
-- Tanpa database. Satu berkas `vault.json` terenkripsi, ditulis atomik dengan cadangan terenkripsi `vault.bak.json`.
+- Tanpa database. Isi brankas ada di `vault.json` terenkripsi, ditulis atomik dengan cadangan terenkripsi `vault.bak.json`. Status jeda disimpan di `throttle.json` dan hanya berisi hitungan serta waktu, tanpa data rahasia.
 
 ## Prasyarat
 
@@ -115,7 +115,7 @@ Jalankan di emulator API 24 atau perangkat fisik:
 - Buka situs dari detail Login: URL `http`/`https` terbuka di browser, URL tanpa skema ditambah `https://`, skema lain ditolak, dan tombol tidak muncul di Kartu atau Catatan.
 - Ekspor cadangan, uji cadangan dengan sandi benar dan salah, pulihkan mode ganti dari layar kunci dan Pengaturan, gabung dari Pengaturan, lalu coba pengingat cadangan dan tombol tunda.
 - Impor CSV dan Bitwarden JSON: pratinjau menampilkan jumlah, sandi induk diminta, impor tidak menimpa entri lama, duplikat dilewati, dan batal tidak menambah apa pun.
-- Isi otomatis (perangkat atau emulator API 26+): aktifkan layanan Kuroveil di pengaturan isi otomatis Android, buka formulir login aplikasi lain, pilih entri, dan pastikan nama pengguna serta kata sandi terisi. Coba sandi induk salah untuk melihat jeda, lalu batal. Di API 24–25 pastikan status tidak tersedia dan aplikasi tetap berjalan.
+- Isi otomatis (perangkat atau emulator API 26+): aktifkan layanan Kuroveil di pengaturan isi otomatis Android, buka formulir login aplikasi lain, pilih entri, dan pastikan nama pengguna serta kata sandi terisi. Coba sandi induk salah untuk melihat jeda, lalu batal, dan pastikan jeda yang sama menahan buka brankas di aplikasi. Di API 24–25 pastikan status tidak tersedia dan aplikasi tetap berjalan.
 - Ganti bahasa ke English lalu buka pemilih berkas, Buku periksa, dan activity isi otomatis: teks mengikuti bahasa aplikasi.
 - Ganti kata sandi induk: brankas terbuka dengan sandi baru, cadangan lama tetap bisa dipulihkan dengan sandi lama, dan sesi isi otomatis yang aktif dibatalkan.
 - Biarkan aplikasi di latar 30 detik sampai terkunci, lalu buka lagi dengan sidik jari.
@@ -128,7 +128,7 @@ Jalankan di emulator API 24 atau perangkat fisik:
 - Plugin biometrik memakai satu alias Keystore statis `tauri-plugin-biometric-key` untuk seluruh aplikasi. Enrollment baru atau kunci yang diinvalidasi membuat buka dengan sidik jari gagal; brankas tetap utuh dan bisa dibuka dengan kata sandi induk.
 - Pembersihan papan klip saat aplikasi di latar bersifat upaya terbaik di Android 10+ dan diulang saat aplikasi kembali ke depan.
 - Tidak ada pemulihan kata sandi induk. Bila kata sandi induk lupa dan biometrik tidak bisa dipakai, brankas tidak bisa dibuka.
-- Isi otomatis hanya untuk Android 8+ (API 26+), hanya entri Login, dan tanpa sidik jari. Deteksi bergantung pada hint atau inputType formulir tujuan; kolom yang tidak lazim bisa tidak terdeteksi. Activity isi otomatis memakai palet gelap tetap dan bahasa aplikasi, belum mengikuti tema aktif. Hitungan jeda salah sandi hilang bila proses dimatikan OS.
+- Isi otomatis hanya untuk Android 8+ (API 26+), hanya entri Login, dan tanpa sidik jari. Deteksi bergantung pada hint atau inputType formulir tujuan; kolom yang tidak lazim bisa tidak terdeteksi. Activity isi otomatis memakai palet gelap tetap dan bahasa aplikasi, belum mengikuti tema aktif.
 - Buka situs hanya mengizinkan `http` dan `https`, tanpa WebView.
 - Impor hanya menerima CSV berpemisah koma dan Bitwarden JSON tanpa enkripsi, maksimal 4 MiB dan 2.000 baris atau item. Folder menjadi satu tag, Bitwarden hanya mengambil URI pertama, nilai 2FA tidak valid dilewati. Kandidat impor berada di memori sampai diterapkan, dibatalkan, atau brankas terkunci.
 - Gabung memakai `updatedAt` dari jam perangkat; pengaturan tidak ikut digabung. Pengingat cadangan memakai jam perangkat dan preferensi lokal yang tidak terenkripsi, jadi hilang bila data aplikasi dihapus.

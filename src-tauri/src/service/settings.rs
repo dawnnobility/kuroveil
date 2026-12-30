@@ -5,6 +5,7 @@ use vault_core::model::VaultSettings;
 use super::VaultService;
 use crate::error::CommandError;
 use crate::storage::save_envelope_everywhere;
+use crate::throttle::with_unlock_throttle;
 
 impl VaultService {
     pub fn health_report(&self) -> Result<HealthReport, CommandError> {
@@ -43,13 +44,22 @@ impl VaultService {
         let now = self.clock.now_ms();
         let mut session = self.lock_session();
         self.enforce(&mut session, now);
-        let wrapped = session
-            .change_master_password(current_password, new_password, cost, now, &mut OsRandom)
-            .map_err(CommandError::from_vault)?;
+        let wrapped = with_unlock_throttle(&self.dir, |throttle| {
+            session.change_master_password(
+                current_password,
+                new_password,
+                cost,
+                now,
+                &mut OsRandom,
+                throttle,
+            )
+        })
+        .map_err(CommandError::from_vault)?;
         save_envelope_everywhere(&self.dir, &wrapped).map_err(CommandError::from_vault)?;
         session
             .commit_master_password(wrapped, now)
             .map_err(CommandError::from_vault)?;
+        with_unlock_throttle(&self.dir, |throttle| throttle.reset());
         self.autofill.cancel_active();
         Ok(())
     }

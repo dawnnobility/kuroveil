@@ -5,8 +5,9 @@ use serde::Serialize;
 use vault_core::autofill_candidates;
 use vault_core::key::{OsRandom, random_hex};
 use vault_core::model::{Entry, EntryKind};
-use vault_core::throttle::UnlockThrottle;
 use zeroize::{Zeroize, ZeroizeOnDrop};
+
+use crate::throttle::with_unlock_throttle;
 
 const AUTOFILL_TTL_MS: u64 = 60_000;
 
@@ -84,7 +85,6 @@ struct ActiveSession {
 #[derive(Default)]
 struct State {
     active: Option<ActiveSession>,
-    throttle: UnlockThrottle,
 }
 
 #[derive(Default)]
@@ -105,22 +105,25 @@ impl AutofillSession {
         now_ms: u64,
     ) -> Result<AutofillUnlockOk, AutofillError> {
         let mut state = self.lock_state();
-        if let Some(seconds) = state.throttle.remaining_seconds(now_ms) {
-            return Err(AutofillError::TooManyAttempts(seconds));
-        }
-
-        let candidates = crate::storage::load_candidates(dir);
-        if candidates.is_empty() {
-            return Err(AutofillError::StorageFailed);
-        }
-
-        let vault = match crate::storage::unlock_candidate(&candidates, password) {
-            Ok((_, vault, _key)) => vault,
-            Err(_) => {
-                state.throttle.register_failure(now_ms);
-                return Err(AutofillError::InvalidCredentials);
+        let vault = with_unlock_throttle(dir, |throttle| {
+            if let Some(seconds) = throttle.remaining_seconds(now_ms) {
+                return Err(AutofillError::TooManyAttempts(seconds));
             }
-        };
+            let candidates = crate::storage::load_candidates(dir);
+            if candidates.is_empty() {
+                return Err(AutofillError::StorageFailed);
+            }
+            match crate::storage::unlock_candidate(&candidates, password) {
+                Ok((_, vault, _key)) => {
+                    throttle.reset();
+                    Ok(vault)
+                }
+                Err(_) => {
+                    throttle.register_failure(now_ms);
+                    Err(AutofillError::InvalidCredentials)
+                }
+            }
+        })?;
 
         let (matched, site_mismatch) = autofill_candidates(&vault.entries, web_domain);
         let entries_meta = matched
@@ -144,7 +147,6 @@ impl AutofillSession {
             expires_at_ms: now_ms.saturating_add(AUTOFILL_TTL_MS),
             entries: stored,
         });
-        state.throttle.reset();
 
         Ok(AutofillUnlockOk {
             token,

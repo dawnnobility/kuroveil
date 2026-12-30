@@ -1,6 +1,10 @@
-use crate::constants::{THROTTLE_FREE_ATTEMPTS, THROTTLE_MAX_DELAY_MS};
+use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Default)]
+use crate::constants::{THROTTLE_FREE_ATTEMPTS, THROTTLE_MAX_DELAY_MS};
+use crate::error::VaultError;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct UnlockThrottle {
     failed_attempts: u32,
     throttle_until_ms: u64,
@@ -9,6 +13,13 @@ pub struct UnlockThrottle {
 impl UnlockThrottle {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn check(&self, now_ms: u64) -> Result<(), VaultError> {
+        match self.remaining_seconds(now_ms) {
+            Some(seconds) => Err(VaultError::TooManyAttempts(seconds)),
+            None => Ok(()),
+        }
     }
 
     pub fn remaining_seconds(&self, now_ms: u64) -> Option<u64> {
@@ -37,6 +48,8 @@ impl UnlockThrottle {
 
 #[cfg(test)]
 mod tests {
+    use crate::error::VaultError;
+
     use super::UnlockThrottle;
 
     #[test]
@@ -57,5 +70,20 @@ mod tests {
         throttle.reset();
         throttle.register_failure(now);
         assert_eq!(throttle.remaining_seconds(now), None);
+    }
+
+    #[test]
+    fn check_mengembalikan_galat_jeda_dan_bisa_diserialisasi() {
+        let mut throttle = UnlockThrottle::new();
+        assert_eq!(throttle.check(0), Ok(()));
+        for _ in 0..3 {
+            throttle.register_failure(0);
+        }
+        assert_eq!(throttle.check(500), Err(VaultError::TooManyAttempts(2)));
+        assert_eq!(throttle.check(2_000), Ok(()));
+
+        let json = serde_json::to_string(&throttle).unwrap();
+        let loaded: UnlockThrottle = serde_json::from_str(&json).unwrap();
+        assert_eq!(loaded, throttle);
     }
 }

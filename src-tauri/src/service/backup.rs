@@ -6,15 +6,17 @@ use crate::error::CommandError;
 use crate::storage::{
     parse_backup_envelope, remove_biometric, save_envelope, save_envelope_everywhere,
 };
+use crate::throttle::with_unlock_throttle;
 
 impl VaultService {
     pub fn export_backup(&self, master_password: &str) -> Result<String, CommandError> {
         let now = self.clock.now_ms();
         let mut session = self.lock_session();
         self.enforce(&mut session, now);
-        session
-            .verify_master_password(master_password, now)
-            .map_err(CommandError::from_vault)?;
+        with_unlock_throttle(&self.dir, |throttle| {
+            session.verify_master_password(master_password, now, throttle)
+        })
+        .map_err(CommandError::from_vault)?;
         session
             .current_envelope_json()
             .map_err(CommandError::from_vault)
@@ -33,18 +35,20 @@ impl VaultService {
         }
         let envelope =
             parse_backup_envelope(backup_json).map_err(CommandError::from_vault)?;
-        session
-            .check_unlock_throttle(now)
-            .map_err(CommandError::from_vault)?;
-        let (vault, dek, schema) = match envelope.unlock_with_schema(master_password) {
-            Ok(unlocked) => unlocked,
-            Err(_) => {
-                session.register_unlock_failure(now);
-                return Err(CommandError::from_vault(VaultError::InvalidCredentials));
-            }
-        };
-        drop(dek);
-        session.reset_unlock_failures();
+        let (vault, schema) = with_unlock_throttle(&self.dir, |throttle| {
+            throttle.check(now)?;
+            let (vault, dek, schema) = match envelope.unlock_with_schema(master_password) {
+                Ok(unlocked) => unlocked,
+                Err(_) => {
+                    throttle.register_failure(now);
+                    return Err(VaultError::InvalidCredentials);
+                }
+            };
+            drop(dek);
+            throttle.reset();
+            Ok((vault, schema))
+        })
+        .map_err(CommandError::from_vault)?;
         session.touch(now);
         let same_vault = session.vault_id() == Some(envelope.vault_id.as_str());
         Ok(BackupCheck {
@@ -76,17 +80,20 @@ impl VaultService {
         let now = self.clock.now_ms();
         let mut session = self.lock_session();
         self.enforce(&mut session, now);
-        session
-            .check_unlock_throttle(now)
-            .map_err(CommandError::from_vault)?;
-        let (vault, dek, _schema) = match envelope.unlock_with_schema(master_password) {
-            Ok(unlocked) => unlocked,
-            Err(_) => {
-                session.register_unlock_failure(now);
-                return Err(CommandError::from_vault(VaultError::InvalidCredentials));
+        let (vault, dek) = with_unlock_throttle(&self.dir, |throttle| {
+            throttle.check(now)?;
+            match envelope.unlock_with_schema(master_password) {
+                Ok((vault, dek, _schema)) => {
+                    throttle.reset();
+                    Ok((vault, dek))
+                }
+                Err(_) => {
+                    throttle.register_failure(now);
+                    Err(VaultError::InvalidCredentials)
+                }
             }
-        };
-        session.reset_unlock_failures();
+        })
+        .map_err(CommandError::from_vault)?;
         save_envelope_everywhere(&self.dir, &envelope).map_err(CommandError::from_vault)?;
         remove_biometric(&self.dir);
         let clipboard_lease_was_active = session.install_restored(&envelope, dek, vault, now);
@@ -112,18 +119,20 @@ impl VaultService {
         }
         let envelope =
             parse_backup_envelope(backup_json).map_err(CommandError::from_vault)?;
-        session
-            .check_unlock_throttle(now)
-            .map_err(CommandError::from_vault)?;
-        let (backup_vault, dek, _schema) = match envelope.unlock_with_schema(master_password) {
-            Ok(unlocked) => unlocked,
-            Err(_) => {
-                session.register_unlock_failure(now);
-                return Err(CommandError::from_vault(VaultError::InvalidCredentials));
-            }
-        };
-        drop(dek);
-        session.reset_unlock_failures();
+        let backup_vault = with_unlock_throttle(&self.dir, |throttle| {
+            throttle.check(now)?;
+            let (backup_vault, dek, _schema) = match envelope.unlock_with_schema(master_password) {
+                Ok(unlocked) => unlocked,
+                Err(_) => {
+                    throttle.register_failure(now);
+                    return Err(VaultError::InvalidCredentials);
+                }
+            };
+            drop(dek);
+            throttle.reset();
+            Ok(backup_vault)
+        })
+        .map_err(CommandError::from_vault)?;
         let (merged, outcome) = session
             .merged_vault(&backup_vault, now)
             .map_err(CommandError::from_vault)?;

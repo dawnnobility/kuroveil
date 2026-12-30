@@ -10,6 +10,7 @@ use crate::storage::{
     BiometricRecord, EnvelopeSource, load_candidates, read_biometric, remove_biometric,
     restore_primary, save_envelope, unlock_candidate, vault_exists, write_biometric,
 };
+use crate::throttle::with_unlock_throttle;
 
 impl VaultService {
     pub fn status(&self) -> StatusView {
@@ -42,6 +43,7 @@ impl VaultService {
             let _ = session.lock(now);
             return Err(CommandError::storage());
         }
+        with_unlock_throttle(&self.dir, |throttle| throttle.reset());
         Ok(self.status_view(&session))
     }
 
@@ -56,16 +58,20 @@ impl VaultService {
         }
         let now = self.clock.now_ms();
         let mut session = self.lock_session();
-        session
-            .check_unlock_throttle(now)
-            .map_err(CommandError::from_vault)?;
-        let (index, vault, dek) = match unlock_candidate(&candidates, master_password) {
-            Ok(unlocked) => unlocked,
-            Err(error) => {
-                session.register_unlock_failure(now);
-                return Err(CommandError::from_vault(error));
+        let (index, vault, dek) = with_unlock_throttle(&self.dir, |throttle| {
+            throttle.check(now)?;
+            match unlock_candidate(&candidates, master_password) {
+                Ok(unlocked) => {
+                    throttle.reset();
+                    Ok(unlocked)
+                }
+                Err(error) => {
+                    throttle.register_failure(now);
+                    Err(error)
+                }
             }
-        };
+        })
+        .map_err(CommandError::from_vault)?;
         let candidate = &candidates[index];
         let restored_from_backup = candidate.source == EnvelopeSource::Backup;
         if restored_from_backup {
@@ -97,6 +103,7 @@ impl VaultService {
                 .unlock_with_dek(&candidate.envelope, &dek, now)
                 .is_ok()
             {
+                with_unlock_throttle(&self.dir, |throttle| throttle.reset());
                 let restored_from_backup = candidate.source == EnvelopeSource::Backup;
                 if restored_from_backup {
                     let _ = restore_primary(&self.dir, &candidate.envelope);
@@ -199,9 +206,10 @@ impl VaultService {
         let now = self.clock.now_ms();
         let mut session = self.lock_session();
         self.enforce(&mut session, now);
-        session
-            .verify_master_password_and_grant(entry_id, password, now)
-            .map_err(CommandError::from_vault)
+        with_unlock_throttle(&self.dir, |throttle| {
+            session.verify_master_password_and_grant(entry_id, password, now, throttle)
+        })
+        .map_err(CommandError::from_vault)
     }
 
     pub fn ensure_unlocked(&self) -> Result<(), CommandError> {

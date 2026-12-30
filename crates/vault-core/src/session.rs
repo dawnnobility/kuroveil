@@ -43,7 +43,6 @@ pub struct Session {
     clipboard_expires_at: Option<u64>,
     background_since: Option<u64>,
     last_activity_ms: u64,
-    throttle: UnlockThrottle,
 }
 
 impl Session {
@@ -83,22 +82,6 @@ impl Session {
         let stored_dek = Key::from_bytes(*dek.expose());
         self.install(envelope, stored_dek, vault, now_ms);
         Ok(())
-    }
-
-    /// Menolak percobaan baru selama jeda setelah salah berulang masih berjalan.
-    pub fn check_unlock_throttle(&self, now_ms: u64) -> Result<(), VaultError> {
-        match self.throttle.remaining_seconds(now_ms) {
-            Some(seconds) => Err(VaultError::TooManyAttempts(seconds)),
-            None => Ok(()),
-        }
-    }
-
-    pub fn register_unlock_failure(&mut self, now_ms: u64) {
-        self.throttle.register_failure(now_ms);
-    }
-
-    pub fn reset_unlock_failures(&mut self) {
-        self.throttle.reset();
     }
 
     pub fn lock(&mut self, _now_ms: u64) -> bool {
@@ -208,26 +191,32 @@ impl Session {
         id: &str,
         password: &str,
         now_ms: u64,
+        throttle: &mut UnlockThrottle,
     ) -> Result<(), VaultError> {
         self.require_unlocked(now_ms)?;
-        self.check_unlock_throttle(now_ms)?;
+        throttle.check(now_ms)?;
         if !self.password_matches(password)? {
-            self.register_unlock_failure(now_ms);
+            throttle.register_failure(now_ms);
             return Err(VaultError::InvalidCredentials);
         }
-        self.reset_unlock_failures();
+        throttle.reset();
         self.grant_secret(id, now_ms)
     }
 
     /// Memeriksa kata sandi induk tanpa memberi izin membuka rahasia entri.
-    pub fn verify_master_password(&mut self, password: &str, now_ms: u64) -> Result<(), VaultError> {
+    pub fn verify_master_password(
+        &mut self,
+        password: &str,
+        now_ms: u64,
+        throttle: &mut UnlockThrottle,
+    ) -> Result<(), VaultError> {
         self.require_unlocked(now_ms)?;
-        self.check_unlock_throttle(now_ms)?;
+        throttle.check(now_ms)?;
         if !self.password_matches(password)? {
-            self.register_unlock_failure(now_ms);
+            throttle.register_failure(now_ms);
             return Err(VaultError::InvalidCredentials);
         }
-        self.reset_unlock_failures();
+        throttle.reset();
         self.touch_activity(now_ms);
         Ok(())
     }
@@ -374,11 +363,12 @@ impl Session {
         cost: KdfCost,
         now_ms: u64,
         rng: &mut dyn RandomSource,
+        throttle: &mut UnlockThrottle,
     ) -> Result<Envelope, VaultError> {
         self.require_unlocked(now_ms)?;
-        self.check_unlock_throttle(now_ms)?;
+        throttle.check(now_ms)?;
         if !self.password_matches(current_password)? {
-            self.register_unlock_failure(now_ms);
+            throttle.register_failure(now_ms);
             return Err(VaultError::InvalidCredentials);
         }
         let wrapped = {
@@ -397,7 +387,6 @@ impl Session {
     ) -> Result<(), VaultError> {
         self.require_unlocked(now_ms)?;
         self.envelope = Some(envelope);
-        self.reset_unlock_failures();
         self.touch_activity(now_ms);
         Ok(())
     }
@@ -618,7 +607,6 @@ impl Session {
         self.clipboard_expires_at = None;
         self.background_since = None;
         self.last_activity_ms = now_ms;
-        self.throttle.reset();
     }
 
     fn require_unlocked(&mut self, now_ms: u64) -> Result<(), VaultError> {
@@ -699,6 +687,7 @@ mod tests {
         CardFields, Entry, EntryFilter, EntryInput, EntryKind, EntryMeta, EntrySort,
         PasswordHistoryItem, SecretField, TotpChange, Vault, VaultSettings,
     };
+    use crate::throttle::UnlockThrottle;
 
     const MASTER: &str = "frasa induk yang benar";
     const WRONG_MASTER: &str = "frasa induk yang salah";
@@ -893,6 +882,7 @@ mod tests {
         let empty = Vault::empty();
         let envelope = envelope_with_entries();
         let mut rng = FakeRng::zeros();
+        let mut throttle = UnlockThrottle::new();
 
         assert!(!session.is_unlocked());
         assert_eq!(session.vault_id(), None);
@@ -900,7 +890,7 @@ mod tests {
         assert_eq!(session.search_entries("bank", EntryFilter::All, EntrySort::TitleAsc, 0), Err(VaultError::Locked));
         assert_eq!(session.grant_secret("a", 0), Err(VaultError::Locked));
         assert_eq!(
-            session.verify_master_password_and_grant("a", MASTER, 0),
+            session.verify_master_password_and_grant("a", MASTER, 0, &mut throttle),
             Err(VaultError::Locked)
         );
         assert!(matches!(
@@ -1179,12 +1169,13 @@ mod tests {
     #[test]
     fn verifikasi_kata_sandi_induk_salah_ditolak_tanpa_izin() {
         let mut session = unlocked_session(0);
+        let mut throttle = UnlockThrottle::new();
         assert_eq!(
-            session.verify_master_password_and_grant("a", WRONG_MASTER, 1_000),
+            session.verify_master_password_and_grant("a", WRONG_MASTER, 1_000, &mut throttle),
             Err(VaultError::InvalidCredentials)
         );
         assert_eq!(
-            session.verify_master_password_and_grant("tidak-ada", WRONG_MASTER, 1_000),
+            session.verify_master_password_and_grant("tidak-ada", WRONG_MASTER, 1_000, &mut throttle),
             Err(VaultError::InvalidCredentials)
         );
         assert!(matches!(
@@ -1202,8 +1193,9 @@ mod tests {
     #[test]
     fn verifikasi_kata_sandi_induk_benar_memberi_izin_60_detik() {
         let mut session = unlocked_session(0);
+        let mut throttle = UnlockThrottle::new();
         assert_eq!(
-            session.verify_master_password_and_grant("tidak-ada", MASTER, 1_000),
+            session.verify_master_password_and_grant("tidak-ada", MASTER, 1_000, &mut throttle),
             Err(VaultError::EntryNotFound)
         );
         assert!(matches!(
@@ -1212,7 +1204,7 @@ mod tests {
         ));
 
         session
-            .verify_master_password_and_grant("a", MASTER, 3_000)
+            .verify_master_password_and_grant("a", MASTER, 3_000, &mut throttle)
             .unwrap();
         assert_eq!(
             session.reveal_secret("a", SecretField::Password, 62_999).unwrap().expose_secret(),

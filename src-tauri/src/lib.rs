@@ -11,6 +11,7 @@ mod native_text;
 pub mod service;
 pub mod storage;
 pub mod system;
+mod throttle;
 
 use std::sync::Arc;
 use std::time::Duration;
