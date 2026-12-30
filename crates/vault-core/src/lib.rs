@@ -15,6 +15,7 @@ pub mod model;
 pub mod otpauth;
 pub mod search;
 pub mod session;
+pub mod throttle;
 pub mod totp;
 pub mod url;
 mod validation;

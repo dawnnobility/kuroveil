@@ -3,9 +3,9 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use serde::Serialize;
 use vault_core::autofill_candidates;
-use vault_core::constants::{THROTTLE_FREE_ATTEMPTS, THROTTLE_MAX_DELAY_MS};
 use vault_core::key::{OsRandom, random_hex};
 use vault_core::model::{Entry, EntryKind};
+use vault_core::throttle::UnlockThrottle;
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
 const AUTOFILL_TTL_MS: u64 = 60_000;
@@ -84,8 +84,7 @@ struct ActiveSession {
 #[derive(Default)]
 struct State {
     active: Option<ActiveSession>,
-    failed_attempts: u32,
-    throttle_until_ms: u64,
+    throttle: UnlockThrottle,
 }
 
 #[derive(Default)]
@@ -106,7 +105,9 @@ impl AutofillSession {
         now_ms: u64,
     ) -> Result<AutofillUnlockOk, AutofillError> {
         let mut state = self.lock_state();
-        check_throttle(&state, now_ms)?;
+        if let Some(seconds) = state.throttle.remaining_seconds(now_ms) {
+            return Err(AutofillError::TooManyAttempts(seconds));
+        }
 
         let candidates = crate::storage::load_candidates(dir);
         if candidates.is_empty() {
@@ -121,7 +122,7 @@ impl AutofillSession {
             }
         }
         let Some(vault) = unlocked_vault else {
-            register_failure(&mut state, now_ms);
+            state.throttle.register_failure(now_ms);
             return Err(AutofillError::InvalidCredentials);
         };
 
@@ -147,8 +148,7 @@ impl AutofillSession {
             expires_at_ms: now_ms.saturating_add(AUTOFILL_TTL_MS),
             entries: stored,
         });
-        state.failed_attempts = 0;
-        state.throttle_until_ms = 0;
+        state.throttle.reset();
 
         Ok(AutofillUnlockOk {
             token,
@@ -235,24 +235,6 @@ impl AutofillControl for AutofillSession {
 
     fn cancel_active(&self) {
         AutofillSession::cancel_active(self);
-    }
-}
-
-fn check_throttle(state: &State, now_ms: u64) -> Result<(), AutofillError> {
-    if now_ms < state.throttle_until_ms {
-        let remaining_ms = state.throttle_until_ms - now_ms;
-        let seconds = remaining_ms.div_ceil(1000).max(1);
-        return Err(AutofillError::TooManyAttempts(seconds));
-    }
-    Ok(())
-}
-
-fn register_failure(state: &mut State, now_ms: u64) {
-    state.failed_attempts = state.failed_attempts.saturating_add(1);
-    if state.failed_attempts >= THROTTLE_FREE_ATTEMPTS {
-        let exponent = (state.failed_attempts - THROTTLE_FREE_ATTEMPTS).min(5);
-        let delay_ms = (2000u64 << exponent).min(THROTTLE_MAX_DELAY_MS);
-        state.throttle_until_ms = now_ms.saturating_add(delay_ms);
     }
 }
 

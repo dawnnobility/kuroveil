@@ -2,9 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use secrecy::SecretString;
 
-use crate::constants::{
-    CLIPBOARD_CLEAR_MS, REVEAL_GRACE_MS, THROTTLE_FREE_ATTEMPTS, THROTTLE_MAX_DELAY_MS,
-};
+use crate::constants::{CLIPBOARD_CLEAR_MS, REVEAL_GRACE_MS};
 use crate::crypto::{KdfCost, derive_kek, unwrap_key};
 use crate::envelope::Envelope;
 use crate::error::VaultError;
@@ -17,6 +15,7 @@ use crate::model::{
     SecretField, Vault, VaultSettings,
 };
 use crate::search::search_meta;
+use crate::throttle::UnlockThrottle;
 use crate::totp::generate_code;
 use crate::url::normalize_open_url;
 
@@ -44,8 +43,7 @@ pub struct Session {
     clipboard_expires_at: Option<u64>,
     background_since: Option<u64>,
     last_activity_ms: u64,
-    failed_attempts: u32,
-    throttle_until_ms: u64,
+    throttle: UnlockThrottle,
 }
 
 impl Session {
@@ -88,26 +86,18 @@ impl Session {
 
     /// Menolak percobaan baru selama jeda setelah salah berulang masih berjalan.
     pub fn check_unlock_throttle(&self, now_ms: u64) -> Result<(), VaultError> {
-        if now_ms < self.throttle_until_ms {
-            let remaining_ms = self.throttle_until_ms - now_ms;
-            let seconds = remaining_ms.div_ceil(1000).max(1);
-            return Err(VaultError::TooManyAttempts(seconds));
+        match self.throttle.remaining_seconds(now_ms) {
+            Some(seconds) => Err(VaultError::TooManyAttempts(seconds)),
+            None => Ok(()),
         }
-        Ok(())
     }
 
     pub fn register_unlock_failure(&mut self, now_ms: u64) {
-        self.failed_attempts = self.failed_attempts.saturating_add(1);
-        if self.failed_attempts >= THROTTLE_FREE_ATTEMPTS {
-            let exponent = (self.failed_attempts - THROTTLE_FREE_ATTEMPTS).min(5);
-            let delay_ms = (2000u64 << exponent).min(THROTTLE_MAX_DELAY_MS);
-            self.throttle_until_ms = now_ms.saturating_add(delay_ms);
-        }
+        self.throttle.register_failure(now_ms);
     }
 
     pub fn reset_unlock_failures(&mut self) {
-        self.failed_attempts = 0;
-        self.throttle_until_ms = 0;
+        self.throttle.reset();
     }
 
     pub fn lock(&mut self, _now_ms: u64) -> bool {
@@ -656,8 +646,7 @@ impl Session {
         self.clipboard_expires_at = None;
         self.background_since = None;
         self.last_activity_ms = now_ms;
-        self.failed_attempts = 0;
-        self.throttle_until_ms = 0;
+        self.throttle.reset();
     }
 
     fn require_unlocked(&mut self, now_ms: u64) -> Result<(), VaultError> {
