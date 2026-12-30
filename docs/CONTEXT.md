@@ -21,7 +21,7 @@ Isi `superpowers/` disimpan lokal dan tidak ikut repo.
 Aktif:
 
 - `superpowers/specs/2026-12-30-kuroveil-web-design.md` — design doc fase web, WASM, dan sinkronisasi Cloudflare (`approved`)
-- `superpowers/plans/2026-12-30-kuroveil-web-w1.md` — rencana W1: inti bersama dan web lokal (`review`)
+- `superpowers/plans/2026-12-30-kuroveil-web-w1.md` — rencana W1: inti bersama dan web lokal (`approved`)
 - `superpowers/plans/2026-12-30-kuroveil-web-w2.md` — rencana W2: model sinkronisasi dan Cloudflare (`review`)
 - `superpowers/plans/2026-12-30-kuroveil-web-w3.md` — rencana W3: pengerasan, rilis, dan verifikasi produksi (`review`)
 - `superpowers/specs/2026-12-29-kuroveil-alur-harian-design.md` — design doc fase alur harian, isi brankas, dan cadangan (`approved`)
