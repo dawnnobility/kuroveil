@@ -16,11 +16,9 @@ import {
   Link2,
   LoaderCircle,
   RefreshCw,
-  ShieldCheck,
   SquarePen,
   Star,
   StickyNote,
-  Tag,
   UserRound,
   Wand2,
   X,
@@ -33,8 +31,6 @@ import {
   DEFAULT_TOTP_DIGITS,
   TAG_MAX_CHARS,
   TAG_MAX_COUNT,
-  TOTP_ALGORITHMS,
-  TOTP_DIGITS,
   TOTP_PERIOD_SECONDS,
 } from "../lib/constants";
 import { translate } from "../lib/i18n";
@@ -67,6 +63,15 @@ import { useMotionReduced } from "../store/usePrefs";
 import { useVault } from "../store/useVault";
 import { GeneratorPanel } from "./GeneratorPanel";
 import { VerifySheet } from "./VerifySheet";
+import { CardFields as CardFieldsSection } from "./entry-form/CardFields";
+import {
+  describedBy,
+  FieldError,
+  invalidAttr,
+  type FieldName,
+} from "./entry-form/fieldErrors";
+import { TagEditor } from "./entry-form/TagEditor";
+import { TotpFields, type TotpChoice } from "./entry-form/TotpFields";
 
 const SHEET_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
 const PASSWORD_LOAD_CANCELLED =
@@ -77,8 +82,6 @@ const HIDDEN_LOAD_CANCELLED =
   "Aplikasi tersembunyi. Muat ulang kata sandi dan catatan entri.";
 const CONTROL_CHAR = /[\u0000-\u001F\u007F-\u009F]/;
 const ENTRY_KINDS: EntryKind[] = ["login", "card", "note"];
-
-type FieldName = keyof EntryFieldErrors;
 
 const FIELD_ORDER: FieldName[] = [
   "title",
@@ -92,19 +95,6 @@ const FIELD_ORDER: FieldName[] = [
   "notes",
   "tags",
 ];
-
-const ERROR_IDS: Record<FieldName, string> = {
-  title: "galat-judul",
-  username: "galat-username",
-  password: "galat-password",
-  url: "galat-url",
-  cardHolder: "galat-card-holder",
-  cardNumber: "galat-card-number",
-  cardExpiry: "galat-card-expiry",
-  cardSecurityCode: "galat-card-security",
-  notes: "galat-notes",
-  tags: "galat-tags",
-};
 
 function emptyCard(): CardFields {
   return { holder: "", number: "", expiry: "", securityCode: "" };
@@ -184,10 +174,6 @@ export function buildEntryInput(values: BuildEntryInputParams): EntryInput {
   };
 }
 
-type TotpChoice = "keep" | "remove" | "set";
-
-const TOTP_CHOICES: TotpChoice[] = ["keep", "set", "remove"];
-
 export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
   const { language, t } = useI18n();
   const reducedMotion = useMotionReduced();
@@ -232,16 +218,7 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
   const passwordFieldId = useId();
   const urlFieldId = useId();
   const notesFieldId = useId();
-  const cardHolderId = useId();
-  const cardNumberId = useId();
-  const cardExpiryId = useId();
-  const cardSecurityId = useId();
-  const tagInputId = useId();
-  const totpSecretId = useId();
-  const totpAlgorithmId = useId();
-  const totpDigitsId = useId();
   const dialogTitleId = useId();
-  const totpErrorId = "galat-totp";
 
   const titleRef = useRef<HTMLInputElement>(null);
   const usernameRef = useRef<HTMLInputElement>(null);
@@ -840,14 +817,6 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
     await runSave(input, generationRef.current);
   }
 
-  function errorId(field: FieldName) {
-    return errors[field] ? ERROR_IDS[field] : undefined;
-  }
-
-  function invalid(field: FieldName) {
-    return errors[field] ? "true" : undefined;
-  }
-
   const initial = reducedMotion ? { opacity: 0 } : { opacity: 0, y: 24 };
   const animate = reducedMotion ? { opacity: 1 } : { opacity: 1, y: 0 };
   const transition = reducedMotion
@@ -857,24 +826,10 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
   const strength =
     password === "" ? null : passwordStrength(password, language);
 
-  const fieldError = (field: FieldName) =>
-    errors[field] ? (
-      <p
-        role="alert"
-        id={ERROR_IDS[field]}
-        className="flex items-start gap-2 text-sm text-kv-alert"
-      >
-        <CircleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
-        <span>{errors[field]}</span>
-      </p>
-    ) : null;
-
   const tagSuggestions = uniqueTags(allEntries).filter(
     (tag) =>
       !tags.some((existing) => existing.toLowerCase() === tag.toLowerCase()),
   );
-  const tagErrorText = errors.tags ?? tagError;
-  const tagDescribedBy = tagErrorText ? ERROR_IDS.tags : undefined;
 
   return (
     <>
@@ -1093,13 +1048,13 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
                         setTitle(event.target.value);
                         clearFieldError("title");
                       }}
-                      aria-invalid={invalid("title")}
-                      aria-describedby={errorId("title")}
+                      aria-invalid={invalidAttr("title", errors)}
+                      aria-describedby={describedBy("title", errors)}
                       autoComplete="off"
                       className="kv-input kv-input-icon"
                     />
                   </div>
-                  {fieldError("title")}
+                  <FieldError field="title" errors={errors} />
                 </div>
 
                 {kind === "login" && (
@@ -1124,13 +1079,13 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
                         setUsername(event.target.value);
                         clearFieldError("username");
                       }}
-                      aria-invalid={invalid("username")}
-                      aria-describedby={errorId("username")}
+                      aria-invalid={invalidAttr("username", errors)}
+                      aria-describedby={describedBy("username", errors)}
                       autoComplete="off"
                       className="kv-input kv-input-icon"
                     />
                   </div>
-                  {fieldError("username")}
+                  <FieldError field="username" errors={errors} />
                 </div>
 
                 <div className="flex flex-col gap-1.5">
@@ -1153,8 +1108,8 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
                         setPassword(event.target.value);
                         clearFieldError("password");
                       }}
-                      aria-invalid={invalid("password")}
-                      aria-describedby={errorId("password")}
+                      aria-invalid={invalidAttr("password", errors)}
+                      aria-describedby={describedBy("password", errors)}
                       autoComplete="off"
                       className="kv-input kv-input-icon font-mono"
                     />
@@ -1214,7 +1169,7 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
                       {t.entryForm.generator}
                     </button>
                   </div>
-                  {fieldError("password")}
+                  <FieldError field="password" errors={errors} />
                   {generatorOpen && (
                     <GeneratorPanel
                       onUse={(value) => {
@@ -1250,8 +1205,8 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
                         clearFieldError("url");
                       }}
                       placeholder={t.entryForm.urlPlaceholder}
-                      aria-invalid={invalid("url")}
-                      aria-describedby={errorId("url")}
+                      aria-invalid={invalidAttr("url", errors)}
+                      aria-describedby={describedBy("url", errors)}
                       autoComplete="url"
                       autoCapitalize="off"
                       autoCorrect="off"
@@ -1259,286 +1214,48 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
                       className="kv-input kv-input-icon font-mono"
                     />
                   </div>
-                  {fieldError("url")}
+                  <FieldError field="url" errors={errors} />
                 </div>
                   </>
                 )}
 
                 {kind === "card" && (
-                  <fieldset className="flex min-w-0 flex-col gap-2.5 rounded-[4px] border border-kv-steel bg-kv-obsidian/60 px-3 py-3">
-                    <legend className="kv-label px-1.5">
-                      {t.entryForm.cardLegend}
-                    </legend>
-                    <div className="flex flex-col gap-1.5">
-                      <label htmlFor={cardHolderId} className="kv-label">
-                        {t.entryForm.cardHolder}
-                      </label>
-                      <input
-                        ref={cardHolderRef}
-                        id={cardHolderId}
-                        data-testid="input-card-holder"
-                        type="text"
-                        value={card.holder}
-                        onChange={(event) =>
-                          updateCardField("holder", event.target.value)
-                        }
-                        aria-invalid={invalid("cardHolder")}
-                        aria-describedby={errorId("cardHolder")}
-                        autoComplete="off"
-                        className="kv-input"
-                      />
-                      {fieldError("cardHolder")}
-                    </div>
-                    <div className="flex flex-col gap-1.5">
-                      <label htmlFor={cardNumberId} className="kv-label">
-                        {t.entryForm.cardNumber}
-                      </label>
-                      <input
-                        ref={cardNumberRef}
-                        id={cardNumberId}
-                        data-testid="input-card-number"
-                        type="text"
-                        inputMode="numeric"
-                        value={card.number}
-                        onChange={(event) =>
-                          updateCardField("number", event.target.value)
-                        }
-                        aria-invalid={invalid("cardNumber")}
-                        aria-describedby={errorId("cardNumber")}
-                        autoComplete="off"
-                        className="kv-input font-mono"
-                      />
-                      {fieldError("cardNumber")}
-                    </div>
-                    <div className="grid gap-3 sm:grid-cols-2">
-                      <div className="flex flex-col gap-1.5">
-                        <label htmlFor={cardExpiryId} className="kv-label">
-                          {t.entryForm.cardExpiry}
-                        </label>
-                        <input
-                          ref={cardExpiryRef}
-                          id={cardExpiryId}
-                          data-testid="input-card-expiry"
-                          type="text"
-                          inputMode="numeric"
-                          value={card.expiry}
-                          onChange={(event) =>
-                            updateCardField("expiry", event.target.value)
-                          }
-                          placeholder={t.entryForm.cardExpiryPlaceholder}
-                          aria-invalid={invalid("cardExpiry")}
-                          aria-describedby={errorId("cardExpiry")}
-                          autoComplete="off"
-                          className="kv-input font-mono"
-                        />
-                        {fieldError("cardExpiry")}
-                      </div>
-                      <div className="flex flex-col gap-1.5">
-                        <label htmlFor={cardSecurityId} className="kv-label">
-                          {t.entryForm.cardSecurityCode}
-                        </label>
-                        <input
-                          ref={cardSecurityRef}
-                          id={cardSecurityId}
-                          data-testid="input-card-security"
-                          type="text"
-                          inputMode="numeric"
-                          value={card.securityCode}
-                          onChange={(event) =>
-                            updateCardField(
-                              "securityCode",
-                              event.target.value,
-                            )
-                          }
-                          aria-invalid={invalid("cardSecurityCode")}
-                          aria-describedby={errorId("cardSecurityCode")}
-                          autoComplete="off"
-                          className="kv-input font-mono"
-                        />
-                        {fieldError("cardSecurityCode")}
-                      </div>
-                    </div>
-                  </fieldset>
+                  <CardFieldsSection
+                    value={card}
+                    onChange={updateCardField}
+                    errors={errors}
+                    inputRefs={{
+                      holder: cardHolderRef,
+                      number: cardNumberRef,
+                      expiry: cardExpiryRef,
+                      securityCode: cardSecurityRef,
+                    }}
+                  />
                 )}
 
                 {kind === "login" && (
-                <fieldset className="flex min-w-0 flex-col gap-2.5 rounded-[4px] border border-kv-steel bg-kv-obsidian/60 px-3 py-3">
-                  <legend className="kv-label px-1.5">
-                    {t.entryForm.totpLegend}
-                  </legend>
-                  {entry?.hasTotp ? (
-                    <>
-                      <p className="text-sm leading-relaxed text-kv-fog">
-                        {t.entryForm.totpExisting}
-                      </p>
-                      <div className="grid gap-2 sm:grid-cols-3">
-                        {TOTP_CHOICES.map((choice) => {
-                          const selected = totpChoice === choice;
-                          const label =
-                            choice === "keep"
-                              ? t.entryForm.totpKeep
-                              : choice === "set"
-                                ? t.entryForm.totpReplace
-                                : t.entryForm.totpRemove;
-                          return (
-                            <label
-                              key={choice}
-                              data-selected={selected}
-                              className="kv-option min-w-0 gap-2 px-2.5 py-2"
-                            >
-                              <input
-                                type="radio"
-                                name="totp-pilihan"
-                                value={choice}
-                                checked={selected}
-                                onChange={() => {
-                                  setTotpChoice(choice);
-                                  setTotpError(null);
-                                }}
-                                data-testid={`pilih-totp-${choice}`}
-                                className="sr-only"
-                              />
-                              <span className="min-w-0 flex-1 text-sm font-medium">
-                                {label}
-                              </span>
-                              <span className="kv-radio-dot" aria-hidden="true" />
-                            </label>
-                          );
-                        })}
-                      </div>
-                      {totpChoice === "remove" && (
-                        <p className="text-sm text-kv-alert">
-                          {t.entryForm.totpRemoveHint}
-                        </p>
-                      )}
-                    </>
-                  ) : (
-                    <label className="flex min-h-11 cursor-pointer items-center gap-3 text-sm text-kv-aluminium">
-                      <input
-                        type="checkbox"
-                        data-testid="input-totp-aktif"
-                        checked={totpChoice === "set"}
-                        onChange={(event) => {
-                          setTotpChoice(event.target.checked ? "set" : "keep");
-                          setTotpError(null);
-                        }}
-                        className="size-4 shrink-0 accent-kv-amber"
-                      />
-                      <ShieldCheck
-                        aria-hidden="true"
-                        strokeWidth={1.75}
-                        className={`size-4 shrink-0 ${
-                          totpChoice === "set" ? "text-kv-amber" : "text-kv-fog"
-                        }`}
-                      />
-                      <span className="min-w-0 flex-1">
-                        {t.entryForm.totpEnable}
-                      </span>
-                    </label>
-                  )}
-                  {totpChoice === "set" && (
-                    <div className="flex flex-col gap-3">
-                      <p className="text-xs text-kv-fog">
-                        {t.entryForm.totpIntro}
-                      </p>
-                      <p className="text-xs text-kv-fog">
-                        {t.entryForm.otpauthHint}
-                      </p>
-                      <div className="flex flex-col gap-1.5">
-                        <label htmlFor={totpSecretId} className="kv-label">
-                          {t.entryForm.totpSecret}
-                        </label>
-                        <input
-                          ref={totpSecretRef}
-                          id={totpSecretId}
-                          data-testid="input-totp-rahasia"
-                          type="text"
-                          value={totpSecret}
-                          onChange={(event) => {
-                            setTotpSecret(event.target.value);
-                            setTotpError(null);
-                          }}
-                          onBlur={() => {
-                            void handleTotpBlur();
-                          }}
-                          placeholder={t.entryForm.totpSecretPlaceholder}
-                          aria-invalid={totpError ? "true" : undefined}
-                          aria-describedby={totpError ? totpErrorId : undefined}
-                          autoComplete="off"
-                          autoCapitalize="characters"
-                          autoCorrect="off"
-                          spellCheck={false}
-                          className="kv-input font-mono"
-                        />
-                        {totpError && (
-                          <p
-                            role="alert"
-                            id={totpErrorId}
-                            className="flex items-start gap-2 text-sm text-kv-alert"
-                          >
-                            <CircleAlert
-                              aria-hidden="true"
-                              className="mt-0.5 size-4 shrink-0"
-                            />
-                            <span>{translate(totpError, language)}</span>
-                          </p>
-                        )}
-                      </div>
-                      <div className="grid gap-3 sm:grid-cols-2">
-                        <div className="flex flex-col gap-1.5">
-                          <label htmlFor={totpAlgorithmId} className="kv-label">
-                            {t.entryForm.totpAlgorithm}
-                          </label>
-                          <select
-                            id={totpAlgorithmId}
-                            data-testid="input-totp-algoritma"
-                            value={totpAlgorithm}
-                            onChange={(event) =>
-                              setTotpAlgorithm(
-                                event.target.value as TotpAlgorithm,
-                              )
-                            }
-                            className="kv-input font-mono"
-                          >
-                            {TOTP_ALGORITHMS.map((algorithm) => (
-                              <option key={algorithm} value={algorithm}>
-                                {algorithm}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                        <div className="flex flex-col gap-1.5">
-                          <label htmlFor={totpDigitsId} className="kv-label">
-                            {t.entryForm.totpDigits}
-                          </label>
-                          <select
-                            id={totpDigitsId}
-                            data-testid="input-totp-digit"
-                            value={totpDigits}
-                            onChange={(event) =>
-                              setTotpDigits(
-                                Number(event.target.value) === 8 ? 8 : 6,
-                              )
-                            }
-                            className="kv-input font-mono"
-                          >
-                            {TOTP_DIGITS.map((digits) => (
-                              <option key={digits} value={digits}>
-                                {digits}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                      </div>
-                      <p className="text-xs text-kv-fog">
-                        {t.entryForm.totpPeriod}:{" "}
-                        <span className="text-kv-aluminium">
-                          {t.entryForm.totpPeriodValue}
-                        </span>
-                      </p>
-                    </div>
-                  )}
-                </fieldset>
+                  <TotpFields
+                    hasExistingTotp={entry?.hasTotp ?? false}
+                    choice={totpChoice}
+                    onChoiceChange={(choice) => {
+                      setTotpChoice(choice);
+                      setTotpError(null);
+                    }}
+                    secret={totpSecret}
+                    onSecretChange={(value) => {
+                      setTotpSecret(value);
+                      setTotpError(null);
+                    }}
+                    onSecretBlur={() => {
+                      void handleTotpBlur();
+                    }}
+                    algorithm={totpAlgorithm}
+                    onAlgorithmChange={setTotpAlgorithm}
+                    digits={totpDigits}
+                    onDigitsChange={setTotpDigits}
+                    error={totpError}
+                    secretRef={totpSecretRef}
+                  />
                 )}
 
                 <div className="flex flex-col gap-1.5">
@@ -1561,110 +1278,28 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
                         setNotes(event.target.value);
                         clearFieldError("notes");
                       }}
-                      aria-invalid={invalid("notes")}
-                      aria-describedby={errorId("notes")}
+                      aria-invalid={invalidAttr("notes", errors)}
+                      aria-describedby={describedBy("notes", errors)}
                       className="kv-input kv-input-icon font-mono"
                     />
                   </div>
-                  {fieldError("notes")}
+                  <FieldError field="notes" errors={errors} />
                 </div>
 
-                <div className="flex flex-col gap-1.5">
-                  <label htmlFor={tagInputId} className="kv-label">
-                    {t.tags.label}
-                  </label>
-                  <div className="flex items-center gap-2">
-                    <input
-                      ref={tagInputRef}
-                      id={tagInputId}
-                      data-testid="input-tag"
-                      type="text"
-                      value={tagInput}
-                      onChange={(event) => {
-                        setTagInput(event.target.value);
-                        setTagError(null);
-                      }}
-                      onKeyDown={(event) => {
-                        if (event.key === "Enter") {
-                          event.preventDefault();
-                          addTag(tagInput);
-                        }
-                      }}
-                      placeholder={t.tags.placeholder}
-                      aria-invalid={tagErrorText ? "true" : undefined}
-                      aria-describedby={tagDescribedBy}
-                      autoComplete="off"
-                      className="kv-input min-w-0 flex-1"
-                    />
-                    <button
-                      type="button"
-                      data-testid="tombol-tambah-tag"
-                      onClick={() => addTag(tagInput)}
-                      className="kv-btn kv-btn-secondary min-h-11 shrink-0 px-3"
-                    >
-                      <Tag aria-hidden="true" className="size-4" />
-                      {t.tags.add}
-                    </button>
-                  </div>
-                  {tags.length > 0 && (
-                    <ul
-                      className="flex flex-wrap gap-2"
-                      aria-label={t.tags.label}
-                    >
-                      {tags.map((tag) => (
-                        <li
-                          key={tag}
-                          data-testid={`chip-tag-${tag}`}
-                          className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-kv-steel bg-kv-obsidian/70 pr-1 pl-3 text-sm text-kv-aluminium"
-                        >
-                          <span>{tag}</span>
-                          <button
-                            type="button"
-                            data-testid={`hapus-tag-${tag}`}
-                            aria-label={t.tags.removeAria(tag)}
-                            onClick={() => removeTag(tag)}
-                            className="inline-flex size-11 items-center justify-center rounded-full text-kv-fog transition-colors hover:text-kv-alert"
-                          >
-                            <X aria-hidden="true" className="size-3.5" />
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                  {tagSuggestions.length > 0 && (
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-xs text-kv-fog">
-                        {t.tags.suggestions}:
-                      </span>
-                      {tagSuggestions.map((tag) => (
-                        <button
-                          key={tag}
-                          type="button"
-                          data-testid={`saran-tag-${tag}`}
-                          onClick={() => addTag(tag)}
-                          className="inline-flex min-h-11 items-center rounded-full border border-kv-steel px-3 text-sm text-kv-fog transition-colors hover:border-kv-amber/60 hover:text-kv-aluminium"
-                        >
-                          + {tag}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                  {errors.tags ? (
-                    fieldError("tags")
-                  ) : tagError ? (
-                    <p
-                      role="alert"
-                      id={ERROR_IDS.tags}
-                      className="flex items-start gap-2 text-sm text-kv-alert"
-                    >
-                      <CircleAlert
-                        aria-hidden="true"
-                        className="mt-0.5 size-4 shrink-0"
-                      />
-                      <span>{tagError}</span>
-                    </p>
-                  ) : null}
-                </div>
+                <TagEditor
+                  tags={tags}
+                  tagInput={tagInput}
+                  tagError={tagError}
+                  suggestions={tagSuggestions}
+                  errors={errors}
+                  inputRef={tagInputRef}
+                  onInputChange={(value) => {
+                    setTagInput(value);
+                    setTagError(null);
+                  }}
+                  onAdd={addTag}
+                  onRemove={removeTag}
+                />
 
                 <label className="flex min-h-11 cursor-pointer items-center gap-3 rounded-[4px] border border-kv-steel bg-kv-obsidian/60 px-3 py-2 text-sm text-kv-aluminium transition-colors has-[:checked]:border-kv-amber/70 has-[:checked]:bg-kv-amber/10">
                   <input
