@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+pub mod autofill;
 pub mod calibration;
 pub mod constants;
 pub mod crypto;
@@ -18,6 +19,7 @@ pub mod totp;
 pub mod url;
 mod validation;
 
+pub use autofill::autofill_candidates;
 pub use error::VaultError;
 pub use generator::{
     PasswordOptions, eff_wordlist, generate_passphrase, generate_password, uniform_index,
@@ -27,7 +29,7 @@ pub use merge::{MergeOutcome, merge_vaults};
 pub use model::{CardFields, EntryKind, PasswordHistoryItem, SecretField};
 pub use otpauth::parse_otpauth;
 pub use session::{LockOutcome, LockReason, Session};
-pub use url::{autofill_candidates, domains_match, host_from_url, normalize_open_url};
+pub use url::{domains_match, host_from_url, normalize_open_url};
 
 #[cfg(test)]
 mod tests {
