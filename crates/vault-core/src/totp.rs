@@ -1,14 +1,56 @@
 use data_encoding::BASE32_NOPAD;
 use hmac::{Hmac, Mac};
+use serde::{Deserialize, Serialize};
 use sha1::Sha1;
 use sha2::{Sha256, Sha512};
-use zeroize::Zeroize;
+use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use crate::constants::{
     TOTP_ALGORITHMS, TOTP_DIGITS, TOTP_PERIOD_SECONDS, TOTP_SECRET_MAX_BYTES, TOTP_SECRET_MIN_BYTES,
 };
 use crate::error::VaultError;
-use crate::model::{TotpConfig, TotpInput};
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TotpConfig {
+    pub secret: String,
+    pub algorithm: String,
+    pub digits: u32,
+    pub period: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TotpInput {
+    pub secret: String,
+    #[serde(default = "default_totp_algorithm")]
+    pub algorithm: String,
+    #[serde(default = "default_totp_digits")]
+    pub digits: u32,
+    #[serde(default = "default_totp_period")]
+    pub period: u32,
+}
+
+fn default_totp_algorithm() -> String {
+    "SHA1".to_string()
+}
+
+fn default_totp_digits() -> u32 {
+    6
+}
+
+fn default_totp_period() -> u32 {
+    30
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", tag = "action", content = "value")]
+pub enum TotpChange {
+    #[default]
+    Keep,
+    Remove,
+    Set(TotpInput),
+}
 
 const SECRET_ERROR: &str =
     "Rahasia 2FA harus Base32 yang valid sepanjang 10–80 byte setelah didekode.";
@@ -118,9 +160,8 @@ pub fn generate_code(config: &TotpConfig, now_ms: u64) -> Result<(String, u32), 
 mod tests {
     use data_encoding::BASE32_NOPAD;
 
-    use super::{generate_code, normalize_config};
+    use super::{TotpConfig, TotpInput, generate_code, normalize_config};
     use crate::error::VaultError;
-    use crate::model::{TotpConfig, TotpInput};
 
     fn input(secret: &str, algorithm: &str, digits: u32, period: u32) -> TotpInput {
         TotpInput {

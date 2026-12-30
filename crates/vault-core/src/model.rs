@@ -71,47 +71,7 @@ pub enum SecretField {
     CardHolder,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct TotpConfig {
-    pub secret: String,
-    pub algorithm: String,
-    pub digits: u32,
-    pub period: u32,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct TotpInput {
-    pub secret: String,
-    #[serde(default = "default_totp_algorithm")]
-    pub algorithm: String,
-    #[serde(default = "default_totp_digits")]
-    pub digits: u32,
-    #[serde(default = "default_totp_period")]
-    pub period: u32,
-}
-
-fn default_totp_algorithm() -> String {
-    "SHA1".to_string()
-}
-
-fn default_totp_digits() -> u32 {
-    6
-}
-
-fn default_totp_period() -> u32 {
-    30
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", tag = "action", content = "value")]
-pub enum TotpChange {
-    #[default]
-    Keep,
-    Remove,
-    Set(TotpInput),
-}
+pub use crate::totp::{TotpChange, TotpConfig, TotpInput};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Zeroize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
