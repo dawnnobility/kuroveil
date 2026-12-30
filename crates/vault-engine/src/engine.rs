@@ -13,7 +13,7 @@ use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use crate::clock::Clock;
 use crate::error::CommandError;
-use crate::types::KdfChoice;
+use crate::types::{KdfChoice, Prepared, PreparedWrite};
 
 #[allow(dead_code)]
 #[derive(Zeroize, ZeroizeOnDrop)]
@@ -22,7 +22,6 @@ pub(crate) struct PendingImport {
     pub(crate) entries: Vec<Entry>,
 }
 
-#[allow(dead_code)]
 pub(crate) enum PendingCommit {
     Create {
         tx_id: u64,
@@ -35,16 +34,19 @@ pub(crate) enum PendingCommit {
         sealed: Envelope,
         import_token: Option<String>,
     },
+    #[allow(dead_code)]
     MasterPassword {
         tx_id: u64,
         wrapped: Envelope,
     },
+    #[allow(dead_code)]
     RestoreReplace {
         tx_id: u64,
         envelope: Envelope,
         dek: Key,
         vault: Vault,
     },
+    #[allow(dead_code)]
     RestoreMerge {
         tx_id: u64,
         merged: Vault,
@@ -102,6 +104,32 @@ impl Engine {
             return Err(CommandError::internal());
         }
         Ok(())
+    }
+
+    pub(crate) fn prepare_staged_write<T>(
+        &mut self,
+        staged: Vault,
+        result: T,
+        now: u64,
+        import_token: Option<String>,
+    ) -> Result<Prepared<T>, CommandError> {
+        let sealed = self
+            .session
+            .seal_staged(&staged, now, &mut *self.rng)
+            .map_err(CommandError::from_vault)?;
+        let envelope_json = sealed.to_json().map_err(CommandError::from_vault)?;
+        let tx_id = self.allocate_tx_id();
+        self.pending_write = Some(PendingCommit::Staged {
+            tx_id,
+            staged,
+            sealed,
+            import_token,
+        });
+        Ok(Prepared::Write(PreparedWrite {
+            tx_id,
+            result,
+            envelope_json,
+        }))
     }
 
     pub(crate) fn clear_pending_import(&mut self) {

@@ -48,3 +48,10 @@ pub struct PreparedWrite<T> {
     pub result: T,
     pub envelope_json: String,
 }
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TotpView {
+    pub code: String,
+    pub seconds_remaining: u32,
+}
