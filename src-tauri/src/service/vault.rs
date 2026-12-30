@@ -125,7 +125,7 @@ impl VaultService {
             leased
         };
         if leased {
-            self.clear_clipboard_if_owned();
+            self.request_clipboard_clear();
         }
         Ok(())
     }
@@ -228,7 +228,7 @@ impl VaultService {
         if let Some(outcome) = session.on_background(now) {
             self.clear_pending_import();
             if outcome.clipboard_lease_was_active {
-                self.clear_clipboard_if_owned();
+                self.request_clipboard_clear();
             }
         } else if !session.is_unlocked() {
             self.clear_pending_import();
@@ -238,13 +238,20 @@ impl VaultService {
     pub fn on_foreground(&self) {
         let now = self.clock.now_ms();
         let mut session = self.lock_session();
+        let mut clear_clipboard = false;
         if let Some(outcome) = session.on_foreground(now) {
             self.clear_pending_import();
             if outcome.clipboard_lease_was_active {
-                self.clear_clipboard_if_owned();
+                clear_clipboard = true;
             }
         } else if !session.is_unlocked() {
             self.clear_pending_import();
+        }
+        drop(session);
+        if clear_clipboard {
+            self.request_clipboard_clear();
+        } else {
+            self.retry_pending_clipboard_clear();
         }
     }
 
@@ -252,8 +259,12 @@ impl VaultService {
         let now = self.clock.now_ms();
         let mut session = self.lock_session();
         self.enforce(&mut session, now);
-        if session.take_due_clipboard_clear(now) {
-            self.clear_clipboard_if_owned();
+        let due = session.take_due_clipboard_clear(now);
+        drop(session);
+        if due {
+            self.request_clipboard_clear();
+        } else {
+            self.retry_pending_clipboard_clear();
         }
     }
 }

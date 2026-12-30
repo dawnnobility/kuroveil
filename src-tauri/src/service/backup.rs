@@ -101,7 +101,7 @@ impl VaultService {
         self.autofill.cancel_active();
         let status = self.status_view(&session);
         if clipboard_lease_was_active {
-            self.clear_clipboard_if_owned();
+            self.request_clipboard_clear();
         }
         Ok(RestoreOutcome::Replace { status })
     }
@@ -153,7 +153,7 @@ impl VaultService {
         self.clear_pending_import();
         self.autofill.cancel_active();
         if clipboard_lease_was_active {
-            self.clear_clipboard_if_owned();
+            self.request_clipboard_clear();
         }
         Ok(RestoreOutcome::Merge {
             added: outcome.added,

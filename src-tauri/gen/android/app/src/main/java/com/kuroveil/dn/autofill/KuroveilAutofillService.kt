@@ -6,6 +6,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.CancellationSignal
 import android.service.autofill.AutofillService
+import android.service.autofill.Dataset
 import android.service.autofill.FillCallback
 import android.service.autofill.FillRequest
 import android.service.autofill.FillResponse
@@ -91,15 +92,28 @@ class KuroveilAutofillService : AutofillService() {
             flags
         ) ?: return null
 
-        val presentation = RemoteViews(packageName, R.layout.autofill_presentation)
-        presentation.setTextViewText(
-            R.id.autofill_presentation_title,
-            AutofillLocale.wrap(this).getString(R.string.autofill_title)
-        )
-
-        return FillResponse.Builder()
-            .setAuthentication(ids.toTypedArray(), pendingIntent.intentSender, presentation)
-            .build()
+        val title = AutofillLocale.wrap(this).getString(R.string.autofill_title)
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            // Autentikasi tingkat dataset: Dataset yang dikembalikan activity
+            // menggantikan dataset ini lalu langsung mengisi field.
+            val presentation = RemoteViews(packageName, R.layout.autofill_dataset)
+            presentation.setTextViewText(R.id.autofill_dataset_title, title)
+            val dataset = Dataset.Builder(presentation).apply {
+                target.usernameId?.let { setValue(it, null) }
+                setValue(target.passwordId, null)
+                setAuthentication(pendingIntent.intentSender)
+            }.build()
+            FillResponse.Builder()
+                .addDataset(dataset)
+                .build()
+        } else {
+            // API 26-27 memakai autentikasi tingkat respons; activity mengembalikan FillResponse.
+            val presentation = RemoteViews(packageName, R.layout.autofill_presentation)
+            presentation.setTextViewText(R.id.autofill_presentation_title, title)
+            FillResponse.Builder()
+                .setAuthentication(ids.toTypedArray(), pendingIntent.intentSender, presentation)
+                .build()
+        }
     }
 
     private fun appLabel(packageName: String?): String {

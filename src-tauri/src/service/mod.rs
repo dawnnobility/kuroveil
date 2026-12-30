@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -116,6 +117,7 @@ pub struct VaultService {
     biometric: Arc<dyn BiometricGate>,
     clipboard: Arc<dyn ClipboardWriter>,
     clipboard_value: Mutex<Option<Zeroizing<String>>>,
+    clipboard_clear_pending: AtomicBool,
     kdf: KdfChoice,
     session: Mutex<Session>,
     kdf_cost: Mutex<Option<KdfCost>>,
@@ -138,6 +140,7 @@ impl VaultService {
             biometric,
             clipboard,
             clipboard_value: Mutex::new(None),
+            clipboard_clear_pending: AtomicBool::new(false),
             kdf,
             session: Mutex::new(Session::new()),
             kdf_cost: Mutex::new(None),
@@ -161,7 +164,7 @@ impl VaultService {
         if let Some(outcome) = session.enforce_lock(now) {
             self.clear_pending_import();
             if outcome.clipboard_lease_was_active {
-                self.clear_clipboard_if_owned();
+                self.request_clipboard_clear();
             }
         } else if !session.is_unlocked() {
             self.clear_pending_import();
@@ -186,7 +189,19 @@ impl VaultService {
             .clipboard_value
             .lock()
             .unwrap_or_else(|error| error.into_inner()) = Some(Zeroizing::new(text.to_string()));
+        self.clipboard_clear_pending.store(false, Ordering::SeqCst);
         Ok(())
+    }
+
+    fn request_clipboard_clear(&self) {
+        self.clipboard_clear_pending.store(true, Ordering::SeqCst);
+        self.clear_clipboard_if_owned();
+    }
+
+    fn retry_pending_clipboard_clear(&self) {
+        if self.clipboard_clear_pending.load(Ordering::SeqCst) {
+            self.clear_clipboard_if_owned();
+        }
     }
 
     fn clear_clipboard_if_owned(&self) {
@@ -196,6 +211,7 @@ impl VaultService {
             .unwrap_or_else(|error| error.into_inner())
             .take();
         let Some(expected) = expected else {
+            self.clipboard_clear_pending.store(false, Ordering::SeqCst);
             return;
         };
         match self.clipboard.read_text() {
@@ -204,9 +220,19 @@ impl VaultService {
                 if current.as_str() == expected.as_str() {
                     self.clipboard.clear();
                 }
+                self.clipboard_clear_pending.store(false, Ordering::SeqCst);
             }
             // Isi papan klip tidak bisa dipastikan milik Kuroveil, jadi jangan dihapus.
-            Err(()) => {}
+            // Simpan lagi teks yang diharapkan agar pembersihan dicoba ulang.
+            Err(()) => {
+                let mut guard = self
+                    .clipboard_value
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner());
+                if guard.is_none() {
+                    *guard = Some(expected);
+                }
+            }
         }
     }
 

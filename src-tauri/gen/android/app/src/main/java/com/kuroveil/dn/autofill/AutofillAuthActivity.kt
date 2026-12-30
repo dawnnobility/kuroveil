@@ -6,6 +6,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.service.autofill.Dataset
+import android.service.autofill.FillResponse
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -311,10 +312,12 @@ class AutofillAuthActivity : Activity() {
             builder.setValue(passwordTarget, AutofillValue.forText(password))
             val dataset = builder.build()
 
-            val result = Intent().putExtra(
-                AutofillManager.EXTRA_AUTHENTICATION_RESULT,
-                dataset
-            )
+            val result = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                Intent().putExtra(AutofillManager.EXTRA_AUTHENTICATION_RESULT, dataset)
+            } else {
+                val response = FillResponse.Builder().addDataset(dataset).build()
+                Intent().putExtra(AutofillManager.EXTRA_AUTHENTICATION_RESULT, response)
+            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 result.putExtra(
                     AutofillManager.EXTRA_AUTHENTICATION_RESULT_EPHEMERAL_DATASET,

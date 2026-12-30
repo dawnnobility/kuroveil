@@ -1966,6 +1966,97 @@
     }
 
     #[test]
+    fn housekeeping_mengulang_pembersihan_setelah_isi_papan_klip_tidak_terbaca() {
+        let h = Harness::new();
+        h.create();
+        h.service.copy_generated("rahasia").unwrap();
+        h.clip.set_fail_reads(true);
+
+        h.clock.set(20_000);
+        h.service.housekeeping();
+        assert_eq!(h.clip.clears(), 0);
+
+        h.clip.set_fail_reads(false);
+        h.clock.set(21_000);
+        h.service.housekeeping();
+        assert_eq!(h.clip.clears(), 1);
+        assert_eq!(h.clip.current(), None);
+
+        h.clock.set(22_000);
+        h.service.housekeeping();
+        assert_eq!(h.clip.clears(), 1);
+    }
+
+    #[test]
+    fn on_foreground_membersihkan_papan_klip_yang_tertunda_saat_baca_gagal() {
+        let h = Harness::new();
+        h.create();
+        h.service.copy_generated("rahasia").unwrap();
+
+        h.service.on_background();
+        h.clip.set_fail_reads(true);
+        h.clock.set(20_000);
+        h.service.housekeeping();
+        assert_eq!(h.clip.clears(), 0);
+        assert_eq!(h.clip.current().as_deref(), Some("rahasia"));
+
+        h.clip.set_fail_reads(false);
+        h.clock.set(21_000);
+        h.service.on_foreground();
+        assert_eq!(h.clip.clears(), 1);
+        assert_eq!(h.clip.current(), None);
+        assert!(h.service.status().unlocked);
+
+        h.clock.set(22_000);
+        h.service.on_foreground();
+        h.service.housekeeping();
+        assert_eq!(h.clip.clears(), 1);
+    }
+
+    #[test]
+    fn papan_klip_tertunda_dibersihkan_setelah_terkunci_dan_pulih() {
+        let h = Harness::new();
+        h.create();
+        h.service.copy_generated("rahasia").unwrap();
+        h.clip.set_fail_reads(true);
+
+        h.service.lock().unwrap();
+        assert_eq!(h.clip.clears(), 0);
+        assert!(!h.service.status().unlocked);
+
+        h.clip.set_fail_reads(false);
+        h.clock.set(1_000);
+        h.service.housekeeping();
+        assert_eq!(h.clip.clears(), 1);
+        assert_eq!(h.clip.current(), None);
+    }
+
+    #[test]
+    fn papan_klip_tertunda_tidak_menghapus_teks_pengganti_setelah_baca_pulih() {
+        let h = Harness::new();
+        h.create();
+        h.service.copy_generated("rahasia").unwrap();
+        h.clip.set_fail_reads(true);
+
+        h.clock.set(20_000);
+        h.service.housekeeping();
+        assert_eq!(h.clip.clears(), 0);
+
+        h.clip.set_fail_reads(false);
+        h.clip.set_current("teks lain");
+        h.clock.set(21_000);
+        h.service.housekeeping();
+        assert_eq!(h.clip.clears(), 0);
+        assert_eq!(h.clip.current().as_deref(), Some("teks lain"));
+
+        h.clip.set_current("teks lain lagi");
+        h.clock.set(22_000);
+        h.service.housekeeping();
+        assert_eq!(h.clip.clears(), 0);
+        assert_eq!(h.clip.current().as_deref(), Some("teks lain lagi"));
+    }
+
+    #[test]
     fn generate_password_20_semua_kelas_panjang_dan_himpunan_karakter() {
         let h = Harness::new();
         h.create();
