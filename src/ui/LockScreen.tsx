@@ -80,14 +80,9 @@ export function LockScreen() {
             className="flex items-center gap-3 lg:hidden"
           >
             <WaxSeal className="size-10 shrink-0 text-kv-amber" />
-            <div className="flex min-w-0 flex-col gap-1">
-              <p className="font-mono text-xs font-medium uppercase tracking-[0.16em] text-kv-amber">
-                {t.ornaments.sealed}
-              </p>
-              <p className="font-mono text-xs leading-relaxed text-kv-fog">
-                {t.ornaments.suite}
-              </p>
-            </div>
+            <p className="font-mono text-xs font-medium uppercase tracking-[0.16em] text-kv-amber">
+              {t.ornaments.sealed}
+            </p>
           </div>
           <SecurityStrip className="hidden lg:grid lg:max-w-md" />
         </div>

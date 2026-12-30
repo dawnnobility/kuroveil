@@ -103,12 +103,6 @@ export function LaunchSplash({ ready, reducedMotion }: LaunchSplashProps) {
           {t.common.tagline}
         </p>
         <Fleuron className="mt-1 h-3 w-12 text-kv-amber" />
-        <p
-          data-testid="splash-suite"
-          className="font-mono text-xs uppercase tracking-[0.12em] text-kv-amber"
-        >
-          {t.ornaments.suite}
-        </p>
       </div>
     </div>
   );
