@@ -90,6 +90,14 @@ _Avoid_: Login biometrik, passwordless
 
 ## Alur harian & cadangan
 
+**Kode 2FA**:
+Kode TOTP 6 atau 8 digit dari rahasia `totp` entri Login, dihitung Rust dan ditampilkan bersama sisa detik. Rahasia 2FA tidak pernah dikirim balik ke UI; tautan `otpauth://totp` bisa ditempel di formulir dan diurai lewat `parse_otpauth`.
+_Avoid_: Authenticator, OTP, Google Authenticator
+
+**Buku periksa**:
+Laporan dari `vault_health`: jumlah semua entri, lalu daftar entri Login dengan kata sandi lemah (di bawah 40 bit), dipakai ulang, basi (lebih dari 180 hari sejak kata sandi terakhir diubah), atau tanpa 2FA. Bagian kata sandi dan 2FA hanya memeriksa Login.
+_Avoid_: Audit, laporan keamanan
+
 **Buka situs**:
 Tombol di detail **Entri** Login untuk membuka `url` lewat browser perangkat. URL dirapikan dan hanya boleh `http` atau `https`; tanpa skema ditambah `https://`. Di kode: `entry_open_site`.
 _Avoid_: Buka di WebView, tautan eksternal

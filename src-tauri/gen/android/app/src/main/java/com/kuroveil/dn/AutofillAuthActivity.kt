@@ -230,6 +230,7 @@ class AutofillAuthActivity : Activity() {
                 }
             }
         } catch (e: Exception) {
+            cancelTokenAsync(currentToken)
             returnToForm(R.string.autofill_error)
         }
     }
@@ -303,6 +304,10 @@ class AutofillAuthActivity : Activity() {
     }
 
     private fun showSessionExpired() {
+        returnToForm(R.string.autofill_session_expired)
+    }
+
+    private fun returnToForm(resId: Int) {
         sessionToken = null
         candidateEntries = emptyList()
         candidatesView?.adapter = null
@@ -310,7 +315,7 @@ class AutofillAuthActivity : Activity() {
         setLoading(false)
         formView?.visibility = View.VISIBLE
         passwordInput?.text?.clear()
-        showMessage(R.string.autofill_session_expired)
+        showMessage(resId)
         passwordInput?.requestFocus()
     }
 

@@ -4,15 +4,23 @@ Password manager lokal-first untuk Android. Brankas terenkripsi disimpan di peny
 
 ## Status fase Android
 
-Aplikasi Android sudah dibangun dan bisa menghasilkan APK rilis bertanda tangan. Semua logika keamanan diuji di host, manifest rilis diaudit tanpa izin `INTERNET`, tanpa backup otomatis, dan dengan `FLAG_SECURE`. Uji di perangkat fisik atau emulator masih pekerjaan tahap rilis.
+Fase alur harian, isi brankas, dan cadangan sudah dibangun. Logika Rust dan UI React diuji di host, APK rilis split-per-abi bertanda tangan dibangun ulang, dan manifest tiap APK diaudit tanpa izin `INTERNET` atau izin berbahaya, tanpa backup otomatis, dan dengan `FLAG_SECURE`. Uji di perangkat fisik atau emulator, termasuk isi otomatis, buka situs, dan sidik jari, masih pekerjaan tahap rilis.
 
 Yang sudah berjalan:
 
 - Brankas dibuat dengan kata sandi induk. Kata sandi tidak disimpan; Argon2id menurunkan kunci pembungkus, lalu kunci acak 32 byte mengenkripsi isi brankas dengan AES-256-GCM. Biaya KDF dikalibrasi saat pembuatan brankas dan disimpan di header envelope.
-- Daftar entri hanya memperlihatkan judul, nama pengguna, dan penanda catatan. Kata sandi dan catatan rahasia baru terlihat setelah sidik jari atau kata sandi induk diverifikasi ulang.
-- Nama pengguna bisa disalin tanpa verifikasi. Penyalinan kata sandi dilakukan di Rust, dan papan klip dibersihkan setelah 20 detik.
-- Brankas terkunci sendiri setelah diam 2 menit atau 30 detik di latar belakang. Kunci membuang kunci dari memori dan membersihkan papan klip.
+- Entri berjenis Login, Kartu, dan Catatan, dengan tag, favorit, pencarian, saring tag, dan urutan. Daftar hanya memperlihatkan metadata; kata sandi, catatan, field Kartu, dan riwayat baru terlihat setelah sidik jari atau kata sandi induk diverifikasi ulang.
+- Riwayat kata sandi menyimpan sampai 5 kata sandi lama per entri Login, tampil di detail setelah verifikasi, tanpa tombol salin.
+- Kode 2FA (TOTP) dihitung di Rust dan tampil dengan cincin hitung mundur. Formulir menerima rahasia Base32 atau tautan `otpauth://totp`.
+- Buku periksa brankas menampilkan jumlah semua entri serta daftar entri Login dengan kata sandi lemah, dipakai ulang, basi (lebih dari 180 hari), atau tanpa 2FA.
+- Buka situs membuka URL `http` atau `https` entri Login di browser perangkat.
+- Nama pengguna bisa disalin tanpa verifikasi. Penyalinan field rahasia (kata sandi, catatan, field Kartu) dilakukan di Rust, dan papan klip dibersihkan setelah 20 detik.
+- Ganti kata sandi induk, kunci otomatis setelah diam 2 menit atau 30 detik di latar belakang, dan jeda 2–30 detik setelah tiga kali salah kata sandi induk.
+- Cadangan terenkripsi bisa diekspor, diuji tanpa mengubah brankas, dipulihkan dengan mode ganti (dari layar kunci atau Pengaturan) atau gabung (hanya di Pengaturan). Pengingat cadangan muncul setelah 30 hari sejak ekspor terakhir, atau 7 hari sejak entri tertua bila belum pernah ekspor, dan bisa ditunda 7 hari.
+- Impor entri Login dari CSV atau Bitwarden JSON tanpa enkripsi, maksimal 4 MiB dan 2.000 baris atau item. Entri lama tidak ditimpa dan duplikat dilewati.
+- Isi otomatis Android 8+ (API 26+) untuk entri Login lewat layanan Autofill sistem. Butuh kata sandi induk, tanpa sidik jari.
 - Generator kata sandi acak dan frasa sandi EFF berjalan di Rust.
+- Bahasa Indonesia dan Inggris, tema Malam dan Fajar, serta buka dengan sidik jari.
 - Tanpa database. Satu berkas `vault.json` terenkripsi, ditulis atomik dengan cadangan terenkripsi `vault.bak.json`.
 
 ## Prasyarat
@@ -99,31 +107,43 @@ Ganti `arm64` dengan `arm`, `x86`, atau `x86_64` sesuai arsitektur perangkat ata
 
 Jalankan di emulator API 24 atau perangkat fisik:
 
-- Buat brankas, buka, lalu tambah, ubah, dan hapus entri.
-- Salin nama pengguna dan kata sandi; tempel ke aplikasi lain sebelum dan sesudah 20 detik untuk memastikan papan klip dibersihkan.
+- Buat brankas, buka, lalu tambah, ubah, dan hapus entri Login, Kartu, dan Catatan. Isi tag, favorit, URL, dan 2FA (Base32 maupun tempelan `otpauth://totp`).
+- Ubah kata sandi entri Login dan periksa riwayat (maksimal 5) di detail. Saring daftar dengan chip tag, cari kata dari judul, nama pengguna, URL, atau tag, dan ganti urutan.
+- Buka Buku periksa: empat bagian tampil, total sesuai, dan menekan judul item membuka detail entri.
+- Salin nama pengguna tanpa verifikasi, lalu salin tiap field rahasia setelah verifikasi; tempel ke aplikasi lain sebelum dan sesudah 20 detik untuk memastikan papan klip dibersihkan.
 - Verifikasi sidik jari untuk aksi rahasia (atau kata sandi induk bila emulator tanpa sensor atau biometrik gagal).
+- Buka situs dari detail Login: URL `http`/`https` terbuka di browser, URL tanpa skema ditambah `https://`, skema lain ditolak, dan tombol tidak muncul di Kartu atau Catatan.
+- Ekspor cadangan, uji cadangan dengan sandi benar dan salah, pulihkan mode ganti dari layar kunci dan Pengaturan, gabung dari Pengaturan, lalu coba pengingat cadangan dan tombol tunda.
+- Impor CSV dan Bitwarden JSON: pratinjau menampilkan jumlah, sandi induk diminta, impor tidak menimpa entri lama, duplikat dilewati, dan batal tidak menambah apa pun.
+- Isi otomatis (perangkat atau emulator API 26+): aktifkan layanan Kuroveil di pengaturan isi otomatis Android, buka formulir login aplikasi lain, pilih entri, dan pastikan nama pengguna serta kata sandi terisi. Coba sandi induk salah untuk melihat jeda, lalu batal. Di API 24–25 pastikan status tidak tersedia dan aplikasi tetap berjalan.
+- Ganti bahasa ke English lalu buka pemilih berkas, Buku periksa, dan activity isi otomatis: teks mengikuti bahasa aplikasi.
+- Ganti kata sandi induk: brankas terbuka dengan sandi baru, cadangan lama tetap bisa dipulihkan dengan sandi lama, dan sesi isi otomatis yang aktif dibatalkan.
 - Biarkan aplikasi di latar 30 detik sampai terkunci, lalu buka lagi dengan sidik jari.
 - Ganti enrollment sidik jari, lalu pastikan fallback kata sandi induk tetap membuka brankas.
 - Pastikan screenshot dan rekaman layar diblokir, pratinjau recent apps kosong, dan `vault.json` di penyimpanan aplikasi hanya berisi ciphertext.
 
 ## Batasan
 
-- Satu brankas per perangkat. Tidak ada brankas bersama, peran, atau riwayat versi.
+- Satu brankas per perangkat. Tidak ada brankas bersama, peran, sinkronisasi, server, atau akun.
 - Plugin biometrik memakai satu alias Keystore statis `tauri-plugin-biometric-key` untuk seluruh aplikasi. Enrollment baru atau kunci yang diinvalidasi membuat buka dengan sidik jari gagal; brankas tetap utuh dan bisa dibuka dengan kata sandi induk.
-- Tanpa sinkronisasi, server, atau akun.
 - Pembersihan papan klip saat aplikasi di latar bersifat upaya terbaik di Android 10+ dan diulang saat aplikasi kembali ke depan.
 - Tidak ada pemulihan kata sandi induk. Bila kata sandi induk lupa dan biometrik tidak bisa dipakai, brankas tidak bisa dibuka.
-- Fase web WASM belum ada. Saat ini hanya jalur Android Tauri yang dibangun.
+- Isi otomatis hanya untuk Android 8+ (API 26+), hanya entri Login, dan tanpa sidik jari. Deteksi bergantung pada hint atau inputType formulir tujuan; kolom yang tidak lazim bisa tidak terdeteksi. Activity isi otomatis memakai palet gelap tetap dan bahasa aplikasi, belum mengikuti tema aktif. Hitungan jeda salah sandi hilang bila proses dimatikan OS.
+- Buka situs hanya mengizinkan `http` dan `https`, tanpa WebView.
+- Impor hanya menerima CSV berpemisah koma dan Bitwarden JSON tanpa enkripsi, maksimal 4 MiB dan 2.000 baris atau item. Folder menjadi satu tag, Bitwarden hanya mengambil URI pertama, nilai 2FA tidak valid dilewati. Kandidat impor berada di memori sampai diterapkan, dibatalkan, atau brankas terkunci.
+- Gabung memakai `updatedAt` dari jam perangkat; pengaturan tidak ikut digabung. Pengingat cadangan memakai jam perangkat dan preferensi lokal yang tidak terenkripsi, jadi hilang bila data aplikasi dihapus.
+- Dialog berkas native memakai bahasa aplikasi untuk judul dan filter, sedangkan tombol sistemnya mengikuti bahasa perangkat.
+- Fase web WASM dan iOS belum ada. Saat ini hanya jalur Android Tauri yang dibangun.
 - APK dibuat dan dipasang secara lokal, tidak lewat Play Store atau CI.
 
 ## Struktur repo
 
 ```text
 kuroveil/
-├── crates/vault-core/     core Rust: kriptografi, envelope, sesi, generator, pencarian
+├── crates/vault-core/     core Rust: kriptografi, envelope, sesi, generator, pencarian, impor, URL, TOTP
 ├── src/                   UI React 19, Vite, Tailwind CSS 4, Zustand, motion
-├── src-tauri/             shell Tauri 2, perintah IPC, adapter biometrik dan papan klip
-│   └── gen/android/       proyek Android hasil tauri android init
+├── src-tauri/             shell Tauri 2, perintah IPC, plugin sistem Android, adapter biometrik dan papan klip
+│   └── gen/android/       proyek Android hasil tauri android init, layanan isi otomatis, activity autentikasi
 ├── stages/                kontrak tahap kerja
 ├── _shared/               stack dan konvensi proyek
 ├── _templates/            templat kontrak tahap

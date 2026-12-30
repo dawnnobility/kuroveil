@@ -73,7 +73,7 @@ mod android {
         env: &mut JNIEnv<'local>,
         value: &JString<'local>,
     ) -> Option<String> {
-        if value.as_ref().as_raw().is_null() {
+        if value.as_raw().is_null() {
             return None;
         }
         env.get_string(value).ok().map(String::from)
