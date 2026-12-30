@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 use vault_core::VaultError;
 use vault_core::constants::BACKUP_MAX_BYTES;
 use vault_core::envelope::Envelope;
+use vault_core::key::Key;
+use vault_core::model::Vault;
 
 const PRIMARY_FILE: &str = "vault.json";
 const BACKUP_FILE: &str = "vault.bak.json";
@@ -51,6 +53,21 @@ pub fn load_candidates(dir: &Path) -> Vec<LoadedEnvelope> {
         }
     }
     candidates
+}
+
+/// Membuka kandidat pertama yang cocok dengan kata sandi induk.
+pub fn unlock_candidate(
+    candidates: &[LoadedEnvelope],
+    master_password: &str,
+) -> Result<(usize, Vault, Key), VaultError> {
+    let mut last_error = None;
+    for (index, candidate) in candidates.iter().enumerate() {
+        match candidate.envelope.unlock(master_password) {
+            Ok((vault, key)) => return Ok((index, vault, key)),
+            Err(error) => last_error = Some(error),
+        }
+    }
+    Err(last_error.unwrap_or(VaultError::InvalidCredentials))
 }
 
 pub fn save_envelope(dir: &Path, envelope: &Envelope) -> Result<(), VaultError> {

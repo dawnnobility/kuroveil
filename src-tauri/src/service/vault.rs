@@ -8,7 +8,7 @@ use super::{StatusView, UnlockResult, VaultService};
 use crate::error::CommandError;
 use crate::storage::{
     BiometricRecord, EnvelopeSource, load_candidates, read_biometric, remove_biometric,
-    restore_primary, save_envelope, vault_exists, write_biometric,
+    restore_primary, save_envelope, unlock_candidate, vault_exists, write_biometric,
 };
 
 impl VaultService {
@@ -59,25 +59,22 @@ impl VaultService {
         session
             .check_unlock_throttle(now)
             .map_err(CommandError::from_vault)?;
-        let mut last_error = None;
-        for candidate in candidates {
-            match session.unlock(&candidate.envelope, master_password, now) {
-                Ok(()) => {
-                    let restored_from_backup = candidate.source == EnvelopeSource::Backup;
-                    if restored_from_backup {
-                        let _ = restore_primary(&self.dir, &candidate.envelope);
-                    }
-                    return Ok(UnlockResult {
-                        restored_from_backup,
-                    });
-                }
-                Err(error) => {
-                    last_error = Some(CommandError::from_vault(error));
-                }
+        let (index, vault, dek) = match unlock_candidate(&candidates, master_password) {
+            Ok(unlocked) => unlocked,
+            Err(error) => {
+                session.register_unlock_failure(now);
+                return Err(CommandError::from_vault(error));
             }
+        };
+        let candidate = &candidates[index];
+        let restored_from_backup = candidate.source == EnvelopeSource::Backup;
+        if restored_from_backup {
+            let _ = restore_primary(&self.dir, &candidate.envelope);
         }
-        session.register_unlock_failure(now);
-        Err(last_error.unwrap_or_else(|| CommandError::from_vault(VaultError::InvalidCredentials)))
+        session.install_restored(&candidate.envelope, dek, vault, now);
+        Ok(UnlockResult {
+            restored_from_backup,
+        })
     }
 
     pub fn unlock_biometric(&self) -> Result<UnlockResult, CommandError> {

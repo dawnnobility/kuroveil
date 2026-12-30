@@ -114,16 +114,12 @@ impl AutofillSession {
             return Err(AutofillError::StorageFailed);
         }
 
-        let mut unlocked_vault = None;
-        for candidate in candidates {
-            if let Ok((vault, _key)) = candidate.envelope.unlock(password) {
-                unlocked_vault = Some(vault);
-                break;
+        let vault = match crate::storage::unlock_candidate(&candidates, password) {
+            Ok((_, vault, _key)) => vault,
+            Err(_) => {
+                state.throttle.register_failure(now_ms);
+                return Err(AutofillError::InvalidCredentials);
             }
-        }
-        let Some(vault) = unlocked_vault else {
-            state.throttle.register_failure(now_ms);
-            return Err(AutofillError::InvalidCredentials);
         };
 
         let (matched, site_mismatch) = autofill_candidates(&vault.entries, web_domain);
