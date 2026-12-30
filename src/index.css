@@ -583,23 +583,6 @@ html[data-theme="kabut"] {
     animation: kv-spin 2.2s linear infinite;
   }
 
-  /* Cincin kunci otomatis: menguras sesuai setelan, mengisi lagi saat ada aktivitas. */
-  .kv-lock-ring {
-    stroke-dasharray: 100;
-    stroke-dashoffset: 0;
-    animation:
-      kv-lock-drain var(--kv-lock-ms, 120s) linear both,
-      kv-lock-refill 420ms var(--ease-kv) both;
-  }
-
-  .kv-lock-head {
-    transform-box: view-box;
-    transform-origin: 22px 22px;
-    animation:
-      kv-lock-orbit var(--kv-lock-ms, 120s) linear both,
-      kv-lock-head-pulse 1.6s ease-in-out infinite;
-  }
-
   /* Roda kombinasi di belakang judul Brankas. */
   .kv-dial-outer,
   .kv-dial-inner {
@@ -613,19 +596,6 @@ html[data-theme="kabut"] {
 
   .kv-dial-inner {
     animation: kv-dial-turn 110s linear infinite;
-  }
-
-  /* Fleuron bernapas dari tengah ke tepi. */
-  .kv-fl-part {
-    animation: kv-fleuron-breathe 4s ease-in-out infinite both;
-  }
-
-  .kv-fl-mid {
-    animation-delay: 0.2s;
-  }
-
-  .kv-fl-edge {
-    animation-delay: 0.4s;
   }
 
   .kv-entry {
@@ -998,59 +968,9 @@ html[data-theme="kabut"] {
   }
 }
 
-@keyframes kv-lock-orbit {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(-360deg);
-  }
-}
-
-@keyframes kv-lock-head-pulse {
-  0%,
-  100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0.3;
-  }
-}
-
-@keyframes kv-lock-drain {
-  from {
-    stroke-dashoffset: 0;
-  }
-  to {
-    stroke-dashoffset: 100;
-  }
-}
-
-@keyframes kv-lock-refill {
-  from {
-    opacity: 0.45;
-  }
-  to {
-    opacity: 0.95;
-  }
-}
-
 @keyframes kv-dial-turn {
   to {
     transform: rotate(-360deg);
-  }
-}
-
-@keyframes kv-fleuron-breathe {
-  0%,
-  100% {
-    opacity: 0.22;
-  }
-  14% {
-    opacity: 1;
-  }
-  40% {
-    opacity: 0.5;
   }
 }
 
@@ -1070,25 +990,9 @@ html[data-motion="reduced"] .kv-btn:active:not(:disabled) {
   transform: none;
 }
 
-/* Cincin kunci tetap penuh dan roda/Fleuron diam; kilau disembunyikan. */
-html[data-motion="reduced"] .kv-lock-ring {
-  animation: none !important;
-  stroke-dashoffset: 0 !important;
-  opacity: 0.95 !important;
-}
-
-html[data-motion="reduced"] .kv-lock-head {
-  animation: none !important;
-  opacity: 0 !important;
-}
-
+/* Roda kombinasi diam; kilau disembunyikan. */
 html[data-motion="reduced"] .kv-dial-outer,
 html[data-motion="reduced"] .kv-dial-inner,
-html[data-motion="reduced"] .kv-fl-part,
 html[data-motion="reduced"] .kv-mark-sheen {
   animation: none !important;
-}
-
-html[data-motion="reduced"] .kv-fl-part {
-  opacity: 1;
 }

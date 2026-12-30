@@ -314,7 +314,6 @@ export function VaultScreen() {
                 {t.vault.title}
               </h1>
             </div>
-            <Fleuron breathe className="relative z-10 h-3.5 w-16 text-kv-amber" />
             <p className="relative z-10 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-kv-fog">
               {!entriesLoading && (
                 <span className="inline-flex items-center gap-1.5 font-mono text-xs uppercase tracking-[0.12em] text-kv-fog">

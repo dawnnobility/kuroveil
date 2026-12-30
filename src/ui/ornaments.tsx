@@ -2,17 +2,10 @@ import type { ReactNode } from "react";
 
 export interface FleuronProps {
   className?: string;
-  /** Lozenge menyala bergiliran dari tengah ke tepi. */
-  breathe?: boolean;
 }
 
 /** Deretan lozenge kecil sebagai ornamen judul; murni hiasan. */
-export function Fleuron({
-  className = "h-3 w-11",
-  breathe = false,
-}: FleuronProps) {
-  const part = (extra = "") =>
-    breathe ? `kv-fl-part${extra ? ` ${extra}` : ""}` : undefined;
+export function Fleuron({ className = "h-3 w-11" }: FleuronProps) {
   return (
     <svg
       viewBox="0 0 60 12"
@@ -25,41 +18,20 @@ export function Fleuron({
         fill="none"
         stroke="currentColor"
         strokeWidth="1.4"
-        className={part()}
       />
-      <path
-        d="M30 4.1l2.1 1.9-2.1 1.9-2.1-1.9z"
-        fill="currentColor"
-        className={part()}
-      />
+      <path d="M30 4.1l2.1 1.9-2.1 1.9-2.1-1.9z" fill="currentColor" />
       <path
         d="M17 3.1l3.2 2.9-3.2 2.9-3.2-2.9z"
         fill="currentColor"
         fillOpacity=".55"
-        className={part("kv-fl-mid")}
       />
       <path
         d="M43 3.1l3.2 2.9-3.2 2.9-3.2-2.9z"
         fill="currentColor"
         fillOpacity=".55"
-        className={part("kv-fl-mid")}
       />
-      <circle
-        cx="8.4"
-        cy="6"
-        r="1.3"
-        fill="currentColor"
-        fillOpacity=".5"
-        className={part("kv-fl-edge")}
-      />
-      <circle
-        cx="51.6"
-        cy="6"
-        r="1.3"
-        fill="currentColor"
-        fillOpacity=".5"
-        className={part("kv-fl-edge")}
-      />
+      <circle cx="8.4" cy="6" r="1.3" fill="currentColor" fillOpacity=".5" />
+      <circle cx="51.6" cy="6" r="1.3" fill="currentColor" fillOpacity=".5" />
     </svg>
   );
 }
