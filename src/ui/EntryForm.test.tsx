@@ -14,7 +14,7 @@ import type { EntryMeta } from "../lib/types";
 import { defaultPrefs, usePrefs } from "../store/usePrefs";
 import { useVault } from "../store/useVault";
 import { installApiMock, type ApiMock } from "../test/api.mock";
-import { EntryForm } from "./EntryForm";
+import { buildEntryInput, EntryForm } from "./EntryForm";
 
 const META: EntryMeta = {
   id: "e1",
@@ -40,6 +40,9 @@ const PASSWORD_ERROR =
 const NOTES_ERROR =
   "Catatan maks. 10.000 karakter; hanya baris baru dan tab yang boleh sebagai karakter kontrol.";
 const URL_ERROR = "URL maks. 2048 karakter tanpa karakter kontrol.";
+const CARD_HOLDER_ERROR =
+  "Nama pemegang kartu wajib diisi (1–120 karakter) tanpa karakter kontrol.";
+const CARD_NUMBER_ERROR = "Nomor kartu harus 12–19 digit angka.";
 
 function resetStore() {
   useVault.setState({
@@ -47,6 +50,7 @@ function resetStore() {
     biometricUnlock: false,
     error: null,
     entries: [],
+    allEntries: [],
     query: "",
     entriesLoading: false,
     toast: null,
@@ -250,6 +254,9 @@ describe("EntryForm mode tambah", () => {
     await waitFor(() =>
       expect(mocks.saveEntry).toHaveBeenCalledWith({
         id: null,
+        kind: "login",
+        tags: [],
+        card: null,
         title: "Bank",
         username: "budi",
         password: "rahasia",
@@ -474,6 +481,9 @@ describe("EntryForm mode ubah", () => {
     await waitFor(() =>
       expect(mocks.saveEntry).toHaveBeenCalledWith({
         id: "e1",
+        kind: "login",
+        tags: [],
+        card: null,
         title: "Bank",
         username: "budi",
         password: "rahasia",
@@ -510,6 +520,9 @@ describe("EntryForm mode ubah", () => {
     await waitFor(() =>
       expect(mocks.saveEntry).toHaveBeenCalledWith({
         id: "e1",
+        kind: "login",
+        tags: [],
+        card: null,
         title: "Bank Baru",
         username: "budi",
         password: "rahasia",
@@ -645,6 +658,9 @@ describe("EntryForm mode ubah", () => {
     await waitFor(() =>
       expect(mocks.saveEntry).toHaveBeenCalledWith({
         id: "e1",
+        kind: "login",
+        tags: [],
+        card: null,
         title: "Bank",
         username: "budi",
         password: "rahasia",
@@ -867,6 +883,9 @@ describe("EntryForm saat dokumen tersembunyi", () => {
     await waitFor(() =>
       expect(mocks.saveEntry).toHaveBeenCalledWith({
         id: null,
+        kind: "login",
+        tags: [],
+        card: null,
         title: "Bank",
         username: "budi",
         password: "baru",
@@ -1063,6 +1082,9 @@ describe("EntryForm fokus dan percobaan ulang", () => {
     await waitFor(() =>
       expect(mocks.saveEntry).toHaveBeenCalledWith({
         id: null,
+        kind: "login",
+        tags: [],
+        card: null,
         title: "\uFEFFBank\uFEFF",
         username: "\uFEFFbudi\uFEFF",
         password: "rahasia",
@@ -1093,6 +1115,9 @@ describe("EntryForm URL, favorit, dan kekuatan sandi", () => {
     await waitFor(() =>
       expect(mocks.saveEntry).toHaveBeenCalledWith({
         id: null,
+        kind: "login",
+        tags: [],
+        card: null,
         title: "Bank",
         username: "budi",
         password: "rahasia",
@@ -1191,6 +1216,9 @@ describe("EntryForm URL, favorit, dan kekuatan sandi", () => {
     await waitFor(() =>
       expect(mocks.saveEntry).toHaveBeenCalledWith({
         id: "e1",
+        kind: "login",
+        tags: [],
+        card: null,
         title: "Bank",
         username: "budi",
         password: "rahasia",
@@ -1199,6 +1227,609 @@ describe("EntryForm URL, favorit, dan kekuatan sandi", () => {
         favorite: false,
         totp: { action: "keep" },
       }),
+    );
+  });
+});
+
+describe("buildEntryInput", () => {
+  const base = {
+    entry: null,
+    kind: "login" as const,
+    title: "  Bank  ",
+    username: "  budi  ",
+    password: "rahasia",
+    notes: "catatan",
+    url: "  https://contoh.id  ",
+    favorite: true,
+    totp: { action: "keep" } as const,
+    tags: [" Kerja ", "kerja", "rumah"],
+    card: { holder: "x", number: "1", expiry: "y", securityCode: "1" },
+  };
+
+  it("login membentuk input bersih dengan card null", () => {
+    expect(buildEntryInput(base)).toEqual({
+      id: null,
+      kind: "login",
+      title: "Bank",
+      username: "budi",
+      password: "rahasia",
+      notes: "catatan",
+      url: "https://contoh.id",
+      favorite: true,
+      totp: { action: "keep" },
+      tags: ["Kerja", "rumah"],
+      card: null,
+    });
+  });
+
+  it("kartu mengosongkan field login dan menormalkan nomor", () => {
+    expect(
+      buildEntryInput({
+        ...base,
+        entry: { id: "e2" },
+        kind: "card",
+        totp: { action: "remove" },
+        card: {
+          holder: "  Budi  ",
+          number: "4111 1111-1111 1111",
+          expiry: " 01/30 ",
+          securityCode: " 123 ",
+        },
+      }),
+    ).toEqual({
+      id: "e2",
+      kind: "card",
+      title: "Bank",
+      username: "",
+      password: "",
+      notes: "catatan",
+      url: "",
+      favorite: true,
+      totp: { action: "remove" },
+      tags: ["Kerja", "rumah"],
+      card: {
+        holder: "Budi",
+        number: "4111111111111111",
+        expiry: "01/30",
+        securityCode: "123",
+      },
+    });
+  });
+
+  it("catatan mengosongkan field login, totp, dan card", () => {
+    expect(
+      buildEntryInput({
+        ...base,
+        kind: "note",
+        totp: { action: "remove" },
+      }),
+    ).toEqual({
+      id: null,
+      kind: "note",
+      title: "Bank",
+      username: "",
+      password: "",
+      notes: "catatan",
+      url: "",
+      favorite: true,
+      totp: { action: "remove" },
+      tags: ["Kerja", "rumah"],
+      card: null,
+    });
+  });
+});
+
+describe("EntryForm jenis entri", () => {
+  it("mode tambah menampilkan pemilih jenis dan menyimpan kartu", async () => {
+    const user = userEvent.setup();
+    mocks.saveEntry.mockResolvedValue({
+      ...META,
+      id: "e2",
+      kind: "card",
+      title: "Kartu BCA",
+    });
+    const onSaved = vi.fn();
+    render(<EntryForm entry={null} onClose={vi.fn()} onSaved={onSaved} />);
+
+    expect(screen.getByTestId("tombol-jenis-login")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(screen.getByTestId("tombol-jenis-card")).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+    expect(screen.queryByTestId("input-card-holder")).not.toBeInTheDocument();
+
+    await user.click(screen.getByTestId("tombol-jenis-card"));
+    expect(screen.getByTestId("tombol-jenis-card")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(screen.queryByTestId("input-username")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("input-password")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("input-url")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("input-totp-aktif")).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByTestId("input-judul"), {
+      target: { value: "Kartu BCA" },
+    });
+    fireEvent.change(screen.getByTestId("input-card-holder"), {
+      target: { value: " Budi Santoso " },
+    });
+    fireEvent.change(screen.getByTestId("input-card-number"), {
+      target: { value: "4111 1111-1111 1111" },
+    });
+    fireEvent.change(screen.getByTestId("input-card-expiry"), {
+      target: { value: "01/30" },
+    });
+    fireEvent.change(screen.getByTestId("input-card-security"), {
+      target: { value: "123" },
+    });
+    fireEvent.change(screen.getByTestId("input-notes"), {
+      target: { value: "catatan kartu" },
+    });
+    fireEvent.change(screen.getByTestId("input-tag"), {
+      target: { value: "Kartu" },
+    });
+    await user.click(screen.getByTestId("tombol-tambah-tag"));
+    await user.click(screen.getByTestId("tombol-simpan"));
+
+    await waitFor(() =>
+      expect(mocks.saveEntry).toHaveBeenCalledWith({
+        id: null,
+        kind: "card",
+        title: "Kartu BCA",
+        username: "",
+        password: "",
+        notes: "catatan kartu",
+        url: "",
+        favorite: false,
+        totp: { action: "remove" },
+        tags: ["Kartu"],
+        card: {
+          holder: "Budi Santoso",
+          number: "4111111111111111",
+          expiry: "01/30",
+          securityCode: "123",
+        },
+      }),
+    );
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+  });
+
+  it("pilih Catatan hanya menampilkan catatan, tag, dan favorit lalu menyimpan", async () => {
+    const user = userEvent.setup();
+    mocks.saveEntry.mockResolvedValue({
+      ...META,
+      id: "e3",
+      kind: "note",
+      title: "Catatan",
+    });
+    render(<EntryForm entry={null} onClose={vi.fn()} onSaved={vi.fn()} />);
+
+    await user.click(screen.getByTestId("tombol-jenis-note"));
+    expect(screen.getByTestId("input-notes")).toBeInTheDocument();
+    expect(screen.getByTestId("input-tag")).toBeInTheDocument();
+    expect(screen.getByTestId("input-favorit")).toBeInTheDocument();
+    expect(screen.queryByTestId("input-username")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("input-password")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("input-url")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("input-card-holder")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("input-totp-aktif")).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByTestId("input-judul"), {
+      target: { value: "Catatan" },
+    });
+    fireEvent.change(screen.getByTestId("input-notes"), {
+      target: { value: "  baris rahasia \n" },
+    });
+    fireEvent.change(screen.getByTestId("input-tag"), {
+      target: { value: "Pribadi" },
+    });
+    fireEvent.keyDown(screen.getByTestId("input-tag"), { key: "Enter" });
+    await user.click(screen.getByTestId("input-favorit"));
+    expect(mocks.saveEntry).not.toHaveBeenCalled();
+    await user.click(screen.getByTestId("tombol-simpan"));
+
+    await waitFor(() =>
+      expect(mocks.saveEntry).toHaveBeenCalledWith({
+        id: null,
+        kind: "note",
+        title: "Catatan",
+        username: "",
+        password: "",
+        notes: "  baris rahasia \n",
+        url: "",
+        favorite: true,
+        totp: { action: "remove" },
+        tags: ["Pribadi"],
+        card: null,
+      }),
+    );
+  });
+
+  it("validasi kartu menampilkan pesan galat dan memfokuskan field pertama", async () => {
+    const user = userEvent.setup();
+    render(<EntryForm entry={null} onClose={vi.fn()} onSaved={vi.fn()} />);
+
+    await user.click(screen.getByTestId("tombol-jenis-card"));
+    fireEvent.change(screen.getByTestId("input-judul"), {
+      target: { value: "Kartu" },
+    });
+    await user.click(screen.getByTestId("tombol-simpan"));
+
+    const holder = screen.getByTestId("input-card-holder");
+    expect(mocks.saveEntry).not.toHaveBeenCalled();
+    expect(holder).toHaveAttribute("aria-invalid", "true");
+    expect(holder).toHaveAttribute("aria-describedby", "galat-card-holder");
+    expect(screen.getByText(CARD_HOLDER_ERROR)).toBeInTheDocument();
+    expect(holder).toHaveFocus();
+    expect(screen.getByText(CARD_NUMBER_ERROR)).toBeInTheDocument();
+  });
+
+  it("validasi catatan wajib berisi dan memfokuskan catatan", async () => {
+    const user = userEvent.setup();
+    render(<EntryForm entry={null} onClose={vi.fn()} onSaved={vi.fn()} />);
+
+    await user.click(screen.getByTestId("tombol-jenis-note"));
+    fireEvent.change(screen.getByTestId("input-judul"), {
+      target: { value: "Catatan" },
+    });
+    await user.click(screen.getByTestId("tombol-simpan"));
+
+    expect(mocks.saveEntry).not.toHaveBeenCalled();
+    expect(
+      screen.getByText("Catatan wajib diisi untuk entri catatan."),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("input-notes")).toHaveFocus();
+  });
+
+  it("jenis entri tidak bisa diubah saat mengubah entri", async () => {
+    mocks.reveal.mockResolvedValue("rahasia");
+    render(<EntryForm entry={META} onClose={vi.fn()} onSaved={vi.fn()} />);
+
+    expect(await screen.findByTestId("jenis-entri-tetap")).toHaveTextContent(
+      "Login",
+    );
+    expect(screen.queryByTestId("tombol-jenis-login")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("tombol-jenis-card")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("tombol-jenis-note")).not.toBeInTheDocument();
+  });
+});
+
+describe("EntryForm tag", () => {
+  it("menambah lewat tombol dan Enter, menolak duplikat case-insensitive, menghapus chip", async () => {
+    const user = userEvent.setup();
+    useVault.setState({
+      allEntries: [
+        { ...META, id: "a", tags: ["Kerja", "Bank"] },
+        { ...META, id: "b", tags: ["rumah", "kerja"] },
+      ],
+    });
+    render(<EntryForm entry={null} onClose={vi.fn()} onSaved={vi.fn()} />);
+
+    expect(screen.getByTestId("saran-tag-Bank")).toBeInTheDocument();
+    expect(screen.getByTestId("saran-tag-Kerja")).toBeInTheDocument();
+    expect(screen.getByTestId("saran-tag-rumah")).toBeInTheDocument();
+
+    await user.click(screen.getByTestId("saran-tag-Kerja"));
+    expect(screen.getByTestId("chip-tag-Kerja")).toBeInTheDocument();
+    expect(screen.queryByTestId("saran-tag-Kerja")).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByTestId("input-tag"), {
+      target: { value: "  Hobi  " },
+    });
+    await user.click(screen.getByTestId("tombol-tambah-tag"));
+    expect(screen.getByTestId("chip-tag-Hobi")).toHaveTextContent("Hobi");
+
+    fireEvent.change(screen.getByTestId("input-tag"), {
+      target: { value: "hobi" },
+    });
+    fireEvent.keyDown(screen.getByTestId("input-tag"), { key: "Enter" });
+    expect(
+      screen.getAllByTestId(/^chip-tag-/).map((chip) => chip.dataset.testid),
+    ).toEqual(["chip-tag-Kerja", "chip-tag-Hobi"]);
+    expect(mocks.saveEntry).not.toHaveBeenCalled();
+
+    await user.click(screen.getByTestId("hapus-tag-Hobi"));
+    expect(screen.queryByTestId("chip-tag-Hobi")).not.toBeInTheDocument();
+  });
+
+  it("maksimal 10 tag dan tag invalid ditolak", async () => {
+    const user = userEvent.setup();
+    render(<EntryForm entry={null} onClose={vi.fn()} onSaved={vi.fn()} />);
+
+    fireEvent.change(screen.getByTestId("input-tag"), {
+      target: { value: "a".repeat(25) },
+    });
+    await user.click(screen.getByTestId("tombol-tambah-tag"));
+    expect(screen.queryByTestId(/^chip-tag-/)).not.toBeInTheDocument();
+    expect(screen.getByTestId("input-tag")).toHaveAttribute(
+      "aria-describedby",
+      "galat-tags",
+    );
+    expect(
+      screen.getByText(
+        "Tag maks. 10 buah; tiap tag 1–24 karakter tanpa karakter kontrol.",
+      ),
+    ).toBeInTheDocument();
+
+    for (let index = 1; index <= 10; index += 1) {
+      fireEvent.change(screen.getByTestId("input-tag"), {
+        target: { value: `tag-${index}` },
+      });
+      await user.click(screen.getByTestId("tombol-tambah-tag"));
+    }
+    expect(screen.getAllByTestId(/^chip-tag-/)).toHaveLength(10);
+
+    fireEvent.change(screen.getByTestId("input-tag"), {
+      target: { value: "tag-11" },
+    });
+    await user.click(screen.getByTestId("tombol-tambah-tag"));
+    expect(screen.queryByTestId("chip-tag-tag-11")).not.toBeInTheDocument();
+    expect(screen.getAllByTestId(/^chip-tag-/)).toHaveLength(10);
+    expect(screen.getByText("Maksimal 10 tag.")).toBeInTheDocument();
+  });
+});
+
+describe("EntryForm tautan otpauth", () => {
+  const LINK =
+    "otpauth://totp/Bank:budi?secret=JBSWY3DPEHPK3PXP&algorithm=SHA256&digits=8&period=30";
+
+  it("blur tautan otpauth mengisi rahasia, algoritma, dan digit lalu menyimpan", async () => {
+    const user = userEvent.setup();
+    mocks.parseOtpauth.mockResolvedValue({
+      secret: "JBSWY3DPEHPK3PXP",
+      algorithm: "SHA256",
+      digits: 8,
+      period: 30,
+    });
+    mocks.saveEntry.mockResolvedValue(META);
+    render(<EntryForm entry={null} onClose={vi.fn()} onSaved={vi.fn()} />);
+
+    fillValid();
+    await user.click(screen.getByTestId("input-totp-aktif"));
+    const secret = screen.getByTestId("input-totp-rahasia");
+    fireEvent.change(secret, { target: { value: LINK } });
+    fireEvent.blur(secret);
+
+    await waitFor(() => expect(mocks.parseOtpauth).toHaveBeenCalledWith(LINK));
+    await waitFor(() => expect(secret).toHaveValue("JBSWY3DPEHPK3PXP"));
+    expect(screen.getByTestId("input-totp-algoritma")).toHaveValue("SHA256");
+    expect(screen.getByTestId("input-totp-digit")).toHaveValue("8");
+
+    await user.click(screen.getByTestId("tombol-simpan"));
+    await waitFor(() =>
+      expect(mocks.saveEntry).toHaveBeenCalledWith(
+        expect.objectContaining({
+          kind: "login",
+          totp: {
+            action: "set",
+            value: {
+              secret: "JBSWY3DPEHPK3PXP",
+              algorithm: "SHA256",
+              digits: 8,
+              period: 30,
+            },
+          },
+        }),
+      ),
+    );
+  });
+
+  it("tautan otpauth invalid menampilkan pesan dan tidak memanggil saveEntry", async () => {
+    const user = userEvent.setup();
+    mocks.parseOtpauth.mockRejectedValue(
+      new ApiError("INVALID_ENTRY", "Tautan otpauth:// tidak valid."),
+    );
+    render(<EntryForm entry={null} onClose={vi.fn()} onSaved={vi.fn()} />);
+
+    fillValid();
+    await user.click(screen.getByTestId("input-totp-aktif"));
+    const secret = screen.getByTestId("input-totp-rahasia");
+    fireEvent.change(secret, { target: { value: "otpauth://salah" } });
+    fireEvent.blur(secret);
+
+    expect(
+      await screen.findByText("Tautan otpauth:// tidak valid."),
+    ).toBeInTheDocument();
+    expect(secret).toHaveAttribute("aria-invalid", "true");
+
+    await user.click(screen.getByTestId("tombol-simpan"));
+    await waitFor(() =>
+      expect(mocks.parseOtpauth).toHaveBeenCalledTimes(2),
+    );
+    expect(mocks.saveEntry).not.toHaveBeenCalled();
+  });
+
+  it("parse otpauth saat menyimpan dipakai untuk nilai totp", async () => {
+    const user = userEvent.setup();
+    mocks.parseOtpauth.mockResolvedValue({
+      secret: "JBSWY3DPEHPK3PXP",
+      algorithm: "SHA1",
+      digits: 6,
+      period: 30,
+    });
+    mocks.saveEntry.mockResolvedValue(META);
+    render(<EntryForm entry={null} onClose={vi.fn()} onSaved={vi.fn()} />);
+
+    fillValid();
+    await user.click(screen.getByTestId("input-totp-aktif"));
+    fireEvent.change(screen.getByTestId("input-totp-rahasia"), {
+      target: { value: `  ${LINK}  ` },
+    });
+    fireEvent.submit(screen.getByTestId("tombol-simpan").closest("form")!);
+
+    await waitFor(() =>
+      expect(mocks.saveEntry).toHaveBeenCalledWith(
+        expect.objectContaining({
+          totp: {
+            action: "set",
+            value: {
+              secret: "JBSWY3DPEHPK3PXP",
+              algorithm: "SHA1",
+              digits: 6,
+              period: 30,
+            },
+          },
+        }),
+      ),
+    );
+  });
+});
+
+describe("EntryForm mode ubah kartu dan catatan", () => {
+  it("entri kartu memuat empat field kartu lalu catatan dan menyimpan", async () => {
+    const user = userEvent.setup();
+    const cardEntry: EntryMeta = {
+      ...META,
+      id: "e2",
+      kind: "card",
+      title: "Kartu BCA",
+      username: "",
+      url: "",
+      tags: ["bank"],
+      hasNotes: true,
+    };
+    const values: Record<string, string> = {
+      cardHolder: "Budi Santoso",
+      cardNumber: "4111111111111111",
+      cardExpiry: "01/30",
+      cardSecurityCode: "123",
+      notes: "catatan kartu",
+    };
+    mocks.reveal.mockImplementation((_id, field) =>
+      Promise.resolve(values[field]),
+    );
+    mocks.saveEntry.mockResolvedValue({ ...cardEntry, title: "Kartu Baru" });
+    render(<EntryForm entry={cardEntry} onClose={vi.fn()} onSaved={vi.fn()} />);
+
+    await waitFor(() =>
+      expect(screen.getByTestId("input-card-holder")).toHaveValue(
+        "Budi Santoso",
+      ),
+    );
+    expect(screen.getByTestId("input-card-number")).toHaveValue(
+      "4111111111111111",
+    );
+    expect(screen.getByTestId("input-card-expiry")).toHaveValue("01/30");
+    expect(screen.getByTestId("input-card-security")).toHaveValue("123");
+    expect(screen.getByTestId("input-notes")).toHaveValue("catatan kartu");
+    expect(mocks.reveal.mock.calls).toEqual([
+      ["e2", "cardHolder"],
+      ["e2", "cardNumber"],
+      ["e2", "cardExpiry"],
+      ["e2", "cardSecurityCode"],
+      ["e2", "notes"],
+    ]);
+    expect(screen.getByTestId("jenis-entri-tetap")).toHaveTextContent("Kartu");
+    expect(screen.getByTestId("chip-tag-bank")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByTestId("input-judul"), {
+      target: { value: "Kartu Baru" },
+    });
+    await user.click(screen.getByTestId("tombol-simpan"));
+    await waitFor(() =>
+      expect(mocks.saveEntry).toHaveBeenCalledWith({
+        id: "e2",
+        kind: "card",
+        title: "Kartu Baru",
+        username: "",
+        password: "",
+        notes: "catatan kartu",
+        url: "",
+        favorite: false,
+        totp: { action: "remove" },
+        tags: ["bank"],
+        card: {
+          holder: "Budi Santoso",
+          number: "4111111111111111",
+          expiry: "01/30",
+          securityCode: "123",
+        },
+      }),
+    );
+  });
+
+  it("VERIFICATION_REQUIRED saat kartu memunculkan VerifySheet lalu melanjutkan urutan", async () => {
+    const user = userEvent.setup();
+    const cardEntry: EntryMeta = {
+      ...META,
+      id: "e2",
+      kind: "card",
+      username: "",
+      hasNotes: true,
+    };
+    const values: Record<string, string> = {
+      cardHolder: "Budi",
+      cardNumber: "4111111111111111",
+      cardExpiry: "01/30",
+      cardSecurityCode: "123",
+      notes: "catatan",
+    };
+    let attempts = 0;
+    mocks.reveal.mockImplementation((_id, field) => {
+      attempts += 1;
+      if (attempts === 1) {
+        return Promise.reject(
+          new ApiError("VERIFICATION_REQUIRED", "Verifikasi diperlukan."),
+        );
+      }
+      return Promise.resolve(values[field]);
+    });
+    render(<EntryForm entry={cardEntry} onClose={vi.fn()} onSaved={vi.fn()} />);
+
+    expect(await screen.findByTestId("lembar-verifikasi")).toBeInTheDocument();
+    await user.click(screen.getByTestId("tombol-gunakan-sidik-jari"));
+
+    await waitFor(() =>
+      expect(screen.getByTestId("input-card-holder")).toHaveValue("Budi"),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("input-notes")).toHaveValue("catatan"),
+    );
+    expect(screen.getByTestId("input-card-number")).toHaveValue(
+      "4111111111111111",
+    );
+    expect(screen.getByTestId("input-card-expiry")).toHaveValue("01/30");
+    expect(screen.getByTestId("input-card-security")).toHaveValue("123");
+  });
+
+  it("entri catatan memuat catatan lewat reveal", async () => {
+    const noteEntry: EntryMeta = {
+      ...META,
+      id: "e3",
+      kind: "note",
+      title: "Catatan",
+      username: "",
+      hasNotes: true,
+    };
+    mocks.reveal.mockResolvedValue("isi catatan");
+    render(<EntryForm entry={noteEntry} onClose={vi.fn()} onSaved={vi.fn()} />);
+
+    await waitFor(() =>
+      expect(screen.getByTestId("input-notes")).toHaveValue("isi catatan"),
+    );
+    expect(mocks.reveal).toHaveBeenCalledWith("e3", "notes");
+    expect(screen.queryByTestId("input-password")).not.toBeInTheDocument();
+  });
+
+  it("LOCKED saat memuat kartu memanggil handleLocked", async () => {
+    const cardEntry: EntryMeta = {
+      ...META,
+      id: "e2",
+      kind: "card",
+      username: "",
+      hasNotes: false,
+    };
+    mocks.reveal.mockRejectedValue(
+      new ApiError("LOCKED", "Brankas terkunci."),
+    );
+    render(<EntryForm entry={cardEntry} onClose={vi.fn()} onSaved={vi.fn()} />);
+
+    await waitFor(() =>
+      expect(useVault.getState().phase).toBe("locked"),
     );
   });
 });

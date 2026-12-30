@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { trimWhitespace, validateEntryInput } from "./validation";
+import type { CardFields, EntryKind } from "./types";
+import {
+  cleanTags,
+  digitsOnly,
+  trimWhitespace,
+  validateEntryInput,
+} from "./validation";
 
 const TITLE_ERROR =
   "Judul wajib diisi (1–120 karakter) tanpa karakter kontrol.";
@@ -10,14 +16,39 @@ const PASSWORD_ERROR =
 const NOTES_ERROR =
   "Catatan maks. 10.000 karakter; hanya baris baru dan tab yang boleh sebagai karakter kontrol.";
 const URL_ERROR = "URL maks. 2048 karakter tanpa karakter kontrol.";
+const TAG_ERROR =
+  "Tag maks. 10 buah; tiap tag 1–24 karakter tanpa karakter kontrol.";
+const CARD_HOLDER_ERROR =
+  "Nama pemegang kartu wajib diisi (1–120 karakter) tanpa karakter kontrol.";
+const CARD_NUMBER_ERROR = "Nomor kartu harus 12–19 digit angka.";
+const CARD_EXPIRY_ERROR =
+  "Masa berlaku kartu harus berformat MM/YY yang valid.";
+const CARD_SECURITY_CODE_ERROR =
+  "Kode keamanan kartu harus 3–4 digit angka.";
+const NOTE_REQUIRED_ERROR = "Catatan wajib diisi untuk entri catatan.";
 
-function input(overrides: Partial<Parameters<typeof validateEntryInput>[0]>) {
+function input(
+  overrides: Partial<Parameters<typeof validateEntryInput>[0]> = {},
+) {
   return {
+    kind: "login" as EntryKind,
     title: "Bank",
     username: "budi",
     password: "rahasia",
     notes: "",
     url: "",
+    tags: [] as string[],
+    card: null as CardFields | null,
+    ...overrides,
+  };
+}
+
+function card(overrides: Partial<CardFields> = {}): CardFields {
+  return {
+    holder: "Budi Santoso",
+    number: "4111 1111 1111 1111",
+    expiry: "01/30",
+    securityCode: "123",
     ...overrides,
   };
 }
@@ -194,11 +225,14 @@ describe("validateEntryInput", () => {
 
   it("melaporkan galat beberapa field sekaligus", () => {
     const errors = validateEntryInput({
+      kind: "login",
       title: " ",
       username: "u".repeat(201),
       password: "",
       notes: "\u0007",
       url: "https://contoh.id/\u0000",
+      tags: [],
+      card: null,
     });
     expect(errors).toEqual({
       title: TITLE_ERROR,
@@ -220,5 +254,249 @@ describe("validateEntryInput", () => {
         }),
       ),
     ).toEqual({});
+  });
+
+  it("Login mengabaikan card dan tetap memakai aturan lama", () => {
+    expect(
+      validateEntryInput(
+        input({ card: card({ holder: "", number: "x", expiry: "x" }) }),
+      ),
+    ).toEqual({});
+  });
+});
+
+describe("digitsOnly dan cleanTags", () => {
+  it("digitsOnly membuang spasi dan tanda hubung", () => {
+    expect(digitsOnly("4111 1111-1111 1111")).toBe("4111111111111111");
+    expect(digitsOnly(" 4111-1111 1111 ")).toBe("411111111111");
+    expect(digitsOnly("")).toBe("");
+    expect(digitsOnly("abcd")).toBe("abcd");
+  });
+
+  it("cleanTags memangkas, membuang kosong, dan dedupe dengan ejaan pertama", () => {
+    expect(
+      cleanTags([" Kerja ", "rumah", "kerja", "", "  ", "Rumah", " BANK "]),
+    ).toEqual(["Kerja", "rumah", "BANK"]);
+    expect(cleanTags([])).toEqual([]);
+  });
+});
+
+describe("validateEntryInput untuk kartu dan catatan", () => {
+  it("kartu valid tanpa galat; field Login diabaikan", () => {
+    expect(
+      validateEntryInput(
+        input({
+          kind: "card",
+          username: "u".repeat(201),
+          password: "",
+          url: "u".repeat(2049),
+          card: card(),
+        }),
+      ),
+    ).toEqual({});
+  });
+
+  it("kartu menerima nomor 12–19 digit dengan spasi atau tanda hubung", () => {
+    for (const number of [
+      "411111111111",
+      "4111 1111-1111 1111",
+      "4111111111111111111",
+      "4111-1111 1111 1111",
+    ]) {
+      expect(
+        validateEntryInput(input({ kind: "card", card: card({ number }) })),
+      ).toEqual({});
+    }
+  });
+
+  it("kartu menolak nomor 11 digit, 20 digit, dan huruf", () => {
+    for (const number of [
+      "41111111111",
+      "41111111111111111111",
+      "4111abcd11111111",
+      "4111 1111 111",
+      "٤١١١١١١١١١١١",
+    ]) {
+      expect(
+        validateEntryInput(input({ kind: "card", card: card({ number }) }))
+          .cardNumber,
+      ).toBe(CARD_NUMBER_ERROR);
+    }
+  });
+
+  it("kartu menerima masa berlaku MM/YY yang valid", () => {
+    for (const expiry of ["01/30", "12/99", " 06/45 "]) {
+      expect(
+        validateEntryInput(input({ kind: "card", card: card({ expiry }) })),
+      ).toEqual({});
+    }
+    for (const expiry of [
+      "13/30",
+      "00/30",
+      "1/30",
+      "12/3",
+      "ab/yy",
+      "12/3a",
+      "12-30",
+      "12/30/1",
+    ]) {
+      expect(
+        validateEntryInput(input({ kind: "card", card: card({ expiry }) }))
+          .cardExpiry,
+      ).toBe(CARD_EXPIRY_ERROR);
+    }
+  });
+
+  it("kartu menerima kode keamanan 3–4 digit ASCII", () => {
+    for (const securityCode of ["123", "1234", " 123 "]) {
+      expect(
+        validateEntryInput(
+          input({ kind: "card", card: card({ securityCode }) }),
+        ),
+      ).toEqual({});
+    }
+    for (const securityCode of ["12", "12345", "12a", "١٢٣"]) {
+      expect(
+        validateEntryInput(
+          input({ kind: "card", card: card({ securityCode }) }),
+        ).cardSecurityCode,
+      ).toBe(CARD_SECURITY_CODE_ERROR);
+    }
+  });
+
+  it("kartu menolak pemegang kosong, spasi, terlalu panjang, dan kontrol", () => {
+    for (const holder of ["", "   ", "a".repeat(121), "Budi\u0007"]) {
+      expect(
+        validateEntryInput(input({ kind: "card", card: card({ holder }) }))
+          .cardHolder,
+      ).toBe(CARD_HOLDER_ERROR);
+    }
+    expect(
+      validateEntryInput(
+        input({ kind: "card", card: card({ holder: "a".repeat(120) }) }),
+      ),
+    ).toEqual({});
+    expect(
+      validateEntryInput(
+        input({ kind: "card", card: card({ holder: "  Budi  " }) }),
+      ),
+    ).toEqual({});
+  });
+
+  it("kartu tanpa card melaporkan galat pemegang", () => {
+    const errors = validateEntryInput(
+      input({ kind: "card", card: null }),
+    );
+    expect(errors.cardHolder).toBe(CARD_HOLDER_ERROR);
+    expect(errors.cardNumber).toBeUndefined();
+    expect(errors.cardExpiry).toBeUndefined();
+    expect(errors.cardSecurityCode).toBeUndefined();
+  });
+
+  it("kartu tetap memeriksa judul, catatan, dan tag", () => {
+    const errors = validateEntryInput(
+      input({
+        kind: "card",
+        title: " ",
+        notes: "x\u0007",
+        tags: [""],
+        card: card({ holder: "", number: "1", expiry: "x", securityCode: "1" }),
+      }),
+    );
+    expect(errors).toEqual({
+      title: TITLE_ERROR,
+      notes: NOTES_ERROR,
+      tags: TAG_ERROR,
+      cardHolder: CARD_HOLDER_ERROR,
+      cardNumber: CARD_NUMBER_ERROR,
+      cardExpiry: CARD_EXPIRY_ERROR,
+      cardSecurityCode: CARD_SECURITY_CODE_ERROR,
+    });
+  });
+
+  it("catatan wajib berisi setelah trim", () => {
+    for (const notes of ["", "   ", "\n\t "]) {
+      expect(
+        validateEntryInput(input({ kind: "note", notes })).notes,
+      ).toBe(NOTE_REQUIRED_ERROR);
+    }
+    expect(
+      validateEntryInput(input({ kind: "note", notes: "  isi catatan  " })),
+    ).toEqual({});
+  });
+
+  it("catatan memakai aturan panjang dan kontrol lama", () => {
+    expect(
+      validateEntryInput(input({ kind: "note", notes: "n".repeat(10_001) }))
+        .notes,
+    ).toBe(NOTES_ERROR);
+    expect(
+      validateEntryInput(input({ kind: "note", notes: "x\u0007" })).notes,
+    ).toBe(NOTES_ERROR);
+    expect(
+      validateEntryInput(input({ kind: "note", notes: "baris\nbaris\tx" })),
+    ).toEqual({});
+  });
+
+  it("catatan mengabaikan nama pengguna, sandi, URL, dan kartu", () => {
+    expect(
+      validateEntryInput(
+        input({
+          kind: "note",
+          notes: "rahasia bebas",
+          username: "u".repeat(201),
+          password: "",
+          url: "u".repeat(2049),
+          card: card({ holder: "", number: "x" }),
+        }),
+      ),
+    ).toEqual({});
+  });
+});
+
+describe("validateEntryInput untuk tag", () => {
+  it("menerima maksimal 10 tag unik tanpa memedulikan huruf besar-kecil", () => {
+    const sepuluh = Array.from({ length: 10 }, (_, index) => `tag-${index}`);
+    expect(validateEntryInput(input({ tags: sepuluh }))).toEqual({});
+    expect(
+      validateEntryInput(
+        input({ tags: [...sepuluh, ...sepuluh.map((tag) => tag.toUpperCase())] }),
+      ),
+    ).toEqual({});
+    expect(validateEntryInput(input({ tags: ["  Kerja  ", "kerja"] }))).toEqual(
+      {},
+    );
+  });
+
+  it("menolak 11 tag unik setelah dedup", () => {
+    const sebelas = Array.from({ length: 11 }, (_, index) => `tag-${index}`);
+    expect(validateEntryInput(input({ tags: sebelas })).tags).toBe(TAG_ERROR);
+  });
+
+  it("menolak tag kosong, terlalu panjang, dan karakter kontrol", () => {
+    for (const tags of [
+      [""],
+      ["   "],
+      ["a".repeat(25)],
+      ["a".repeat(24) + "\u0007"],
+      ["Ker\na"],
+    ]) {
+      expect(validateEntryInput(input({ tags })).tags).toBe(TAG_ERROR);
+    }
+    expect(
+      validateEntryInput(input({ tags: ["a".repeat(24)] })),
+    ).toEqual({});
+  });
+
+  it("tag valid di-trim dan menghitung code point", () => {
+    expect(
+      validateEntryInput(input({ tags: ["  🏦".repeat(1) + "x".repeat(22)] })),
+    ).toEqual({});
+    expect(
+      validateEntryInput(input({ tags: ["🏦".repeat(24)] })),
+    ).toEqual({});
+    expect(
+      validateEntryInput(input({ tags: ["🏦".repeat(25)] })).tags,
+    ).toBe(TAG_ERROR);
   });
 });

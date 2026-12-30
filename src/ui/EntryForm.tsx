@@ -8,6 +8,7 @@ import {
 import {
   Check,
   CircleAlert,
+  CreditCard,
   Eye,
   EyeOff,
   FileText,
@@ -19,15 +20,19 @@ import {
   SquarePen,
   Star,
   StickyNote,
+  Tag,
   UserRound,
   Wand2,
+  X,
 } from "lucide-react";
 import { motion } from "motion/react";
-import { api, type ApiError } from "../lib/api";
+import { api, normalizeError, type ApiError } from "../lib/api";
 import { useBackButton } from "../lib/backButton";
 import {
   DEFAULT_TOTP_ALGORITHM,
   DEFAULT_TOTP_DIGITS,
+  TAG_MAX_CHARS,
+  TAG_MAX_COUNT,
   TOTP_ALGORITHMS,
   TOTP_DIGITS,
   TOTP_PERIOD_SECONDS,
@@ -38,15 +43,21 @@ import {
   type StrengthScore,
 } from "../lib/passwordStrength";
 import { attemptSecretAction } from "../lib/secretAction";
+import { uniqueTags } from "../lib/tags";
 import type {
+  CardFields,
   EntryInput,
+  EntryKind,
   EntryMeta,
   TotpAlgorithm,
   TotpChange,
   TotpDigits,
+  TotpInput,
 } from "../lib/types";
 import { useI18n } from "../lib/useI18n";
 import {
+  cleanTags,
+  digitsOnly,
   trimWhitespace,
   validateEntryInput,
   type EntryFieldErrors,
@@ -63,6 +74,8 @@ const NOTES_LOAD_CANCELLED =
   "Verifikasi dibatalkan. Catatan entri belum dimuat.";
 const HIDDEN_LOAD_CANCELLED =
   "Aplikasi tersembunyi. Muat ulang kata sandi dan catatan entri.";
+const CONTROL_CHAR = /[\u0000-\u001F\u007F-\u009F]/;
+const ENTRY_KINDS: EntryKind[] = ["login", "card", "note"];
 
 type FieldName = keyof EntryFieldErrors;
 
@@ -71,7 +84,12 @@ const FIELD_ORDER: FieldName[] = [
   "username",
   "password",
   "url",
+  "cardHolder",
+  "cardNumber",
+  "cardExpiry",
+  "cardSecurityCode",
   "notes",
+  "tags",
 ];
 
 const ERROR_IDS: Record<FieldName, string> = {
@@ -79,8 +97,17 @@ const ERROR_IDS: Record<FieldName, string> = {
   username: "galat-username",
   password: "galat-password",
   url: "galat-url",
+  cardHolder: "galat-card-holder",
+  cardNumber: "galat-card-number",
+  cardExpiry: "galat-card-expiry",
+  cardSecurityCode: "galat-card-security",
   notes: "galat-notes",
+  tags: "galat-tags",
 };
+
+function emptyCard(): CardFields {
+  return { holder: "", number: "", expiry: "", securityCode: "" };
+}
 
 const STRENGTH_BAR: Record<StrengthScore, string> = {
   0: "bg-kv-steel",
@@ -96,14 +123,64 @@ export interface EntryFormProps {
   onSaved(meta: EntryMeta): void;
 }
 
-interface EntryPayload {
+export interface BuildEntryInputParams {
+  entry: Pick<EntryMeta, "id"> | null;
+  kind: EntryKind;
   title: string;
   username: string;
   password: string;
+  notes: string;
   url: string;
   favorite: boolean;
-  notes: string;
   totp: TotpChange;
+  tags: readonly string[];
+  card: CardFields;
+}
+
+export function buildEntryInput(values: BuildEntryInputParams): EntryInput {
+  const base = {
+    id: values.entry?.id ?? null,
+    title: trimWhitespace(values.title),
+    favorite: values.favorite,
+    notes: values.notes,
+    tags: cleanTags(values.tags),
+  };
+  if (values.kind === "card") {
+    return {
+      ...base,
+      kind: "card",
+      username: "",
+      password: "",
+      url: "",
+      totp: { action: "remove" },
+      card: {
+        holder: trimWhitespace(values.card.holder),
+        number: digitsOnly(values.card.number),
+        expiry: trimWhitespace(values.card.expiry),
+        securityCode: trimWhitespace(values.card.securityCode),
+      },
+    };
+  }
+  if (values.kind === "note") {
+    return {
+      ...base,
+      kind: "note",
+      username: "",
+      password: "",
+      url: "",
+      totp: { action: "remove" },
+      card: null,
+    };
+  }
+  return {
+    ...base,
+    kind: "login",
+    username: trimWhitespace(values.username),
+    password: values.password,
+    url: trimWhitespace(values.url),
+    totp: values.totp,
+    card: null,
+  };
 }
 
 type TotpChoice = "keep" | "remove" | "set";
@@ -114,13 +191,21 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
   const { language, t } = useI18n();
   const reducedMotion = useMotionReduced();
   const handleLocked = useVault((state) => state.handleLocked);
+  const allEntries = useVault((state) => state.allEntries);
 
+  const [kind, setKind] = useState<EntryKind>(entry?.kind ?? "login");
   const [title, setTitle] = useState(entry ? entry.title : "");
   const [username, setUsername] = useState(entry ? entry.username : "");
   const [password, setPassword] = useState("");
   const [url, setUrl] = useState(entry ? entry.url : "");
   const [favorite, setFavorite] = useState(entry ? entry.favorite : false);
   const [notes, setNotes] = useState("");
+  const [card, setCard] = useState<CardFields>(emptyCard);
+  const [tags, setTags] = useState<string[]>(() =>
+    entry ? [...entry.tags] : [],
+  );
+  const [tagInput, setTagInput] = useState("");
+  const [tagError, setTagError] = useState<string | null>(null);
   const [totpChoice, setTotpChoice] = useState<TotpChoice>("keep");
   const [totpSecret, setTotpSecret] = useState("");
   const [totpAlgorithm, setTotpAlgorithm] = useState<TotpAlgorithm>(
@@ -146,6 +231,11 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
   const passwordFieldId = useId();
   const urlFieldId = useId();
   const notesFieldId = useId();
+  const cardHolderId = useId();
+  const cardNumberId = useId();
+  const cardExpiryId = useId();
+  const cardSecurityId = useId();
+  const tagInputId = useId();
   const totpSecretId = useId();
   const totpAlgorithmId = useId();
   const totpDigitsId = useId();
@@ -157,6 +247,11 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
   const passwordRef = useRef<HTMLInputElement>(null);
   const urlRef = useRef<HTMLInputElement>(null);
   const notesRef = useRef<HTMLTextAreaElement>(null);
+  const cardHolderRef = useRef<HTMLInputElement>(null);
+  const cardNumberRef = useRef<HTMLInputElement>(null);
+  const cardExpiryRef = useRef<HTMLInputElement>(null);
+  const cardSecurityRef = useRef<HTMLInputElement>(null);
+  const tagInputRef = useRef<HTMLInputElement>(null);
   const totpSecretRef = useRef<HTMLInputElement>(null);
   const saveRef = useRef<HTMLButtonElement>(null);
   const retryPasswordRef = useRef<HTMLButtonElement>(null);
@@ -241,6 +336,7 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
       setNotesLoading(false);
       setPassword("");
       setNotes("");
+      setCard(emptyCard());
       setTotpChoice("keep");
       setTotpSecret("");
       setTotpAlgorithm(DEFAULT_TOTP_ALGORITHM);
@@ -378,6 +474,87 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
     });
   }
 
+  async function loadCard(current: EntryMeta, generation: number) {
+    const steps: {
+      field: "cardHolder" | "cardNumber" | "cardExpiry" | "cardSecurityCode";
+      key: keyof CardFields;
+    }[] = [
+      { field: "cardHolder", key: "holder" },
+      { field: "cardNumber", key: "number" },
+      { field: "cardExpiry", key: "expiry" },
+      { field: "cardSecurityCode", key: "securityCode" },
+    ];
+    for (const step of steps) {
+      const result = await attemptSecretAction(() =>
+        api.reveal(current.id, step.field),
+      );
+      if (!isCurrent(generation)) return;
+      if (result.ok) {
+        const value = result.value;
+        setCard((prev) => ({ ...prev, [step.key]: value }));
+        continue;
+      }
+      if (result.verificationRequired) {
+        requestVerify(
+          () => {
+            if (isCurrent(generation)) {
+              void loadCard(current, generation);
+            }
+          },
+          () => {
+            if (!isCurrent(generation)) return;
+            setLoading(false);
+            setPasswordLoadError(PASSWORD_LOAD_CANCELLED);
+          },
+        );
+        return;
+      }
+      handleLockedOrAlert(result.error, (message) => {
+        setLoading(false);
+        setPasswordLoadError(message);
+      });
+      return;
+    }
+    setPasswordLoadError(null);
+    if (current.hasNotes) {
+      await loadNotes(current, generation);
+    } else {
+      setLoading(false);
+    }
+  }
+
+  async function loadNote(current: EntryMeta, generation: number) {
+    const result = await attemptSecretAction(() =>
+      api.reveal(current.id, "notes"),
+    );
+    if (!isCurrent(generation)) return;
+    if (result.ok) {
+      setNotes(result.value);
+      setNotesLoadError(null);
+      setLoading(false);
+      return;
+    }
+    if (result.verificationRequired) {
+      requestVerify(
+        () => {
+          if (isCurrent(generation)) {
+            void loadNote(current, generation);
+          }
+        },
+        () => {
+          if (!isCurrent(generation)) return;
+          setLoading(false);
+          setPasswordLoadError(NOTES_LOAD_CANCELLED);
+        },
+      );
+      return;
+    }
+    handleLockedOrAlert(result.error, (message) => {
+      setLoading(false);
+      setPasswordLoadError(message);
+    });
+  }
+
   function retryPasswordLoad() {
     if (entry === null || loading) return;
     generationRef.current += 1;
@@ -387,7 +564,13 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
     notesLoadingRef.current = false;
     setNotesLoading(false);
     setLoading(true);
-    void loadPassword(entry, generation);
+    if (entry.kind === "card") {
+      void loadCard(entry, generation);
+    } else if (entry.kind === "note") {
+      void loadNote(entry, generation);
+    } else {
+      void loadPassword(entry, generation);
+    }
   }
 
   function retryNotesLoad() {
@@ -402,12 +585,17 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
     if (entry === null) return;
     generationRef.current += 1;
     const generation = generationRef.current;
+    setKind(entry.kind);
     setTitle(entry.title);
     setUsername(entry.username);
     setUrl(entry.url);
     setFavorite(entry.favorite);
     setPassword("");
     setNotes("");
+    setCard(emptyCard());
+    setTags([...entry.tags]);
+    setTagInput("");
+    setTagError(null);
     setTotpChoice("keep");
     setTotpSecret("");
     setTotpAlgorithm(DEFAULT_TOTP_ALGORITHM);
@@ -417,7 +605,13 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
     setNotesLoadError(null);
     setNotesLoading(false);
     setLoading(true);
-    void loadPassword(entry, generation);
+    if (entry.kind === "card") {
+      void loadCard(entry, generation);
+    } else if (entry.kind === "note") {
+      void loadNote(entry, generation);
+    } else {
+      void loadPassword(entry, generation);
+    }
     // Muat saat entri berubah; percobaan ulang memakai aksi tertunda atau tombol Coba lagi.
   }, [entry]);
 
@@ -426,6 +620,11 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
     else if (field === "username") usernameRef.current?.focus();
     else if (field === "password") passwordRef.current?.focus();
     else if (field === "url") urlRef.current?.focus();
+    else if (field === "cardHolder") cardHolderRef.current?.focus();
+    else if (field === "cardNumber") cardNumberRef.current?.focus();
+    else if (field === "cardExpiry") cardExpiryRef.current?.focus();
+    else if (field === "cardSecurityCode") cardSecurityRef.current?.focus();
+    else if (field === "tags") tagInputRef.current?.focus();
     else notesRef.current?.focus();
   }
 
@@ -436,21 +635,95 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
     });
   }
 
-  async function runSave(values: EntryPayload, generation: number) {
+  async function parseOtpauthValue(raw: string): Promise<TotpInput | null> {
+    try {
+      const parsed = await api.parseOtpauth(raw);
+      if (!mountedRef.current) return null;
+      setTotpSecret(parsed.secret);
+      setTotpAlgorithm(parsed.algorithm);
+      setTotpDigits(parsed.digits);
+      setTotpError(null);
+      return parsed;
+    } catch (err) {
+      if (!mountedRef.current) return null;
+      const normalized = normalizeError(err);
+      if (normalized.code === "LOCKED") {
+        handleLocked();
+        return null;
+      }
+      setTotpError(normalized.message);
+      return null;
+    }
+  }
+
+  async function handleTotpBlur() {
+    if (kind !== "login" || totpChoice !== "set") return;
+    const raw = trimWhitespace(totpSecret);
+    if (!raw.toLowerCase().startsWith("otpauth://")) return;
+    await parseOtpauthValue(raw);
+  }
+
+  function selectKind(next: EntryKind) {
+    if (entry !== null || next === kind) return;
+    setKind(next);
+    setErrors({});
+    setSubmitError(null);
+    setTotpError(null);
+    setTagError(null);
+    setGeneratorOpen(false);
+  }
+
+  function addTag(raw: string) {
+    const tag = trimWhitespace(raw);
+    if (tag === "") {
+      setTagInput("");
+      return;
+    }
+    const length = [...tag].length;
+    if (length > TAG_MAX_CHARS || CONTROL_CHAR.test(tag)) {
+      setTagError(t.errors.tag);
+      return;
+    }
+    const key = tag.toLowerCase();
+    if (tags.some((existing) => existing.toLowerCase() === key)) {
+      setTagInput("");
+      return;
+    }
+    if (tags.length >= TAG_MAX_COUNT) {
+      setTagError(t.tags.limit(TAG_MAX_COUNT));
+      return;
+    }
+    setTags((prev) => [...prev, tag]);
+    setTagInput("");
+    setTagError(null);
+    clearFieldError("tags");
+  }
+
+  function removeTag(tag: string) {
+    const key = tag.toLowerCase();
+    setTags((prev) =>
+      prev.filter((item) => item.toLowerCase() !== key),
+    );
+    setTagError(null);
+    clearFieldError("tags");
+  }
+
+  function updateCardField(field: keyof CardFields, value: string) {
+    setCard((prev) => ({ ...prev, [field]: value }));
+    const errorField: Record<keyof CardFields, FieldName> = {
+      holder: "cardHolder",
+      number: "cardNumber",
+      expiry: "cardExpiry",
+      securityCode: "cardSecurityCode",
+    };
+    clearFieldError(errorField[field]);
+  }
+
+  async function runSave(input: EntryInput, generation: number) {
     if (savingRef.current) return;
     savingRef.current = true;
     setSaving(true);
     setSubmitError(null);
-    const input: EntryInput = {
-      id: entry?.id ?? null,
-      title: values.title,
-      username: values.username,
-      password: values.password,
-      url: values.url,
-      favorite: values.favorite,
-      notes: values.notes,
-      totp: values.totp,
-    };
     const result = await attemptSecretAction(() => api.saveEntry(input));
     if (!isCurrent(generation)) {
       savingRef.current = false;
@@ -467,7 +740,7 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
     if (result.verificationRequired) {
       requestVerify(() => {
         if (isCurrent(generation)) {
-          void runSave(values, generation);
+          void runSave(input, generation);
         }
       });
       return;
@@ -492,13 +765,7 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
     }
     setSubmitError(null);
     const nextErrors = validateEntryInput(
-      {
-        title,
-        username,
-        password,
-        url,
-        notes,
-      },
+      { kind, title, username, password, notes, url, tags, card },
       language,
     );
     setErrors(nextErrors);
@@ -507,36 +774,48 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
       focusField(firstInvalid);
       return;
     }
-    if (totpChoice === "set" && trimWhitespace(totpSecret) === "") {
-      setTotpError(t.errors.totpSecretRequired);
-      totpSecretRef.current?.focus();
-      return;
-    }
-    setTotpError(null);
-    const totp: TotpChange =
+    let totp: TotpChange =
       totpChoice === "remove"
         ? { action: "remove" }
-        : totpChoice === "set"
-          ? {
-              action: "set",
-              value: {
-                secret: trimWhitespace(totpSecret),
-                algorithm: totpAlgorithm,
-                digits: totpDigits,
-                period: TOTP_PERIOD_SECONDS,
-              },
-            }
-          : { action: "keep" };
-    const values: EntryPayload = {
-      title: trimWhitespace(title),
-      username: trimWhitespace(username),
+        : { action: "keep" };
+    if (kind === "login" && totpChoice === "set") {
+      let secret = trimWhitespace(totpSecret);
+      let algorithm = totpAlgorithm;
+      let digits = totpDigits;
+      if (secret.toLowerCase().startsWith("otpauth://")) {
+        const parsed = await parseOtpauthValue(secret);
+        if (parsed === null) return;
+        secret = parsed.secret;
+        algorithm = parsed.algorithm;
+        digits = parsed.digits;
+      }
+      if (secret === "") {
+        setTotpError(t.errors.totpSecretRequired);
+        totpSecretRef.current?.focus();
+        return;
+      }
+      setTotpError(null);
+      totp = {
+        action: "set",
+        value: { secret, algorithm, digits, period: TOTP_PERIOD_SECONDS },
+      };
+    } else {
+      setTotpError(null);
+    }
+    const input = buildEntryInput({
+      entry,
+      kind,
+      title,
+      username,
       password,
-      url: trimWhitespace(url),
-      favorite,
       notes,
+      url,
+      favorite,
       totp,
-    };
-    await runSave(values, generationRef.current);
+      tags,
+      card,
+    });
+    await runSave(input, generationRef.current);
   }
 
   function errorId(field: FieldName) {
@@ -567,6 +846,13 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
         <span>{errors[field]}</span>
       </p>
     ) : null;
+
+  const tagSuggestions = uniqueTags(allEntries).filter(
+    (tag) =>
+      !tags.some((existing) => existing.toLowerCase() === tag.toLowerCase()),
+  );
+  const tagErrorText = errors.tags ?? tagError;
+  const tagDescribedBy = tagErrorText ? ERROR_IDS.tags : undefined;
 
   return (
     <>
@@ -694,6 +980,64 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
                   </div>
                 )}
 
+                {entry === null ? (
+                  <fieldset className="flex min-w-0 flex-col gap-2">
+                    <legend className="kv-label">
+                      {t.entryForm.kindLegend}
+                    </legend>
+                    <div className="grid grid-cols-3 gap-2">
+                      {ENTRY_KINDS.map((option) => {
+                        const selected = kind === option;
+                        return (
+                          <button
+                            key={option}
+                            type="button"
+                            data-testid={`tombol-jenis-${option}`}
+                            aria-pressed={selected}
+                            onClick={() => selectKind(option)}
+                            className={`kv-btn min-h-11 min-w-0 px-2 ${
+                              selected ? "kv-btn-secondary" : "kv-btn-quiet"
+                            }`}
+                          >
+                            {option === "card" ? (
+                              <CreditCard
+                                aria-hidden="true"
+                                className="size-4 shrink-0"
+                              />
+                            ) : option === "note" ? (
+                              <StickyNote
+                                aria-hidden="true"
+                                className="size-4 shrink-0"
+                              />
+                            ) : (
+                              <KeyRound
+                                aria-hidden="true"
+                                className="size-4 shrink-0"
+                              />
+                            )}
+                            <span className="truncate">{t.kinds[option]}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </fieldset>
+                ) : (
+                  <div className="flex flex-wrap items-center gap-2 rounded-[4px] border border-kv-steel bg-kv-obsidian/60 px-3 py-2 text-sm">
+                    <span className="text-kv-fog">
+                      {t.entryForm.kindLegend}
+                    </span>
+                    <span
+                      data-testid="jenis-entri-tetap"
+                      className="font-medium text-kv-aluminium"
+                    >
+                      {t.kinds[kind]}
+                    </span>
+                    <span className="w-full text-xs text-kv-fog">
+                      {t.entryForm.kindLocked}
+                    </span>
+                  </div>
+                )}
+
                 <div className="flex flex-col gap-1.5">
                   <label htmlFor={titleFieldId} className="kv-label">
                     {t.entryForm.title}
@@ -723,6 +1067,8 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
                   {fieldError("title")}
                 </div>
 
+                {kind === "login" && (
+                  <>
                 <div className="flex flex-col gap-1.5">
                   <label htmlFor={usernameFieldId} className="kv-label">
                     {t.entryForm.username}
@@ -880,27 +1226,107 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
                   </div>
                   {fieldError("url")}
                 </div>
+                  </>
+                )}
 
-                <label className="flex min-h-11 cursor-pointer items-center gap-3 rounded-[4px] border border-kv-steel bg-kv-obsidian/60 px-3 py-2 text-sm text-kv-aluminium transition-colors has-[:checked]:border-kv-amber/70 has-[:checked]:bg-kv-amber/10">
-                  <input
-                    type="checkbox"
-                    data-testid="input-favorit"
-                    checked={favorite}
-                    onChange={(event) => setFavorite(event.target.checked)}
-                    className="size-4 shrink-0 accent-kv-amber"
-                  />
-                  <Star
-                    aria-hidden="true"
-                    strokeWidth={1.75}
-                    className={`size-4 shrink-0 ${
-                      favorite ? "fill-current text-kv-amber" : "text-kv-fog"
-                    }`}
-                  />
-                  <span className="min-w-0 flex-1">
-                    {t.entryForm.favorite}
-                  </span>
-                </label>
+                {kind === "card" && (
+                  <fieldset className="flex min-w-0 flex-col gap-2.5 rounded-[4px] border border-kv-steel bg-kv-obsidian/60 px-3 py-3">
+                    <legend className="kv-label px-1.5">
+                      {t.entryForm.cardLegend}
+                    </legend>
+                    <div className="flex flex-col gap-1.5">
+                      <label htmlFor={cardHolderId} className="kv-label">
+                        {t.entryForm.cardHolder}
+                      </label>
+                      <input
+                        ref={cardHolderRef}
+                        id={cardHolderId}
+                        data-testid="input-card-holder"
+                        type="text"
+                        value={card.holder}
+                        onChange={(event) =>
+                          updateCardField("holder", event.target.value)
+                        }
+                        aria-invalid={invalid("cardHolder")}
+                        aria-describedby={errorId("cardHolder")}
+                        autoComplete="off"
+                        className="kv-input"
+                      />
+                      {fieldError("cardHolder")}
+                    </div>
+                    <div className="flex flex-col gap-1.5">
+                      <label htmlFor={cardNumberId} className="kv-label">
+                        {t.entryForm.cardNumber}
+                      </label>
+                      <input
+                        ref={cardNumberRef}
+                        id={cardNumberId}
+                        data-testid="input-card-number"
+                        type="text"
+                        inputMode="numeric"
+                        value={card.number}
+                        onChange={(event) =>
+                          updateCardField("number", event.target.value)
+                        }
+                        aria-invalid={invalid("cardNumber")}
+                        aria-describedby={errorId("cardNumber")}
+                        autoComplete="off"
+                        className="kv-input font-mono"
+                      />
+                      {fieldError("cardNumber")}
+                    </div>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <div className="flex flex-col gap-1.5">
+                        <label htmlFor={cardExpiryId} className="kv-label">
+                          {t.entryForm.cardExpiry}
+                        </label>
+                        <input
+                          ref={cardExpiryRef}
+                          id={cardExpiryId}
+                          data-testid="input-card-expiry"
+                          type="text"
+                          inputMode="numeric"
+                          value={card.expiry}
+                          onChange={(event) =>
+                            updateCardField("expiry", event.target.value)
+                          }
+                          placeholder={t.entryForm.cardExpiryPlaceholder}
+                          aria-invalid={invalid("cardExpiry")}
+                          aria-describedby={errorId("cardExpiry")}
+                          autoComplete="off"
+                          className="kv-input font-mono"
+                        />
+                        {fieldError("cardExpiry")}
+                      </div>
+                      <div className="flex flex-col gap-1.5">
+                        <label htmlFor={cardSecurityId} className="kv-label">
+                          {t.entryForm.cardSecurityCode}
+                        </label>
+                        <input
+                          ref={cardSecurityRef}
+                          id={cardSecurityId}
+                          data-testid="input-card-security"
+                          type="text"
+                          inputMode="numeric"
+                          value={card.securityCode}
+                          onChange={(event) =>
+                            updateCardField(
+                              "securityCode",
+                              event.target.value,
+                            )
+                          }
+                          aria-invalid={invalid("cardSecurityCode")}
+                          aria-describedby={errorId("cardSecurityCode")}
+                          autoComplete="off"
+                          className="kv-input font-mono"
+                        />
+                        {fieldError("cardSecurityCode")}
+                      </div>
+                    </div>
+                  </fieldset>
+                )}
 
+                {kind === "login" && (
                 <fieldset className="flex min-w-0 flex-col gap-2.5 rounded-[4px] border border-kv-steel bg-kv-obsidian/60 px-3 py-3">
                   <legend className="kv-label px-1.5">
                     {t.entryForm.totpLegend}
@@ -980,6 +1406,9 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
                       <p className="text-xs text-kv-fog">
                         {t.entryForm.totpIntro}
                       </p>
+                      <p className="text-xs text-kv-fog">
+                        {t.entryForm.otpauthHint}
+                      </p>
                       <div className="flex flex-col gap-1.5">
                         <label htmlFor={totpSecretId} className="kv-label">
                           {t.entryForm.totpSecret}
@@ -993,6 +1422,9 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
                           onChange={(event) => {
                             setTotpSecret(event.target.value);
                             setTotpError(null);
+                          }}
+                          onBlur={() => {
+                            void handleTotpBlur();
                           }}
                           placeholder={t.entryForm.totpSecretPlaceholder}
                           aria-invalid={totpError ? "true" : undefined}
@@ -1072,6 +1504,7 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
                     </div>
                   )}
                 </fieldset>
+                )}
 
                 <div className="flex flex-col gap-1.5">
                   <label htmlFor={notesFieldId} className="kv-label">
@@ -1100,6 +1533,123 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
                   </div>
                   {fieldError("notes")}
                 </div>
+
+                <div className="flex flex-col gap-1.5">
+                  <label htmlFor={tagInputId} className="kv-label">
+                    {t.tags.label}
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      ref={tagInputRef}
+                      id={tagInputId}
+                      data-testid="input-tag"
+                      type="text"
+                      value={tagInput}
+                      onChange={(event) => {
+                        setTagInput(event.target.value);
+                        setTagError(null);
+                      }}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter") {
+                          event.preventDefault();
+                          addTag(tagInput);
+                        }
+                      }}
+                      placeholder={t.tags.placeholder}
+                      aria-invalid={tagErrorText ? "true" : undefined}
+                      aria-describedby={tagDescribedBy}
+                      autoComplete="off"
+                      className="kv-input min-w-0 flex-1"
+                    />
+                    <button
+                      type="button"
+                      data-testid="tombol-tambah-tag"
+                      onClick={() => addTag(tagInput)}
+                      className="kv-btn kv-btn-secondary min-h-11 shrink-0 px-3"
+                    >
+                      <Tag aria-hidden="true" className="size-4" />
+                      {t.tags.add}
+                    </button>
+                  </div>
+                  {tags.length > 0 && (
+                    <ul
+                      className="flex flex-wrap gap-2"
+                      aria-label={t.tags.label}
+                    >
+                      {tags.map((tag) => (
+                        <li
+                          key={tag}
+                          data-testid={`chip-tag-${tag}`}
+                          className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-kv-steel bg-kv-obsidian/70 py-1 pr-1 pl-3 text-sm text-kv-aluminium"
+                        >
+                          <span>{tag}</span>
+                          <button
+                            type="button"
+                            data-testid={`hapus-tag-${tag}`}
+                            aria-label={t.tags.removeAria(tag)}
+                            onClick={() => removeTag(tag)}
+                            className="inline-flex size-7 items-center justify-center rounded-full text-kv-fog transition-colors hover:text-kv-alert"
+                          >
+                            <X aria-hidden="true" className="size-3.5" />
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {tagSuggestions.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs text-kv-fog">
+                        {t.tags.suggestions}:
+                      </span>
+                      {tagSuggestions.map((tag) => (
+                        <button
+                          key={tag}
+                          type="button"
+                          data-testid={`saran-tag-${tag}`}
+                          onClick={() => addTag(tag)}
+                          className="inline-flex min-h-8 items-center rounded-full border border-kv-steel px-2.5 text-xs text-kv-fog transition-colors hover:border-kv-amber/60 hover:text-kv-aluminium"
+                        >
+                          + {tag}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  {errors.tags ? (
+                    fieldError("tags")
+                  ) : tagError ? (
+                    <p
+                      role="alert"
+                      id={ERROR_IDS.tags}
+                      className="flex items-start gap-2 text-sm text-kv-alert"
+                    >
+                      <CircleAlert
+                        aria-hidden="true"
+                        className="mt-0.5 size-4 shrink-0"
+                      />
+                      <span>{tagError}</span>
+                    </p>
+                  ) : null}
+                </div>
+
+                <label className="flex min-h-11 cursor-pointer items-center gap-3 rounded-[4px] border border-kv-steel bg-kv-obsidian/60 px-3 py-2 text-sm text-kv-aluminium transition-colors has-[:checked]:border-kv-amber/70 has-[:checked]:bg-kv-amber/10">
+                  <input
+                    type="checkbox"
+                    data-testid="input-favorit"
+                    checked={favorite}
+                    onChange={(event) => setFavorite(event.target.checked)}
+                    className="size-4 shrink-0 accent-kv-amber"
+                  />
+                  <Star
+                    aria-hidden="true"
+                    strokeWidth={1.75}
+                    className={`size-4 shrink-0 ${
+                      favorite ? "fill-current text-kv-amber" : "text-kv-fog"
+                    }`}
+                  />
+                  <span className="min-w-0 flex-1">
+                    {t.entryForm.favorite}
+                  </span>
+                </label>
 
                 <div className="flex flex-wrap items-center gap-2 border-t border-kv-line pt-4">
                   <button

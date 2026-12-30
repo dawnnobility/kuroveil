@@ -411,6 +411,9 @@ describe("pengaturan kode 2FA di formulir entri", () => {
     await waitFor(() =>
       expect(mocks.saveEntry).toHaveBeenCalledWith({
         id: null,
+        kind: "login",
+        tags: [],
+        card: null,
         title: "Bank",
         username: "",
         password: "rahasia",

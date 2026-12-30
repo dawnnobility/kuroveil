@@ -897,6 +897,9 @@ describe("VaultScreen alur tambah, ubah, hapus", () => {
     await waitFor(() =>
       expect(mocks.saveEntry).toHaveBeenCalledWith({
         id: null,
+        kind: "login",
+        tags: [],
+        card: null,
         title: "Baru",
         username: "sari",
         password: "rahasia",
@@ -1034,6 +1037,9 @@ describe("VaultScreen alur tambah, ubah, hapus", () => {
     await waitFor(() =>
       expect(mocks.saveEntry).toHaveBeenCalledWith({
         id: "e2",
+        kind: "login",
+        tags: [],
+        card: null,
         title: "Surel Baru",
         username: "budi@contoh.id",
         password: "rahasia",
