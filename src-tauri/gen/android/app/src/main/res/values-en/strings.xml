@@ -9,4 +9,6 @@
     <string name="autofill_storage_failed">Failed to read the vault.</string>
     <string name="autofill_error">Something went wrong.</string>
     <string name="autofill_session_expired">Session expired. Enter your master password again.</string>
+    <string name="autofill_target">Requested by %1$s</string>
+    <string name="autofill_native_warning">This is an app, not a website. Make sure you want to fill credentials into this app.</string>
 </resources>

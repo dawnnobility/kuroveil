@@ -11,4 +11,6 @@
     <string name="autofill_storage_failed">Gagal membaca brankas.</string>
     <string name="autofill_error">Terjadi kesalahan.</string>
     <string name="autofill_session_expired">Sesi sudah berakhir. Masukkan kata sandi induk lagi.</string>
+    <string name="autofill_target">Diminta oleh %1$s</string>
+    <string name="autofill_native_warning">Ini aplikasi, bukan situs web. Pastikan kamu memang ingin mengisi kredensial ke aplikasi ini.</string>
 </resources>

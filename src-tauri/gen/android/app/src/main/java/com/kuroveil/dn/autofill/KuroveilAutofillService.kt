@@ -62,9 +62,11 @@ class KuroveilAutofillService : AutofillService() {
     @Suppress("DEPRECATION")
     private fun buildResponse(request: FillRequest): FillResponse? {
         val structure = request.fillContexts.lastOrNull()?.structure ?: return null
-        if (structure.activityComponent?.packageName == packageName) return null
+        val targetPackage = structure.activityComponent?.packageName
+        if (targetPackage == packageName) return null
 
         val target = findTarget(structure) ?: return null
+        val nativeApp = target.webDomain.isNullOrBlank()
         // Activity membaca id terakhir sebagai field kata sandi dan sebelumnya sebagai username.
         val ids = ArrayList<AutofillId>(2)
         target.usernameId?.let { ids.add(it) }
@@ -73,6 +75,9 @@ class KuroveilAutofillService : AutofillService() {
         val intent = Intent(this, AutofillAuthActivity::class.java).apply {
             putExtra(AutofillAuthActivity.EXTRA_AUTOFILL_IDS, ids.toTypedArray())
             putExtra(AutofillAuthActivity.EXTRA_WEB_DOMAIN, target.webDomain ?: "")
+            putExtra(AutofillAuthActivity.EXTRA_TARGET_PACKAGE, targetPackage ?: "")
+            putExtra(AutofillAuthActivity.EXTRA_TARGET_LABEL, appLabel(targetPackage))
+            putExtra(AutofillAuthActivity.EXTRA_NATIVE_APP, nativeApp)
         }
         val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             PendingIntent.FLAG_CANCEL_CURRENT or PendingIntent.FLAG_MUTABLE
@@ -95,6 +100,16 @@ class KuroveilAutofillService : AutofillService() {
         return FillResponse.Builder()
             .setAuthentication(ids.toTypedArray(), pendingIntent.intentSender, presentation)
             .build()
+    }
+
+    private fun appLabel(packageName: String?): String {
+        if (packageName.isNullOrBlank()) return ""
+        return try {
+            val info = packageManager.getApplicationInfo(packageName, 0)
+            packageManager.getApplicationLabel(info).toString()
+        } catch (e: Exception) {
+            packageName
+        }
     }
 
     private fun findTarget(structure: AssistStructure): FillTarget? {

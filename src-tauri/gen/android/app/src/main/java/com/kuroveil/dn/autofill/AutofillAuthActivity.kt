@@ -35,11 +35,16 @@ class AutofillAuthActivity : Activity() {
     private var openButton: Button? = null
     private var messageView: TextView? = null
     private var candidatesView: ListView? = null
+    private var targetView: TextView? = null
+    private var warningView: TextView? = null
 
     private var autofillIds: Array<AutofillId> = emptyArray()
     private var usernameId: AutofillId? = null
     private var passwordId: AutofillId? = null
     private var webDomain: String? = null
+    private var targetPackage: String = ""
+    private var targetLabel: String = ""
+    private var nativeApp: Boolean = false
 
     // Token hanya hidup di memori activity; tidak pernah ditulis atau di-log.
     private var sessionToken: String? = null
@@ -71,6 +76,9 @@ class AutofillAuthActivity : Activity() {
         passwordId = autofillIds.last()
         usernameId = if (autofillIds.size >= 2) autofillIds[autofillIds.size - 2] else null
         webDomain = intent.getStringExtra(EXTRA_WEB_DOMAIN)?.trim()?.takeIf { it.isNotEmpty() }
+        targetPackage = intent.getStringExtra(EXTRA_TARGET_PACKAGE)?.trim().orEmpty()
+        targetLabel = intent.getStringExtra(EXTRA_TARGET_LABEL)?.trim().orEmpty()
+        nativeApp = intent.getBooleanExtra(EXTRA_NATIVE_APP, false)
 
         setContentView(R.layout.autofill_auth)
         title = getString(R.string.autofill_title)
@@ -80,6 +88,9 @@ class AutofillAuthActivity : Activity() {
         openButton = findViewById(R.id.autofill_open)
         messageView = findViewById(R.id.autofill_message)
         candidatesView = findViewById(R.id.autofill_candidates)
+        targetView = findViewById(R.id.autofill_target)
+        warningView = findViewById(R.id.autofill_warning)
+        renderTarget()
 
         openButton?.setOnClickListener { attemptUnlock() }
         passwordInput?.setOnEditorActionListener { _, actionId, _ ->
@@ -116,6 +127,21 @@ class AutofillAuthActivity : Activity() {
         }
         worker.shutdown()
         super.onDestroy()
+    }
+
+    private fun renderTarget() {
+        val identity = when {
+            targetLabel.isNotEmpty() && targetPackage.isNotEmpty() && targetLabel != targetPackage ->
+                "$targetLabel ($targetPackage)"
+            targetLabel.isNotEmpty() -> targetLabel
+            else -> targetPackage
+        }
+        val target = targetView
+        if (target != null) {
+            target.text = if (identity.isEmpty()) "" else getString(R.string.autofill_target, identity)
+            target.visibility = if (identity.isEmpty()) View.GONE else View.VISIBLE
+        }
+        warningView?.visibility = if (nativeApp) View.VISIBLE else View.GONE
     }
 
     private fun attemptUnlock() {
@@ -454,5 +480,8 @@ class AutofillAuthActivity : Activity() {
     companion object {
         const val EXTRA_AUTOFILL_IDS = "com.kuroveil.dn.extra.AUTOFILL_IDS"
         const val EXTRA_WEB_DOMAIN = "com.kuroveil.dn.extra.WEB_DOMAIN"
+        const val EXTRA_TARGET_PACKAGE = "com.kuroveil.dn.extra.TARGET_PACKAGE"
+        const val EXTRA_TARGET_LABEL = "com.kuroveil.dn.extra.TARGET_LABEL"
+        const val EXTRA_NATIVE_APP = "com.kuroveil.dn.extra.NATIVE_APP"
     }
 }
