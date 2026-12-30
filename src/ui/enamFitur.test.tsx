@@ -14,7 +14,7 @@ import type { EntryMeta, HealthReport } from "../lib/types";
 import { defaultPrefs, usePrefs } from "../store/usePrefs";
 import { useVault } from "../store/useVault";
 import { installApiMock, type ApiMock } from "../test/api.mock";
-import { BrandBar } from "./BrandBar";
+import { BrandHeader } from "./BrandHeader";
 import { ChangePasswordDialog } from "./ChangePasswordDialog";
 import { EntryDetail } from "./EntryDetail";
 import { EntryForm } from "./EntryForm";
@@ -587,7 +587,7 @@ describe("buku periksa brankas", () => {
       no2fa: [],
     });
     render(
-      <BrandBar status="Terbuka" tone="open" onOpenEntry={onOpenEntry} />,
+      <BrandHeader status="Terbuka" tone="open" onOpenEntry={onOpenEntry} />,
     );
 
     await userEvent.click(screen.getByTestId("tombol-buku-periksa"));

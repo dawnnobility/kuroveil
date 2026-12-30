@@ -10,7 +10,7 @@ import { MASTER_PASSWORD_MAX_LEN, MASTER_PASSWORD_MIN_LEN } from "../lib/constan
 import { translate } from "../lib/i18n";
 import { useI18n } from "../lib/useI18n";
 import { useVault } from "../store/useVault";
-import { BrandBar } from "./BrandBar";
+import { BrandHeader } from "./BrandHeader";
 import { SecurityStrip } from "./SecurityStrip";
 import { DossierStamp, Fleuron, WaxSeal } from "./ornaments";
 
@@ -66,7 +66,7 @@ export function FirstRunScreen() {
       data-testid="layar-buat"
       className="flex w-full flex-1 flex-col gap-6 py-4 lg:gap-8 lg:py-6"
     >
-      <BrandBar status={t.common.status.starting} tone="starting" />
+      <BrandHeader status={t.common.status.starting} tone="starting" />
 
       <div className="flex flex-1 flex-col justify-center gap-8 lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,460px)] lg:items-center lg:gap-16 xl:gap-24">
         <div className="flex flex-col gap-5">

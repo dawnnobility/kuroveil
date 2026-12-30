@@ -10,7 +10,7 @@ import { useCountdown } from "../lib/useCountdown";
 import { useI18n } from "../lib/useI18n";
 import { useVault } from "../store/useVault";
 import { AttemptError } from "./AttemptError";
-import { BrandBar } from "./BrandBar";
+import { BrandHeader } from "./BrandHeader";
 import { RestoreBackupDialog } from "./RestoreBackupDialog";
 import { SecurityStrip } from "./SecurityStrip";
 import { DossierStamp, Fleuron, WaxSeal } from "./ornaments";
@@ -61,7 +61,7 @@ export function LockScreen() {
       data-testid="layar-kunci"
       className="flex w-full flex-1 flex-col gap-6 py-4 lg:gap-8 lg:py-6"
     >
-      <BrandBar status={t.common.status.locked} tone="locked" />
+      <BrandHeader status={t.common.status.locked} tone="locked" />
 
       <div className="flex flex-1 flex-col justify-center gap-8 lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,440px)] lg:items-center lg:gap-16 xl:gap-24">
         <div className="flex flex-col gap-5">

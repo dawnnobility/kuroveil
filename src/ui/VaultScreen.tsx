@@ -25,7 +25,7 @@ import { useI18n } from "../lib/useI18n";
 import { trimWhitespace } from "../lib/validation";
 import { ENTRY_SORTS, usePrefs } from "../store/usePrefs";
 import { useVault } from "../store/useVault";
-import { BrandBar } from "./BrandBar";
+import { BrandHeader } from "./BrandHeader";
 import { VaultDial } from "./VaultDial";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { EntryCard } from "./EntryCard";
@@ -298,7 +298,7 @@ export function VaultScreen() {
       data-testid="layar-brankas"
       className="flex w-full flex-1 flex-col gap-5 py-4 lg:gap-6 lg:py-6"
     >
-      <BrandBar
+      <BrandHeader
         status={t.common.status.open}
         tone="open"
         onOpenEntry={handleOpenFromHealth}
