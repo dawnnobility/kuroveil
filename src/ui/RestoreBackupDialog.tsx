@@ -376,7 +376,7 @@ export function RestoreBackupDialog({
                   <div className="flex flex-col gap-2 border-t border-kv-line pt-4">
                     <button
                       type="submit"
-                      data-testid="tombol-pulihkan-cadangan"
+                      data-testid="tombol-pulihkan-cadangan-submit"
                       disabled={restoring || cooling}
                       className="kv-btn kv-btn-primary w-full px-4"
                     >

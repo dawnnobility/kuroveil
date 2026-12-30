@@ -144,4 +144,100 @@ describe("LockScreen", () => {
     expect(screen.getByTestId("tombol-buka")).toBeInTheDocument();
     expect(useVault.getState().phase).toBe("locked");
   });
+
+  it("memulihkan cadangan mode replace lalu membuka brankas saat status unlocked", async () => {
+    const mocks = installApiMock({
+      pickBackup: async () => '{"versi":3}',
+      restoreBackup: async () => ({
+        mode: "replace",
+        status: {
+          hasVault: true,
+          unlocked: true,
+          biometricUnlock: false,
+        },
+      }),
+    });
+    const user = userEvent.setup();
+    render(<LockScreen />);
+
+    await user.click(screen.getByTestId("tombol-pulihkan-cadangan"));
+    expect(screen.getByTestId("dialog-pulihkan-cadangan")).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("mode-pulihkan-replace"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId("mode-pulihkan-merge"),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText(/Gabung/i)).not.toBeInTheDocument();
+
+    await user.click(screen.getByTestId("tombol-pilih-cadangan"));
+    const input = await screen.findByTestId("input-sandi-pulihkan");
+    expect(mocks.pickBackup).toHaveBeenCalledWith("id");
+
+    await user.type(input, "sandi-cadangan");
+    await user.click(screen.getByTestId("tombol-pulihkan-cadangan-submit"));
+
+    await waitFor(() =>
+      expect(mocks.restoreBackup).toHaveBeenCalledWith(
+        '{"versi":3}',
+        "sandi-cadangan",
+        "replace",
+      ),
+    );
+    await waitFor(() => expect(useVault.getState().phase).toBe("unlocked"));
+    await waitFor(() => expect(mocks.listEntries).toHaveBeenCalled());
+    expect(mocks.verifyBackup).not.toHaveBeenCalled();
+    expect(
+      screen.queryByTestId("dialog-pulihkan-cadangan"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("tetap di layar kunci saat hasil pulihkan berstatus terkunci", async () => {
+    const mocks = installApiMock({
+      pickBackup: async () => '{"versi":3}',
+      restoreBackup: async () => ({
+        mode: "replace",
+        status: {
+          hasVault: true,
+          unlocked: false,
+          biometricUnlock: false,
+        },
+      }),
+    });
+    const user = userEvent.setup();
+    render(<LockScreen />);
+
+    await user.click(screen.getByTestId("tombol-pulihkan-cadangan"));
+    await user.click(screen.getByTestId("tombol-pilih-cadangan"));
+    const input = await screen.findByTestId("input-sandi-pulihkan");
+    await user.type(input, "sandi-cadangan");
+    await user.click(screen.getByTestId("tombol-pulihkan-cadangan-submit"));
+
+    await waitFor(() =>
+      expect(screen.queryByTestId("dialog-pulihkan-cadangan")).not.toBeInTheDocument(),
+    );
+    expect(useVault.getState().phase).toBe("locked");
+    expect(screen.getByTestId("layar-kunci")).toBeInTheDocument();
+    expect(mocks.listEntries).not.toHaveBeenCalled();
+    expect(mocks.verifyBackup).not.toHaveBeenCalled();
+  });
+
+  it("memilih berkas cadangan dengan bahasa aktif", async () => {
+    usePrefs.setState({ language: "en" });
+    const mocks = installApiMock({ pickBackup: async () => null });
+    const user = userEvent.setup();
+    render(<LockScreen />);
+
+    await user.click(screen.getByTestId("tombol-pulihkan-cadangan"));
+    expect(
+      await screen.findByRole("heading", { name: "Restore from backup" }),
+    ).toBeInTheDocument();
+    await user.click(screen.getByTestId("tombol-pilih-cadangan"));
+
+    await waitFor(() => expect(mocks.pickBackup).toHaveBeenCalledWith("en"));
+    expect(screen.getByTestId("dialog-pulihkan-cadangan")).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("input-sandi-pulihkan"),
+    ).not.toBeInTheDocument();
+  });
 });

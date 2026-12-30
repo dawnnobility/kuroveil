@@ -80,7 +80,7 @@ describe("RestoreBackupDialog", () => {
     expect(mocks.pickBackup).toHaveBeenCalledWith("en");
 
     fireEvent.change(input, { target: { value: "sandi-cadangan" } });
-    await user.click(screen.getByTestId("tombol-pulihkan-cadangan"));
+    await user.click(screen.getByTestId("tombol-pulihkan-cadangan-submit"));
 
     await waitFor(() =>
       expect(mocks.restoreBackup).toHaveBeenCalledWith(
@@ -138,7 +138,7 @@ describe("RestoreBackupDialog", () => {
     fireEvent.change(input, { target: { value: "sandi-cadangan" } });
     await user.click(screen.getByTestId("mode-pulihkan-merge"));
     expect(screen.getByTestId("mode-pulihkan-merge")).toBeChecked();
-    await user.click(screen.getByTestId("tombol-pulihkan-cadangan"));
+    await user.click(screen.getByTestId("tombol-pulihkan-cadangan-submit"));
 
     await waitFor(() =>
       expect(mocks.restoreBackup).toHaveBeenCalledWith(
@@ -182,7 +182,7 @@ describe("RestoreBackupDialog", () => {
     await user.click(screen.getByTestId("tombol-pilih-cadangan"));
     const input = await screen.findByTestId("input-sandi-pulihkan");
     fireEvent.change(input, { target: { value: "sandi-cadangan" } });
-    await user.click(screen.getByTestId("tombol-pulihkan-cadangan"));
+    await user.click(screen.getByTestId("tombol-pulihkan-cadangan-submit"));
 
     await waitFor(() =>
       expect(mocks.restoreBackup).toHaveBeenCalledWith(
@@ -211,7 +211,7 @@ describe("RestoreBackupDialog", () => {
     await user.click(screen.getByTestId("tombol-pilih-cadangan"));
     const input = await screen.findByTestId("input-sandi-pulihkan");
     fireEvent.change(input, { target: { value: "sandi-salah" } });
-    await user.click(screen.getByTestId("tombol-pulihkan-cadangan"));
+    await user.click(screen.getByTestId("tombol-pulihkan-cadangan-submit"));
 
     expect(
       await screen.findByText("Berkas cadangan tidak valid."),
@@ -231,13 +231,13 @@ describe("RestoreBackupDialog", () => {
     await user.click(screen.getByTestId("tombol-pilih-cadangan"));
     const input = await screen.findByTestId("input-sandi-pulihkan");
     fireEvent.change(input, { target: { value: "salah" } });
-    await user.click(screen.getByTestId("tombol-pulihkan-cadangan"));
+    await user.click(screen.getByTestId("tombol-pulihkan-cadangan-submit"));
 
     const alert = await screen.findByTestId("galat-pulihkan-cadangan");
     expect(alert.textContent).toMatch(
       /Terlalu banyak percobaan\. Coba lagi dalam \d+ detik\./,
     );
-    expect(screen.getByTestId("tombol-pulihkan-cadangan")).toBeDisabled();
+    expect(screen.getByTestId("tombol-pulihkan-cadangan-submit")).toBeDisabled();
   });
 
   it("LOCKED memanggil handleLocked dan menutup dialog", async () => {
@@ -252,7 +252,7 @@ describe("RestoreBackupDialog", () => {
     await user.click(screen.getByTestId("tombol-pilih-cadangan"));
     const input = await screen.findByTestId("input-sandi-pulihkan");
     fireEvent.change(input, { target: { value: "sandi" } });
-    await user.click(screen.getByTestId("tombol-pulihkan-cadangan"));
+    await user.click(screen.getByTestId("tombol-pulihkan-cadangan-submit"));
 
     await waitFor(() => expect(useVault.getState().phase).toBe("locked"));
     expect(onClose).toHaveBeenCalledTimes(1);

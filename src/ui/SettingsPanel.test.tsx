@@ -487,7 +487,9 @@ describe("SettingsPanel isi otomatis, impor, uji, dan pulihkan cadangan", () => 
     const input = await screen.findByTestId("input-sandi-pulihkan");
     fireEvent.change(input, { target: { value: "sandi-cadangan" } });
     await user.click(screen.getByTestId("mode-pulihkan-merge"));
-    await user.click(screen.getByTestId("tombol-pulihkan-cadangan"));
+    await user.click(
+      screen.getByTestId("tombol-pulihkan-cadangan-submit"),
+    );
 
     await waitFor(() =>
       expect(mocks.restoreBackup).toHaveBeenCalledWith(
@@ -531,7 +533,9 @@ describe("SettingsPanel isi otomatis, impor, uji, dan pulihkan cadangan", () => 
     await user.click(screen.getByTestId("tombol-pilih-cadangan"));
     const input = await screen.findByTestId("input-sandi-pulihkan");
     fireEvent.change(input, { target: { value: "sandi-cadangan" } });
-    await user.click(screen.getByTestId("tombol-pulihkan-cadangan"));
+    await user.click(
+      screen.getByTestId("tombol-pulihkan-cadangan-submit"),
+    );
 
     await waitFor(() =>
       expect(

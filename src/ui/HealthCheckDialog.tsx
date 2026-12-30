@@ -91,7 +91,7 @@ export function HealthCheckDialog({
   }
 
   const allSections: Array<{
-    key: "weak" | "reused" | "stale";
+    key: "weak" | "reused" | "stale" | "no2fa";
     title: string;
     hint: string;
     issues: HealthIssue[];
@@ -114,6 +114,12 @@ export function HealthCheckDialog({
           title: t.health.staleTitle,
           hint: t.health.staleHint,
           issues: report.stale,
+        },
+        {
+          key: "no2fa",
+          title: t.health.no2faTitle,
+          hint: t.health.no2faHint,
+          issues: report.no2fa,
         },
       ]
     : [];
@@ -216,6 +222,12 @@ export function HealthCheckDialog({
                 className="font-mono text-xs uppercase tracking-[0.14em] text-kv-fog"
               >
                 {t.health.total(report.total)}
+              </p>
+              <p
+                data-testid="catatan-periksa"
+                className="text-xs leading-relaxed text-kv-fog"
+              >
+                {t.health.loginOnlyNote}
               </p>
 
               {report.total === 0 ? (

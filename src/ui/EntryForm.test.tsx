@@ -956,7 +956,9 @@ describe("EntryForm fokus dan percobaan ulang", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Gagal membaca entri.",
     );
-    expect(screen.getByRole("button", { name: "Coba lagi" })).toHaveFocus();
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Coba lagi" })).toHaveFocus(),
+    );
   });
 
   it("memfokuskan tombol Coba lagi catatan saat reveal catatan gagal", async () => {
@@ -971,7 +973,9 @@ describe("EntryForm fokus dan percobaan ulang", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Gagal membaca catatan.",
     );
-    expect(screen.getByRole("button", { name: "Coba lagi" })).toHaveFocus();
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Coba lagi" })).toHaveFocus(),
+    );
   });
 
   it("klik ganda Coba lagi catatan saat reveal berjalan hanya memanggil API sekali", async () => {

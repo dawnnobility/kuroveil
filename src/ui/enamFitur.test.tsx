@@ -195,7 +195,7 @@ describe("pulihkan cadangan", () => {
     fireEvent.click(screen.getByTestId("tombol-pilih-cadangan"));
     const input = await screen.findByTestId("input-sandi-pulihkan");
     fireEvent.change(input, { target: { value: "sandi-brankas-panjang" } });
-    fireEvent.click(screen.getByTestId("tombol-pulihkan-cadangan"));
+    fireEvent.click(screen.getByTestId("tombol-pulihkan-cadangan-submit"));
 
     await waitFor(() =>
       expect(mocks.restoreBackup).toHaveBeenCalledWith(
