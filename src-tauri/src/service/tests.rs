@@ -9,7 +9,7 @@
     use tempfile::{TempDir, tempdir};
     use vault_core::PasswordOptions;
     use vault_core::constants::{
-        BACKUP_MAX_BYTES, BACKGROUND_GRACE_MS, IDLE_LOCK_MS, IMPORT_MAX_BYTES,
+        BACKUP_MAX_BYTES, BACKGROUND_GRACE_MS, CLIPBOARD_CLEAR_MS, IDLE_LOCK_MS, IMPORT_MAX_BYTES,
         KDF_FLOOR_M_KIB, KDF_FLOOR_T, MS_PER_DAY, STALE_PASSWORD_DAYS, SYMBOLS,
     };
     use vault_core::crypto::KdfCost;
@@ -23,8 +23,7 @@
 
     use super::{
         AutofillStatus, BackupCheck, BiometricGate, ClipboardWriter, ImportResult, KdfChoice,
-        PendingImport, RestoreMode, RestoreOutcome, SecretField, StatusView, UnlockResult,
-        VaultService,
+        RestoreMode, RestoreOutcome, SecretField, StatusView, UnlockResult, VaultService,
     };
     use crate::autofill::{
         AutofillControl, AutofillError, AutofillFillOk, AutofillSession, AutofillUnlockOk,
@@ -520,10 +519,9 @@
     }
 
     fn pending_token(h: &Harness) -> Option<String> {
-        h.service
-            .lock_pending_import()
-            .as_ref()
-            .map(|pending| pending.token.clone())
+        lock(&h.service.engine)
+            .pending_import_token()
+            .map(str::to_string)
     }
 
     fn backup_dari_vault(master_password: &str, vault: Vault) -> String {
@@ -1448,15 +1446,28 @@
 
     #[test]
     fn kdf_calibrate_tidak_menjalankan_kdf_saat_new() {
+        struct NoMonotonicClock(AtomicU64);
+        impl Clock for NoMonotonicClock {
+            fn now_ms(&self) -> u64 {
+                self.0.load(Ordering::SeqCst)
+            }
+
+            fn monotonic_ms(&self) -> u64 {
+                panic!("new tidak boleh menjalankan kalibrasi KDF");
+            }
+        }
+
         let tmp = tempdir().unwrap();
         let service = VaultService::new(
             tmp.path().to_path_buf(),
-            Arc::new(FakeClock::new(0)),
+            Arc::new(NoMonotonicClock(AtomicU64::new(0))),
             Arc::new(FakeBiometric::default()),
             Arc::new(FakeClipboard::default()),
             KdfChoice::Calibrate,
         );
-        assert!(lock(&service.kdf_cost).is_none());
+        let status = service.status();
+        assert!(!status.has_vault);
+        assert!(!status.unlocked);
     }
 
     #[test]
@@ -1802,6 +1813,20 @@
         h.service.housekeeping();
         assert_eq!(h.clip.clears(), 0);
         assert!(h.service.status().unlocked);
+    }
+
+    #[test]
+    fn adapter_tidak_mengaktifkan_lease_saat_penulisan_papan_klip_gagal() {
+        let h = Harness::new();
+        h.create();
+        let meta = h.save_sample("GitHub");
+        h.service.verify_biometric(&meta.id).unwrap();
+        h.clip.set_fail_writes(true);
+        let error = h.service.copy_password(&meta.id).unwrap_err();
+        assert_eq!(error.code, "CLIPBOARD_FAILED");
+        h.clock.advance(CLIPBOARD_CLEAR_MS + 1_000);
+        h.service.housekeeping();
+        assert_eq!(h.clip.clears(), 0);
     }
 
     #[test]
@@ -3491,10 +3516,6 @@
         h.create();
         h.save_sample("Bank");
         h.service.lock().unwrap();
-        *h.service.lock_pending_import() = Some(PendingImport {
-            token: "token-lama".to_string(),
-            entries: Vec::new(),
-        });
         expect_err(h.service.preview_import(CSV_NEW), "LOCKED");
         assert!(pending_token(&h).is_none());
         h.service.unlock(MASTER).unwrap();
@@ -3512,12 +3533,6 @@
         assert_eq!(preview.totp_skipped, 0);
         assert_eq!(preview.total_rows, preview.importable + preview.duplicates + preview.skipped);
         assert_eq!(pending_token(&h).as_deref(), Some(preview.token.as_str()));
-        {
-            let pending = h.service.lock_pending_import();
-            let pending = pending.as_ref().unwrap();
-            assert_eq!(pending.entries.len(), 1);
-            assert_eq!(pending.entries[0].title, "Baru");
-        }
 
         let second = h.service.preview_import(CSV_NEW).unwrap();
         assert_ne!(second.token, preview.token);
@@ -3579,10 +3594,6 @@
         let preview2 = h.service.preview_import(CSV_NEW).unwrap();
         h.service.lock().unwrap();
         assert!(pending_token(&h).is_none());
-        *h.service.lock_pending_import() = Some(PendingImport {
-            token: preview2.token.clone(),
-            entries: Vec::new(),
-        });
         expect_err(
             h.service.apply_import(&preview2.token, MASTER),
             "LOCKED",
@@ -3623,12 +3634,15 @@
         assert!(pending_token(&h).is_none());
         assert!(!h.service.status().unlocked);
 
-        *h.service.lock_pending_import() = Some(PendingImport {
-            token: "sisa".to_string(),
-            entries: Vec::new(),
-        });
+        h.service.unlock(MASTER).unwrap();
+        let preview3 = h.service.preview_import(CSV_NEW).unwrap();
+        assert_eq!(pending_token(&h).as_deref(), Some(preview3.token.as_str()));
+        h.service.on_background();
+        h.clock
+            .set(BACKGROUND_GRACE_MS + IDLE_LOCK_MS + BACKGROUND_GRACE_MS);
         h.service.on_background();
         assert!(pending_token(&h).is_none());
+        assert!(!h.service.status().unlocked);
     }
 
     #[test]

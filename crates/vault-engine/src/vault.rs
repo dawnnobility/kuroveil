@@ -1,3 +1,4 @@
+use secrecy::SecretString;
 use vault_core::VaultError;
 use vault_core::envelope::Envelope;
 use vault_core::key::Key;
@@ -184,5 +185,26 @@ impl Engine {
         if self.session.take_due_clipboard_clear(now) {
             self.clipboard_clear_requested = true;
         }
+    }
+
+    pub fn export_dek_base64(&mut self) -> Result<SecretString, CommandError> {
+        self.enforce();
+        self.session
+            .export_dek_base64()
+            .map_err(CommandError::from_vault)
+    }
+
+    pub fn vault_id(&mut self) -> Result<String, CommandError> {
+        self.enforce();
+        self.session
+            .vault_id()
+            .map(str::to_string)
+            .ok_or_else(|| CommandError::from_vault(VaultError::Locked))
+    }
+
+    pub fn pending_import_token(&self) -> Option<&str> {
+        self.pending_import
+            .as_ref()
+            .map(|pending| pending.token.as_str())
     }
 }

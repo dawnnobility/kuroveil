@@ -1,6 +1,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use secrecy::ExposeSecret;
 use serde_json::json;
 use vault_core::PasswordOptions;
 use vault_core::VaultError;
@@ -196,6 +197,25 @@ fn create_simpan_lalu_buka_dan_kunci() {
     let outcome = engine.unlock("KataSandiInduk!1", &mut host).unwrap();
     assert!(!outcome.restored_from_backup);
     assert!(outcome.restore_envelope_json.is_none());
+}
+
+#[test]
+fn export_dek_base64_dan_vault_id_mengikuti_status_sesi() {
+    let clock = Arc::new(TestClock::new(1_000));
+    let mut engine = test_engine(clock);
+    let mut throttle = UnlockThrottle::new();
+    assert_eq!(engine.export_dek_base64().unwrap_err().code, "LOCKED");
+    assert_eq!(engine.vault_id().unwrap_err().code, "LOCKED");
+
+    let envelope_json = buat_dan_commit(&mut engine, &mut throttle);
+    let envelope = Envelope::from_json(&envelope_json).unwrap();
+    assert_eq!(engine.vault_id().unwrap(), envelope.vault_id);
+    let dek = engine.export_dek_base64().unwrap();
+    assert_eq!(dek.expose_secret().len(), 44);
+
+    engine.lock().unwrap();
+    assert_eq!(engine.export_dek_base64().unwrap_err().code, "LOCKED");
+    assert_eq!(engine.vault_id().unwrap_err().code, "LOCKED");
 }
 
 #[test]

@@ -1,45 +1,9 @@
-use std::collections::HashSet;
-
-use vault_core::VaultError;
-use vault_core::Session;
-use vault_core::key::{OsRandom, random_hex};
-use vault_core::model::{EntryFilter, EntryKind, EntrySort};
-use vault_core::{duplicate_key, parse_import};
-
-use super::{ImportPreview, ImportResult, PendingImport, VaultService};
+use super::{ImportPreview, ImportResult, SaveTarget, VaultService};
 use crate::error::CommandError;
-use crate::throttle::with_unlock_throttle;
 
 impl VaultService {
     pub fn preview_import(&self, bytes: &[u8]) -> Result<ImportPreview, CommandError> {
-        let now = self.clock.now_ms();
-        let mut session = self.lock_session();
-        self.enforce(&mut session, now);
-        if !session.is_unlocked() {
-            self.clear_pending_import();
-            return Err(CommandError::from_vault(VaultError::Locked));
-        }
-        let existing_keys = self
-            .collect_login_keys(&mut session, now)
-            .map_err(CommandError::from_vault)?;
-        self.clear_pending_import();
-        let parsed = parse_import(bytes, &existing_keys, now, &mut OsRandom)
-            .map_err(CommandError::from_import)?;
-        let token = random_hex(16, &mut OsRandom).map_err(|_| CommandError::internal())?;
-        let importable = parsed.importable.len();
-        let preview = ImportPreview {
-            token: token.clone(),
-            total_rows: parsed.total_rows,
-            importable,
-            duplicates: parsed.duplicates,
-            skipped: parsed.skipped,
-            totp_skipped: parsed.totp_skipped,
-        };
-        *self.lock_pending_import() = Some(PendingImport {
-            token,
-            entries: parsed.importable,
-        });
-        Ok(preview)
+        self.with_engine(|engine| engine.preview_import(bytes))
     }
 
     pub fn apply_import(
@@ -47,67 +11,13 @@ impl VaultService {
         token: &str,
         master_password: &str,
     ) -> Result<ImportResult, CommandError> {
-        let now = self.clock.now_ms();
-        let mut session = self.lock_session();
-        self.enforce(&mut session, now);
-        if !session.is_unlocked() {
-            self.clear_pending_import();
-            return Err(CommandError::from_vault(VaultError::Locked));
-        }
-        let entries = {
-            let pending = self.lock_pending_import();
-            match pending.as_ref() {
-                Some(pending) if pending.token == token => pending.entries.clone(),
-                _ => return Err(CommandError::import_session_expired()),
-            }
-        };
-        with_unlock_throttle(&self.dir, |throttle| {
-            session.verify_master_password(master_password, now, throttle)
-        })
-        .map_err(CommandError::from_vault)?;
-        let total = entries.len();
-        let (staged, skipped_duplicates) = session
-            .stage_import(entries, now)
-            .map_err(CommandError::from_vault)?;
-        let imported = total.saturating_sub(skipped_duplicates);
-        if imported > 0 {
-            self.save_staged(&mut session, staged, now)?;
-        }
-        {
-            let mut pending = self.lock_pending_import();
-            if pending
-                .as_ref()
-                .is_some_and(|pending| pending.token == token)
-            {
-                *pending = None;
-            }
-        }
-        Ok(ImportResult {
-            imported,
-            skipped_duplicates,
+        self.with_host(|engine, host| {
+            let prepared = engine.apply_import(token, master_password, host)?;
+            self.save_engine_write(engine, prepared, SaveTarget::Primary, host.throttle, || {})
         })
     }
 
     pub fn cancel_import(&self, token: &str) {
-        let mut pending = self.lock_pending_import();
-        if pending
-            .as_ref()
-            .is_some_and(|pending| pending.token == token)
-        {
-            *pending = None;
-        }
-    }
-
-    fn collect_login_keys(
-        &self,
-        session: &mut Session,
-        now: u64,
-    ) -> Result<HashSet<(String, String)>, VaultError> {
-        let entries = session.list_entries(EntryFilter::All, EntrySort::TitleAsc, now)?;
-        Ok(entries
-            .into_iter()
-            .filter(|meta| meta.kind == EntryKind::Login)
-            .map(|meta| duplicate_key(&meta.title, &meta.username))
-            .collect())
+        self.with_engine(|engine| engine.cancel_import(token));
     }
 }

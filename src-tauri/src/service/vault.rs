@@ -1,23 +1,23 @@
-use secrecy::ExposeSecret;
-use vault_core::VaultError;
+use secrecy::{ExposeSecret, SecretString};
 use vault_core::envelope::Envelope;
-use vault_core::key::{OsRandom, key_from_base64};
+use vault_core::key::key_from_base64;
 use zeroize::Zeroize;
 
-use super::{StatusView, UnlockResult, VaultService};
+use super::{SaveTarget, StatusView, UnlockResult, VaultService};
 use crate::error::CommandError;
 use crate::storage::{
-    BiometricRecord, EnvelopeSource, load_candidates, read_biometric, remove_biometric,
-    restore_primary, save_envelope, unlock_candidate, vault_exists, write_biometric,
+    BiometricRecord, read_biometric, remove_biometric, restore_primary, vault_exists,
+    write_biometric,
 };
-use crate::throttle::with_unlock_throttle;
+use vault_engine::{HostState, UnlockOutcome};
 
 impl VaultService {
     pub fn status(&self) -> StatusView {
-        let now = self.clock.now_ms();
-        let mut session = self.lock_session();
-        self.enforce(&mut session, now);
-        self.status_view(&session)
+        self.with_engine(|engine| {
+            let has_vault = vault_exists(&self.dir);
+            let status = engine.status(has_vault);
+            self.status_view(status)
+        })
     }
 
     pub fn biometric_available(&self) -> bool {
@@ -25,61 +25,29 @@ impl VaultService {
     }
 
     pub fn create_vault(&self, master_password: &str) -> Result<StatusView, CommandError> {
-        if vault_exists(&self.dir) {
-            return Err(CommandError::from_vault(VaultError::AlreadyExists));
-        }
-        let cost = self.resolve_kdf_cost();
-        let now = self.clock.now_ms();
-        let mut session = self.lock_session();
-        if vault_exists(&self.dir) {
-            return Err(CommandError::from_vault(VaultError::AlreadyExists));
-        }
-        let (envelope, dek) = Envelope::create(master_password, cost, &mut OsRandom)
-            .map_err(CommandError::from_vault)?;
-        session
-            .unlock_with_dek(&envelope, &dek, now)
-            .map_err(CommandError::from_vault)?;
-        if save_envelope(&self.dir, &envelope).is_err() {
-            let _ = session.lock(now);
-            return Err(CommandError::storage());
-        }
-        with_unlock_throttle(&self.dir, |throttle| throttle.reset());
-        Ok(self.status_view(&session))
+        self.with_throttle_engine(|engine, throttle| {
+            let prepared = {
+                let has_vault = vault_exists(&self.dir);
+                let mut host = HostState {
+                    has_vault,
+                    candidates: &[],
+                    throttle,
+                };
+                engine.create_vault(master_password, &mut host)?
+            };
+            self.save_engine_write(engine, prepared, SaveTarget::Primary, throttle, || {})?;
+            Ok(self.status_view(engine.status(true)))
+        })
     }
 
     pub fn unlock(&self, master_password: &str) -> Result<UnlockResult, CommandError> {
-        let candidates = load_candidates(&self.dir);
-        if candidates.is_empty() {
-            return Err(if vault_exists(&self.dir) {
-                CommandError::from_vault(VaultError::InvalidCredentials)
-            } else {
-                CommandError::from_vault(VaultError::NotFound)
-            });
-        }
-        let now = self.clock.now_ms();
-        let mut session = self.lock_session();
-        let (index, vault, dek) = with_unlock_throttle(&self.dir, |throttle| {
-            throttle.check(now)?;
-            match unlock_candidate(&candidates, master_password) {
-                Ok(unlocked) => {
-                    throttle.reset();
-                    Ok(unlocked)
-                }
-                Err(error) => {
-                    throttle.register_failure(now);
-                    Err(error)
-                }
-            }
-        })
-        .map_err(CommandError::from_vault)?;
-        let candidate = &candidates[index];
-        let restored_from_backup = candidate.source == EnvelopeSource::Backup;
-        if restored_from_backup {
-            let _ = restore_primary(&self.dir, &candidate.envelope);
-        }
-        session.install_restored(&candidate.envelope, dek, vault, now);
+        let outcome = self.with_host(|engine, host| {
+            let outcome = engine.unlock(master_password, host)?;
+            self.restore_primary_if_needed(&outcome);
+            Ok(outcome)
+        })?;
         Ok(UnlockResult {
-            restored_from_backup,
+            restored_from_backup: outcome.restored_from_backup,
         })
     }
 
@@ -93,41 +61,29 @@ impl VaultService {
         plaintext.zeroize();
         let dek = parsed.ok_or_else(CommandError::biometric_failed)?;
 
-        let now = self.clock.now_ms();
-        let mut session = self.lock_session();
-        for candidate in load_candidates(&self.dir) {
-            if candidate.envelope.vault_id != record.vault_id {
-                continue;
-            }
-            if session
-                .unlock_with_dek(&candidate.envelope, &dek, now)
-                .is_ok()
-            {
-                with_unlock_throttle(&self.dir, |throttle| throttle.reset());
-                let restored_from_backup = candidate.source == EnvelopeSource::Backup;
-                if restored_from_backup {
-                    let _ = restore_primary(&self.dir, &candidate.envelope);
-                }
-                return Ok(UnlockResult {
-                    restored_from_backup,
-                });
+        let outcome = self.with_host(|engine, host| {
+            let outcome = engine.unlock_with_dek(&record.vault_id, dek, host)?;
+            self.restore_primary_if_needed(&outcome);
+            Ok(outcome)
+        })?;
+        Ok(UnlockResult {
+            restored_from_backup: outcome.restored_from_backup,
+        })
+    }
+
+    fn restore_primary_if_needed(&self, outcome: &UnlockOutcome) {
+        if let Some(json) = &outcome.restore_envelope_json {
+            if let Some(envelope) = Envelope::from_json(json) {
+                let _ = restore_primary(&self.dir, &envelope);
             }
         }
-        Err(CommandError::from_vault(VaultError::InvalidCredentials))
     }
 
     pub fn lock(&self) -> Result<(), CommandError> {
-        let now = self.clock.now_ms();
-        let leased = {
-            let mut session = self.lock_session();
-            let leased = session.lock(now);
-            self.clear_pending_import();
-            leased
-        };
-        if leased {
-            self.request_clipboard_clear();
-        }
-        Ok(())
+        let mut engine = self.lock_engine();
+        let result = engine.lock();
+        self.handle_clipboard_request(&mut engine);
+        result
     }
 
     pub fn check_session(&self) -> StatusView {
@@ -135,30 +91,20 @@ impl VaultService {
     }
 
     pub fn touch(&self) -> StatusView {
-        let now = self.clock.now_ms();
-        let mut session = self.lock_session();
-        self.enforce(&mut session, now);
-        session.touch(now);
-        self.status_view(&session)
+        self.with_engine(|engine| {
+            let has_vault = vault_exists(&self.dir);
+            let status = engine.touch(has_vault);
+            self.status_view(status)
+        })
     }
 
     pub fn enable_biometric_unlock(&self) -> Result<(), CommandError> {
-        let now = self.clock.now_ms();
-        let (vault_id, dek) = {
-            let mut session = self.lock_session();
-            self.enforce(&mut session, now);
-            if !session.is_unlocked() {
-                return Err(CommandError::from_vault(VaultError::Locked));
-            }
-            let vault_id = session
-                .vault_id()
-                .ok_or_else(|| CommandError::from_vault(VaultError::Locked))?
-                .to_string();
-            let dek = session
-                .export_dek_base64()
-                .map_err(CommandError::from_vault)?;
-            (vault_id, dek)
-        };
+        let (vault_id, dek) = self.with_engine(|engine| -> Result<(String, SecretString), CommandError> {
+            engine.ensure_unlocked()?;
+            let vault_id = engine.vault_id()?;
+            let dek = engine.export_dek_base64()?;
+            Ok((vault_id, dek))
+        })?;
         let wrapped_dek = self
             .biometric
             .encrypt_dek(dek.expose_secret())
@@ -179,23 +125,11 @@ impl VaultService {
     }
 
     pub fn verify_biometric(&self, entry_id: &str) -> Result<(), CommandError> {
-        let now = self.clock.now_ms();
-        {
-            let mut session = self.lock_session();
-            self.enforce(&mut session, now);
-            session
-                .username(entry_id, now)
-                .map_err(CommandError::from_vault)?;
-        }
+        self.with_engine(|engine| engine.prepare_secret_verification(entry_id))?;
         self.biometric
             .verify_presence()
             .map_err(|_| CommandError::biometric_failed())?;
-        let now = self.clock.now_ms();
-        let mut session = self.lock_session();
-        self.enforce(&mut session, now);
-        session
-            .grant_secret(entry_id, now)
-            .map_err(CommandError::from_vault)
+        self.with_engine(|engine| engine.grant_secret(entry_id))
     }
 
     pub fn verify_master_password(
@@ -203,68 +137,28 @@ impl VaultService {
         entry_id: &str,
         password: &str,
     ) -> Result<(), CommandError> {
-        let now = self.clock.now_ms();
-        let mut session = self.lock_session();
-        self.enforce(&mut session, now);
-        with_unlock_throttle(&self.dir, |throttle| {
-            session.verify_master_password_and_grant(entry_id, password, now, throttle)
-        })
-        .map_err(CommandError::from_vault)
+        self.with_host(|engine, host| engine.verify_master_password(entry_id, password, host))
     }
 
     pub fn ensure_unlocked(&self) -> Result<(), CommandError> {
-        let now = self.clock.now_ms();
-        let mut session = self.lock_session();
-        self.enforce(&mut session, now);
-        if !session.is_unlocked() {
-            return Err(CommandError::from_vault(VaultError::Locked));
-        }
-        Ok(())
+        self.with_engine(|engine| engine.ensure_unlocked())
     }
 
     pub fn on_background(&self) {
-        let now = self.clock.now_ms();
-        let mut session = self.lock_session();
-        if let Some(outcome) = session.on_background(now) {
-            self.clear_pending_import();
-            if outcome.clipboard_lease_was_active {
-                self.request_clipboard_clear();
-            }
-        } else if !session.is_unlocked() {
-            self.clear_pending_import();
-        }
+        let mut engine = self.lock_engine();
+        engine.on_background();
+        self.handle_clipboard_request(&mut engine);
     }
 
     pub fn on_foreground(&self) {
-        let now = self.clock.now_ms();
-        let mut session = self.lock_session();
-        let mut clear_clipboard = false;
-        if let Some(outcome) = session.on_foreground(now) {
-            self.clear_pending_import();
-            if outcome.clipboard_lease_was_active {
-                clear_clipboard = true;
-            }
-        } else if !session.is_unlocked() {
-            self.clear_pending_import();
-        }
-        drop(session);
-        if clear_clipboard {
-            self.request_clipboard_clear();
-        } else {
-            self.retry_pending_clipboard_clear();
-        }
+        let mut engine = self.lock_engine();
+        engine.on_foreground();
+        self.handle_clipboard_request(&mut engine);
     }
 
     pub fn housekeeping(&self) {
-        let now = self.clock.now_ms();
-        let mut session = self.lock_session();
-        self.enforce(&mut session, now);
-        let due = session.take_due_clipboard_clear(now);
-        drop(session);
-        if due {
-            self.request_clipboard_clear();
-        } else {
-            self.retry_pending_clipboard_clear();
-        }
+        let mut engine = self.lock_engine();
+        engine.housekeeping();
+        self.handle_clipboard_request(&mut engine);
     }
 }

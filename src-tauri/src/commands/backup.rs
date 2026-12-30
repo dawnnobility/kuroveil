@@ -7,6 +7,7 @@ use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_fs::{FilePath, FsExt, OpenOptions};
 use vault_core::constants::BACKUP_MAX_BYTES;
 use vault_core::VaultError;
+use vault_engine::sanitize_backup_name;
 use zeroize::Zeroizing;
 
 use super::run_blocking;
@@ -214,23 +215,6 @@ pub async fn vault_restore_backup(
         restore_backup_with(&service, &backup_json, &master_password, mode)
     })
     .await
-}
-
-fn sanitize_backup_name(name: &str) -> String {
-    let cleaned: String = name
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
-        .take(80)
-        .collect();
-    let cleaned = cleaned.trim_matches('.');
-    if cleaned.is_empty() {
-        return "kuroveil-cadangan.json".to_string();
-    }
-    if cleaned.to_ascii_lowercase().ends_with(".json") {
-        cleaned.to_string()
-    } else {
-        format!("{cleaned}.json")
-    }
 }
 
 #[cfg(test)]

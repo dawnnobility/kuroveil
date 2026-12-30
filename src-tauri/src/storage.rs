@@ -4,7 +4,6 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use vault_core::VaultError;
-use vault_core::constants::BACKUP_MAX_BYTES;
 use vault_core::envelope::Envelope;
 use vault_core::key::Key;
 use vault_core::model::Vault;
@@ -71,8 +70,12 @@ pub fn unlock_candidate(
 }
 
 pub fn save_envelope(dir: &Path, envelope: &Envelope) -> Result<(), VaultError> {
-    fs::create_dir_all(dir).map_err(|_| VaultError::StorageFailed)?;
     let json = envelope.to_json().map_err(|_| VaultError::StorageFailed)?;
+    save_envelope_json(dir, &json)
+}
+
+pub fn save_envelope_json(dir: &Path, json: &str) -> Result<(), VaultError> {
+    fs::create_dir_all(dir).map_err(|_| VaultError::StorageFailed)?;
 
     let primary = dir.join(PRIMARY_FILE);
     let tmp = dir.join(PRIMARY_TMP);
@@ -101,20 +104,16 @@ fn write_backup_and_primary(dir: &Path, primary: &Path, tmp: &Path) -> Result<()
     Ok(())
 }
 
-/// Membaca isi berkas cadangan; berkas yang terlalu besar atau bukan envelope valid ditolak.
-pub fn parse_backup_envelope(json: &str) -> Result<Envelope, VaultError> {
-    if json.len() > BACKUP_MAX_BYTES {
-        return Err(VaultError::InvalidBackup);
-    }
-    Envelope::from_json(json).ok_or(VaultError::InvalidBackup)
-}
-
 /// Menyimpan envelope ke berkas utama dan menimpa cadangannya dengan isi yang sama.
 /// Dipakai saat kata sandi induk berganti atau brankas dipulihkan, supaya salinan lama
 /// yang masih bisa dibuka dengan sandi lama tidak tertinggal di disk.
 pub fn save_envelope_everywhere(dir: &Path, envelope: &Envelope) -> Result<(), VaultError> {
-    fs::create_dir_all(dir).map_err(|_| VaultError::StorageFailed)?;
     let json = envelope.to_json().map_err(|_| VaultError::StorageFailed)?;
+    save_envelope_everywhere_json(dir, &json)
+}
+
+pub fn save_envelope_everywhere_json(dir: &Path, json: &str) -> Result<(), VaultError> {
+    fs::create_dir_all(dir).map_err(|_| VaultError::StorageFailed)?;
     let primary_tmp = dir.join(PRIMARY_TMP);
     let backup_tmp = dir.join(BACKUP_TMP);
 

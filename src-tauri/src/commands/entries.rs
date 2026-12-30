@@ -5,7 +5,7 @@ use vault_core::health::HealthReport;
 use vault_core::model::{
     EntryFilter, EntryInput, EntryMeta, EntrySort, PasswordHistoryItem, TotpInput, VaultSettings,
 };
-use vault_core::parse_otpauth as parse_otpauth_core;
+use vault_engine::parse_otpauth as parse_otpauth_uri;
 use zeroize::Zeroizing;
 
 use super::run_blocking;
@@ -89,10 +89,6 @@ pub async fn entry_history(
 ) -> Result<Vec<PasswordHistoryItem>, CommandError> {
     let service = Arc::clone(service.inner());
     run_blocking(move || service.entry_history(&entry_id)).await
-}
-
-fn parse_otpauth_uri(uri: &str) -> Result<TotpInput, CommandError> {
-    parse_otpauth_core(uri).map_err(CommandError::from_vault)
 }
 
 #[tauri::command]

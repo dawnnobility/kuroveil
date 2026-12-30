@@ -1,23 +1,30 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
 
-use serde::{Deserialize, Serialize};
-use vault_core::Session;
-use vault_core::calibration::calibrate_kdf;
-use vault_core::crypto::{KdfCost, KdfParams, derive_kek};
+use serde::Serialize;
+use vault_core::VaultError;
 use vault_core::key::OsRandom;
-use vault_core::model::{Entry, Vault};
-use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
+use vault_core::throttle::UnlockThrottle;
+use zeroize::Zeroizing;
 
 use crate::autofill::{AutofillControl, global_autofill};
 use crate::clock::Clock;
 use crate::error::CommandError;
-use crate::storage::{load_candidates, read_biometric, save_envelope, vault_exists};
+use crate::storage::{
+    EnvelopeSource, load_candidates, read_biometric, save_envelope_everywhere_json,
+    save_envelope_json, vault_exists,
+};
 pub use crate::system::AutofillStatus;
 use crate::system::{HostSystem, SystemGateway};
+use crate::throttle::with_unlock_throttle;
 pub use vault_core::SecretField;
+pub use vault_engine::{
+    BackupCheck, ImportPreview, ImportResult, KdfChoice, RestoreMode, TotpView,
+};
+use vault_engine::{
+    ClipboardPayload, CoreStatus, Engine as VaultEngine, EnvelopeCandidate, HostState, Prepared,
+};
 
 pub trait BiometricGate: Send + Sync {
     // Perangkat tanpa sensor atau tanpa sidik jari terdaftar memakai default ini.
@@ -35,18 +42,6 @@ pub trait ClipboardWriter: Send + Sync {
     fn clear(&self);
 }
 
-pub enum KdfChoice {
-    Calibrate,
-    Fixed(KdfCost),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum RestoreMode {
-    Replace,
-    Merge,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "mode", rename_all = "lowercase")]
 pub enum RestoreOutcome {
@@ -56,38 +51,6 @@ pub enum RestoreOutcome {
         updated: usize,
         unchanged: usize,
     },
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BackupCheck {
-    pub entries: usize,
-    pub schema: u32,
-    pub same_vault: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ImportPreview {
-    pub token: String,
-    pub total_rows: usize,
-    pub importable: usize,
-    pub duplicates: usize,
-    pub skipped: usize,
-    pub totp_skipped: usize,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ImportResult {
-    pub imported: usize,
-    pub skipped_duplicates: usize,
-}
-
-#[derive(Zeroize, ZeroizeOnDrop)]
-struct PendingImport {
-    token: String,
-    entries: Vec<Entry>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -104,26 +67,20 @@ pub struct UnlockResult {
     pub restored_from_backup: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TotpView {
-    pub code: String,
-    pub seconds_remaining: u32,
+enum SaveTarget {
+    Primary,
+    Everywhere,
 }
 
 pub struct VaultService {
     dir: PathBuf,
-    clock: Arc<dyn Clock>,
     biometric: Arc<dyn BiometricGate>,
     clipboard: Arc<dyn ClipboardWriter>,
     clipboard_value: Mutex<Option<Zeroizing<String>>>,
     clipboard_clear_pending: AtomicBool,
-    kdf: KdfChoice,
-    session: Mutex<Session>,
-    kdf_cost: Mutex<Option<KdfCost>>,
     system: Arc<dyn SystemGateway>,
     autofill: Arc<dyn AutofillControl>,
-    pending_import: Mutex<Option<PendingImport>>,
+    engine: Mutex<VaultEngine>,
 }
 
 impl VaultService {
@@ -136,17 +93,13 @@ impl VaultService {
     ) -> Self {
         Self {
             dir,
-            clock,
             biometric,
             clipboard,
             clipboard_value: Mutex::new(None),
             clipboard_clear_pending: AtomicBool::new(false),
-            kdf,
-            session: Mutex::new(Session::new()),
-            kdf_cost: Mutex::new(None),
             system: Arc::new(HostSystem::new()),
             autofill: global_autofill(),
-            pending_import: Mutex::new(None),
+            engine: Mutex::new(VaultEngine::new(clock, Box::new(OsRandom), kdf)),
         }
     }
 
@@ -160,25 +113,128 @@ impl VaultService {
         self
     }
 
-    fn enforce(&self, session: &mut Session, now: u64) {
-        if let Some(outcome) = session.enforce_lock(now) {
-            self.clear_pending_import();
-            if outcome.clipboard_lease_was_active {
-                self.request_clipboard_clear();
+    fn lock_engine(&self) -> MutexGuard<'_, VaultEngine> {
+        self.engine
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+    }
+
+    fn with_engine<T>(&self, f: impl FnOnce(&mut VaultEngine) -> T) -> T {
+        let (result, clear_requested) = {
+            let mut engine = self.lock_engine();
+            let result = f(&mut engine);
+            (result, engine.take_clipboard_clear_request())
+        };
+        if clear_requested {
+            self.request_clipboard_clear();
+        }
+        result
+    }
+
+    fn with_throttle_engine<T>(
+        &self,
+        f: impl FnOnce(&mut VaultEngine, &mut UnlockThrottle) -> Result<T, CommandError>,
+    ) -> Result<T, CommandError> {
+        let (result, clear_requested) = with_unlock_throttle(&self.dir, |throttle| {
+            let mut engine = self.lock_engine();
+            let result = f(&mut engine, throttle);
+            (result, engine.take_clipboard_clear_request())
+        });
+        if clear_requested {
+            self.request_clipboard_clear();
+        }
+        result
+    }
+
+    fn with_host<T>(
+        &self,
+        f: impl FnOnce(&mut VaultEngine, &mut HostState<'_>) -> Result<T, CommandError>,
+    ) -> Result<T, CommandError> {
+        self.with_throttle_engine(|engine, throttle| {
+            // Kandidat dimuat setelah kunci dipegang agar penulisan bersamaan
+            // (misalnya dua create_vault) melihat keadaan disk terbaru.
+            let candidates: Vec<EnvelopeCandidate> = load_candidates(&self.dir)
+                .into_iter()
+                .map(|loaded| EnvelopeCandidate {
+                    envelope: loaded.envelope,
+                    from_backup: loaded.source == EnvelopeSource::Backup,
+                })
+                .collect();
+            let has_vault = vault_exists(&self.dir);
+            let mut host = HostState {
+                has_vault,
+                candidates: &candidates,
+                throttle,
+            };
+            f(engine, &mut host)
+        })
+    }
+
+    fn apply_write<T>(
+        &self,
+        engine: &mut VaultEngine,
+        prepared: Prepared<T>,
+        save: impl FnOnce(&str) -> Result<(), VaultError>,
+        throttle: &mut UnlockThrottle,
+        after: impl FnOnce(),
+    ) -> Result<T, CommandError> {
+        match prepared {
+            Prepared::Unchanged(value) => Ok(value),
+            Prepared::Write(write) => {
+                if save(&write.envelope_json).is_err() {
+                    engine.abort_write(write.tx_id);
+                    return Err(CommandError::storage());
+                }
+                engine.commit_write(write.tx_id, throttle)?;
+                after();
+                Ok(write.result)
             }
-        } else if !session.is_unlocked() {
-            self.clear_pending_import();
         }
     }
 
-    fn clear_pending_import(&self) {
-        *self.lock_pending_import() = None;
+    fn save_engine_write<T>(
+        &self,
+        engine: &mut VaultEngine,
+        prepared: Prepared<T>,
+        target: SaveTarget,
+        throttle: &mut UnlockThrottle,
+        after: impl FnOnce(),
+    ) -> Result<T, CommandError> {
+        self.apply_write(
+            engine,
+            prepared,
+            |json| match target {
+                SaveTarget::Primary => save_envelope_json(&self.dir, json),
+                SaveTarget::Everywhere => save_envelope_everywhere_json(&self.dir, json),
+            },
+            throttle,
+            after,
+        )
     }
 
-    fn lock_pending_import(&self) -> MutexGuard<'_, Option<PendingImport>> {
-        self.pending_import
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
+    fn copy_with(
+        &self,
+        prepare: impl FnOnce(&mut VaultEngine) -> Result<ClipboardPayload, CommandError>,
+    ) -> Result<(), CommandError> {
+        let (payload, clear_requested) = {
+            let mut engine = self.lock_engine();
+            let payload = prepare(&mut engine);
+            (payload, engine.take_clipboard_clear_request())
+        };
+        if clear_requested {
+            self.request_clipboard_clear();
+        }
+        let payload = payload?;
+        self.write_clipboard(payload.as_str())?;
+        let clear_requested = {
+            let mut engine = self.lock_engine();
+            engine.confirm_clipboard_write();
+            engine.take_clipboard_clear_request()
+        };
+        if clear_requested {
+            self.request_clipboard_clear();
+        }
+        Ok(())
     }
 
     fn write_clipboard(&self, text: &str) -> Result<(), CommandError> {
@@ -201,6 +257,14 @@ impl VaultService {
     fn retry_pending_clipboard_clear(&self) {
         if self.clipboard_clear_pending.load(Ordering::SeqCst) {
             self.clear_clipboard_if_owned();
+        }
+    }
+
+    fn handle_clipboard_request(&self, engine: &mut VaultEngine) {
+        if engine.take_clipboard_clear_request() {
+            self.request_clipboard_clear();
+        } else if self.clipboard_clear_pending.load(Ordering::SeqCst) {
+            self.retry_pending_clipboard_clear();
         }
     }
 
@@ -236,67 +300,21 @@ impl VaultService {
         }
     }
 
-    /// Menyegel perubahan yang sudah disiapkan, menyimpannya ke disk, lalu memasangnya di sesi.
-    fn save_staged(
-        &self,
-        session: &mut Session,
-        staged: Vault,
-        now: u64,
-    ) -> Result<(), CommandError> {
-        let sealed = session
-            .seal_staged(&staged, now, &mut OsRandom)
-            .map_err(CommandError::from_vault)?;
-        save_envelope(&self.dir, &sealed).map_err(CommandError::from_vault)?;
-        session
-            .commit_staged(staged, sealed, now)
-            .map_err(CommandError::from_vault)
-    }
-
-    fn status_view(&self, session: &Session) -> StatusView {
-        let has_vault = vault_exists(&self.dir);
-        let biometric_unlock = has_vault
-            && read_biometric(&self.dir).is_some_and(|record| {
-                load_candidates(&self.dir)
-                    .into_iter()
-                    .next()
-                    .is_some_and(|first| first.envelope.vault_id == record.vault_id)
-            });
+    fn status_view(&self, status: CoreStatus) -> StatusView {
         StatusView {
-            has_vault,
-            unlocked: session.is_unlocked(),
-            biometric_unlock,
+            has_vault: status.has_vault,
+            unlocked: status.unlocked,
+            biometric_unlock: status.has_vault && self.biometric_unlock_enabled(),
         }
     }
 
-    fn resolve_kdf_cost(&self) -> KdfCost {
-        match &self.kdf {
-            KdfChoice::Fixed(cost) => *cost,
-            KdfChoice::Calibrate => {
-                let mut cached = self
-                    .kdf_cost
-                    .lock()
-                    .unwrap_or_else(|error| error.into_inner());
-                if let Some(cost) = *cached {
-                    return cost;
-                }
-                let cost = calibrate_kdf(|candidate| {
-                    let params = KdfParams::new(*candidate, [0u8; 16]);
-                    let started = Instant::now();
-                    match derive_kek("", &params) {
-                        Ok(_) => started.elapsed(),
-                        Err(_) => Duration::from_secs(10),
-                    }
-                });
-                *cached = Some(cost);
-                cost
-            }
-        }
-    }
-
-    fn lock_session(&self) -> MutexGuard<'_, Session> {
-        self.session
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
+    fn biometric_unlock_enabled(&self) -> bool {
+        read_biometric(&self.dir).is_some_and(|record| {
+            load_candidates(&self.dir)
+                .into_iter()
+                .next()
+                .is_some_and(|first| first.envelope.vault_id == record.vault_id)
+        })
     }
 }
 
