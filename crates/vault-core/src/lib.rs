@@ -16,6 +16,7 @@ pub mod search;
 pub mod session;
 pub mod totp;
 pub mod url;
+mod validation;
 
 pub use error::VaultError;
 pub use generator::{
