@@ -1,4 +1,4 @@
-package com.kuroveil.dn
+package com.kuroveil.dn.autofill
 
 import android.content.Context
 import android.content.res.Configuration

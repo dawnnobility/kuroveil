@@ -100,7 +100,7 @@ impl<R: tauri::Runtime> AndroidSystemGateway<R> {
     fn register<C: serde::de::DeserializeOwned>(
         api: &tauri::plugin::PluginApi<R, C>,
     ) -> Result<Self, Box<dyn std::error::Error>> {
-        let handle = api.register_android_plugin("com.kuroveil.dn", "SystemPlugin")?;
+        let handle = api.register_android_plugin("com.kuroveil.dn.plugin", "SystemPlugin")?;
         Ok(Self { handle })
     }
 }

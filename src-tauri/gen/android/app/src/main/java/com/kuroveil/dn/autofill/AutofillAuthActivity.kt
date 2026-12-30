@@ -1,4 +1,4 @@
-package com.kuroveil.dn
+package com.kuroveil.dn.autofill
 
 import android.app.Activity
 import android.content.Context
@@ -21,6 +21,7 @@ import android.widget.ListView
 import android.widget.RemoteViews
 import android.widget.TextView
 import androidx.annotation.RequiresApi
+import com.kuroveil.dn.R
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.ExecutorService

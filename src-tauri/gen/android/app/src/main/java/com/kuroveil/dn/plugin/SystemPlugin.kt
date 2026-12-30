@@ -1,4 +1,4 @@
-package com.kuroveil.dn
+package com.kuroveil.dn.plugin
 
 import android.app.Activity
 import android.content.Context
@@ -15,6 +15,7 @@ import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 import androidx.annotation.RequiresApi
+import com.kuroveil.dn.autofill.AutofillLocale
 
 @InvokeArg
 class OpenUrlArgs {

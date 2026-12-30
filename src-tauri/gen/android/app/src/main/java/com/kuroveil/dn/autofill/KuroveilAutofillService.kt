@@ -1,4 +1,4 @@
-package com.kuroveil.dn
+package com.kuroveil.dn.autofill
 
 import android.app.PendingIntent
 import android.app.assist.AssistStructure
@@ -16,6 +16,7 @@ import android.view.View
 import android.view.autofill.AutofillId
 import android.widget.RemoteViews
 import androidx.annotation.RequiresApi
+import com.kuroveil.dn.R
 import java.util.Locale
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors

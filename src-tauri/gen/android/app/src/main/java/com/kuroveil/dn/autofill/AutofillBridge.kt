@@ -1,4 +1,4 @@
-package com.kuroveil.dn
+package com.kuroveil.dn.autofill
 
 class AutofillBridge {
     companion object {

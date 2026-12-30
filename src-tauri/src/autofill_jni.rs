@@ -98,7 +98,7 @@ mod android {
     }
 
     #[unsafe(no_mangle)]
-    pub extern "system" fn Java_com_kuroveil_dn_AutofillBridge_unlock<'local>(
+    pub extern "system" fn Java_com_kuroveil_dn_autofill_AutofillBridge_unlock<'local>(
         mut env: JNIEnv<'local>,
         _this: JObject<'local>,
         data_dir: JString<'local>,
@@ -133,7 +133,7 @@ mod android {
     }
 
     #[unsafe(no_mangle)]
-    pub extern "system" fn Java_com_kuroveil_dn_AutofillBridge_fill<'local>(
+    pub extern "system" fn Java_com_kuroveil_dn_autofill_AutofillBridge_fill<'local>(
         mut env: JNIEnv<'local>,
         _this: JObject<'local>,
         token: JString<'local>,
@@ -159,7 +159,7 @@ mod android {
     }
 
     #[unsafe(no_mangle)]
-    pub extern "system" fn Java_com_kuroveil_dn_AutofillBridge_cancel<'local>(
+    pub extern "system" fn Java_com_kuroveil_dn_autofill_AutofillBridge_cancel<'local>(
         mut env: JNIEnv<'local>,
         _this: JObject<'local>,
         token: JString<'local>,

@@ -31,7 +31,7 @@
         </activity>
 
         <service
-            android:name=".KuroveilAutofillService"
+            android:name="com.kuroveil.dn.autofill.KuroveilAutofillService"
             android:enabled="@bool/kv_autofill_enabled"
             android:exported="true"
             android:label="@string/app_name"
@@ -45,7 +45,7 @@
         </service>
 
         <activity
-            android:name=".AutofillAuthActivity"
+            android:name="com.kuroveil.dn.autofill.AutofillAuthActivity"
             android:enabled="@bool/kv_autofill_enabled"
             android:excludeFromRecents="true"
             android:exported="false"
