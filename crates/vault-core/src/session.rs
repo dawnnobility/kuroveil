@@ -61,6 +61,7 @@ impl Session {
             .map(|envelope| envelope.vault_id.as_str())
     }
 
+    #[cfg(test)]
     pub fn unlock(
         &mut self,
         envelope: &Envelope,
