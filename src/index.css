@@ -541,6 +541,48 @@ html[data-theme="kabut"] {
     opacity: 0.45;
   }
 
+  /* Segel status BrandBar: pelat bermuka ganda seperti cap, bukan pil. */
+  .kv-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    height: 1.875rem;
+    padding: 0 0.5rem 0 0.4375rem;
+    border: 1px solid color-mix(in srgb, var(--color-kv-edge) 55%, transparent);
+    border-radius: 3px;
+    outline: 1px solid color-mix(in srgb, var(--color-kv-edge) 30%, transparent);
+    outline-offset: -4px;
+    background-color: color-mix(in srgb, var(--color-kv-graphite) 82%, transparent);
+    color: var(--color-kv-fog);
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+    font-weight: 500;
+    line-height: 1;
+    letter-spacing: 0.11em;
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+
+  .kv-status[data-tone="open"] {
+    border-color: color-mix(in srgb, var(--color-kv-amber) 72%, transparent);
+    outline-color: color-mix(in srgb, var(--color-kv-amber) 38%, transparent);
+    color: var(--color-kv-amber);
+  }
+
+  .kv-status-mark {
+    flex-shrink: 0;
+    width: 1.125rem;
+    height: 1.125rem;
+    transform-origin: center;
+    animation: kv-status-press 380ms var(--ease-kv) both;
+  }
+
+  .kv-status-spin {
+    transform-box: view-box;
+    transform-origin: 12px 12px;
+    animation: kv-spin 2.2s linear infinite;
+  }
+
   .kv-entry {
     position: relative;
     display: flex;
@@ -866,6 +908,17 @@ html[data-theme="kabut"] {
   to {
     opacity: 1;
     transform: scale(1);
+  }
+}
+
+@keyframes kv-status-press {
+  from {
+    opacity: 0;
+    transform: scale(1.24) rotate(-9deg);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
   }
 }
 

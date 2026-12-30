@@ -4,8 +4,9 @@ import { useI18n } from "../lib/useI18n";
 import { BrandMark } from "./BrandMark";
 import { HealthCheckDialog } from "./HealthCheckDialog";
 import { SettingsPanel } from "./SettingsPanel";
+import { StatusSeal, type BrandTone } from "./StatusSeal";
 
-export type BrandTone = "open" | "locked" | "starting";
+export type { BrandTone } from "./StatusSeal";
 
 export interface BrandBarProps {
   status: string;
@@ -13,12 +14,6 @@ export interface BrandBarProps {
   className?: string;
   onOpenEntry?: (id: string) => void;
 }
-
-const DOT: Record<BrandTone, string> = {
-  open: "bg-kv-amber ring-2 ring-kv-amber/30",
-  locked: "bg-kv-fog",
-  starting: "bg-kv-amber/60",
-};
 
 export function BrandBar({
   status,
@@ -47,13 +42,11 @@ export function BrandBar({
           </span>
         </div>
         <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-          <span className="hidden min-[380px]:inline-flex items-center gap-1.5 rounded-full border border-kv-steel bg-kv-graphite/80 px-2.5 py-1 font-mono text-xs uppercase tracking-[0.12em] text-kv-fog sm:gap-2">
-            <span
-              aria-hidden="true"
-              className={`size-1.5 rounded-full ${DOT[tone]}`}
-            />
-            {status}
-          </span>
+          <StatusSeal
+            status={status}
+            tone={tone}
+            className="hidden min-[380px]:inline-flex"
+          />
           {tone === "open" && (
             <button
               type="button"
