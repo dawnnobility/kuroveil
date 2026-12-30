@@ -6,13 +6,14 @@ use serde::{Deserialize, Serialize};
 use vault_core::Session;
 use vault_core::calibration::calibrate_kdf;
 use vault_core::crypto::{KdfCost, KdfParams, derive_kek};
-use vault_core::model::Entry;
+use vault_core::key::OsRandom;
+use vault_core::model::{Entry, Vault};
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use crate::autofill::{AutofillControl, global_autofill};
 use crate::clock::Clock;
 use crate::error::CommandError;
-use crate::storage::{load_candidates, read_biometric, vault_exists};
+use crate::storage::{load_candidates, read_biometric, save_envelope, vault_exists};
 pub use crate::system::AutofillStatus;
 use crate::system::{HostSystem, SystemGateway};
 pub use vault_core::SecretField;
@@ -206,6 +207,22 @@ impl VaultService {
             }
             Err(()) => self.clipboard.clear(),
         }
+    }
+
+    /// Menyegel perubahan yang sudah disiapkan, menyimpannya ke disk, lalu memasangnya di sesi.
+    fn save_staged(
+        &self,
+        session: &mut Session,
+        staged: Vault,
+        now: u64,
+    ) -> Result<(), CommandError> {
+        let sealed = session
+            .seal_staged(&staged, now, &mut OsRandom)
+            .map_err(CommandError::from_vault)?;
+        save_envelope(&self.dir, &sealed).map_err(CommandError::from_vault)?;
+        session
+            .commit_staged(staged, sealed, now)
+            .map_err(CommandError::from_vault)
     }
 
     fn status_view(&self, session: &Session) -> StatusView {

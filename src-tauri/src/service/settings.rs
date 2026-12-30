@@ -4,7 +4,7 @@ use vault_core::model::VaultSettings;
 
 use super::VaultService;
 use crate::error::CommandError;
-use crate::storage::{save_envelope, save_envelope_everywhere};
+use crate::storage::save_envelope_everywhere;
 
 impl VaultService {
     pub fn health_report(&self) -> Result<HealthReport, CommandError> {
@@ -30,13 +30,7 @@ impl VaultService {
         let staged = session
             .stage_settings(settings, now)
             .map_err(CommandError::from_vault)?;
-        let sealed = session
-            .seal_staged(&staged, now, &mut OsRandom)
-            .map_err(CommandError::from_vault)?;
-        save_envelope(&self.dir, &sealed).map_err(CommandError::from_vault)?;
-        session
-            .commit_staged(staged, sealed, now)
-            .map_err(CommandError::from_vault)?;
+        self.save_staged(&mut session, staged, now)?;
         Ok(settings)
     }
 

@@ -8,7 +8,6 @@ use vault_core::{duplicate_key, parse_import};
 
 use super::{ImportPreview, ImportResult, PendingImport, VaultService};
 use crate::error::CommandError;
-use crate::storage::save_envelope;
 
 impl VaultService {
     pub fn preview_import(&self, bytes: &[u8]) -> Result<ImportPreview, CommandError> {
@@ -70,13 +69,7 @@ impl VaultService {
             .map_err(CommandError::from_vault)?;
         let imported = total.saturating_sub(skipped_duplicates);
         if imported > 0 {
-            let sealed = session
-                .seal_staged(&staged, now, &mut OsRandom)
-                .map_err(CommandError::from_vault)?;
-            save_envelope(&self.dir, &sealed).map_err(CommandError::from_vault)?;
-            session
-                .commit_staged(staged, sealed, now)
-                .map_err(CommandError::from_vault)?;
+            self.save_staged(&mut session, staged, now)?;
         }
         {
             let mut pending = self.lock_pending_import();

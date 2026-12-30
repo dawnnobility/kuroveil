@@ -8,7 +8,6 @@ use vault_core::model::{
 
 use super::{TotpView, VaultService};
 use crate::error::CommandError;
-use crate::storage::save_envelope;
 
 impl VaultService {
     pub fn reveal(&self, entry_id: &str, field: SecretField) -> Result<String, CommandError> {
@@ -139,13 +138,7 @@ impl VaultService {
         let (staged, meta) = session
             .stage_entry(input, now, &mut OsRandom)
             .map_err(CommandError::from_vault)?;
-        let sealed = session
-            .seal_staged(&staged, now, &mut OsRandom)
-            .map_err(CommandError::from_vault)?;
-        save_envelope(&self.dir, &sealed).map_err(CommandError::from_vault)?;
-        session
-            .commit_staged(staged, sealed, now)
-            .map_err(CommandError::from_vault)?;
+        self.save_staged(&mut session, staged, now)?;
         Ok(meta)
     }
 
@@ -160,13 +153,7 @@ impl VaultService {
         let (staged, meta) = session
             .stage_favorite(entry_id, favorite, now)
             .map_err(CommandError::from_vault)?;
-        let sealed = session
-            .seal_staged(&staged, now, &mut OsRandom)
-            .map_err(CommandError::from_vault)?;
-        save_envelope(&self.dir, &sealed).map_err(CommandError::from_vault)?;
-        session
-            .commit_staged(staged, sealed, now)
-            .map_err(CommandError::from_vault)?;
+        self.save_staged(&mut session, staged, now)?;
         Ok(meta)
     }
 
@@ -177,13 +164,6 @@ impl VaultService {
         let staged = session
             .stage_delete(entry_id, now)
             .map_err(CommandError::from_vault)?;
-        let sealed = session
-            .seal_staged(&staged, now, &mut OsRandom)
-            .map_err(CommandError::from_vault)?;
-        save_envelope(&self.dir, &sealed).map_err(CommandError::from_vault)?;
-        session
-            .commit_staged(staged, sealed, now)
-            .map_err(CommandError::from_vault)?;
-        Ok(())
+        self.save_staged(&mut session, staged, now)
     }
 }
