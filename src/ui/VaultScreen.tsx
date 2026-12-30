@@ -26,6 +26,7 @@ import { trimWhitespace } from "../lib/validation";
 import { ENTRY_SORTS, usePrefs } from "../store/usePrefs";
 import { useVault } from "../store/useVault";
 import { BrandBar } from "./BrandBar";
+import { VaultDial } from "./VaultDial";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { EntryCard } from "./EntryCard";
 import { EntryDetail } from "./EntryDetail";
@@ -306,12 +307,15 @@ export function VaultScreen() {
       <div className="grid gap-7 lg:flex-1 lg:grid-cols-[minmax(0,330px)_minmax(0,1fr)] lg:gap-10 xl:grid-cols-[minmax(0,360px)_minmax(0,1fr)] xl:gap-14">
         <div className="flex flex-col gap-5 lg:sticky lg:top-6 lg:self-start">
           <div className="flex flex-col gap-2.5">
-            <p className="kv-eyebrow">{t.vault.eyebrow}</p>
-            <h1 className="font-display text-[clamp(2.25rem,4.2vw,3rem)] leading-[1.04] text-kv-aluminium">
-              {t.vault.title}
-            </h1>
-            <Fleuron className="h-3 w-11 text-kv-amber" />
-            <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-kv-fog">
+            <p className="kv-eyebrow relative z-10">{t.vault.eyebrow}</p>
+            <div className="relative isolate w-fit">
+              <VaultDial className="absolute left-1/2 top-[calc(50%_+_0.6875rem)] -z-10 size-[9.375rem] -translate-x-1/2 -translate-y-1/2 text-kv-amber opacity-25 lg:top-[calc(50%_+_0.75rem)] lg:size-[10.5rem]" />
+              <h1 className="relative font-display text-[clamp(2.25rem,4.2vw,3rem)] leading-[1.04] text-kv-aluminium">
+                {t.vault.title}
+              </h1>
+            </div>
+            <Fleuron breathe className="relative z-10 h-3 w-11 text-kv-amber" />
+            <p className="relative z-10 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-kv-fog">
               {!entriesLoading && (
                 <span className="inline-flex items-center gap-1.5 font-mono text-xs uppercase tracking-[0.12em] text-kv-fog">
                   <Layers

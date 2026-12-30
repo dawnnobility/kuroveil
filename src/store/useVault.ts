@@ -24,6 +24,8 @@ export interface VaultState {
   query: string;
   entriesLoading: boolean;
   toast: VaultToast | null;
+  idleLockMs: number | null;
+  lastActivityAt: number;
   bootstrap: () => Promise<void>;
   createVault: (password: string) => Promise<boolean>;
   unlock: (password: string) => Promise<boolean>;
@@ -31,6 +33,8 @@ export interface VaultState {
   lock: () => Promise<void>;
   checkSession: () => Promise<void>;
   touch: () => Promise<void>;
+  loadIdleLockMs: () => Promise<void>;
+  setIdleLockMs: (idleLockMs: number) => void;
   handleLocked: (biometricUnlock?: boolean) => void;
   handleRestored: (status: StatusView) => void;
   clearError: () => void;
@@ -88,6 +92,8 @@ export const useVault = create<VaultState>((set, get) => {
     query: "",
     entriesLoading: false,
     toast: null,
+    idleLockMs: null,
+    lastActivityAt: 0,
 
     bootstrap: async () => {
       const availability = Promise.resolve()
@@ -108,6 +114,7 @@ export const useVault = create<VaultState>((set, get) => {
           biometricAvailable,
           error: null,
           retryUntil: null,
+          lastActivityAt: status.unlocked ? Date.now() : 0,
         });
       } catch (err) {
         set({ phase: "locked", error: normalizeError(err).message, retryUntil: null });
@@ -122,6 +129,8 @@ export const useVault = create<VaultState>((set, get) => {
           biometricUnlock: status.biometricUnlock,
           error: null,
           retryUntil: null,
+          idleLockMs: null,
+          lastActivityAt: Date.now(),
         });
         return true;
       } catch (err) {
@@ -133,7 +142,13 @@ export const useVault = create<VaultState>((set, get) => {
     unlock: async (password) => {
       try {
         const result = await api.unlock(password);
-        set({ phase: "unlocked", error: null, retryUntil: null });
+        set({
+          phase: "unlocked",
+          error: null,
+          retryUntil: null,
+          idleLockMs: null,
+          lastActivityAt: Date.now(),
+        });
         if (result.restoredFromBackup) {
           get().showToast(
             getMessages(usePrefs.getState().language).toasts.restored,
@@ -154,6 +169,8 @@ export const useVault = create<VaultState>((set, get) => {
           biometricUnlock: true,
           error: null,
           retryUntil: null,
+          idleLockMs: null,
+          lastActivityAt: Date.now(),
         });
         if (result.restoredFromBackup) {
           get().showToast(
@@ -190,9 +207,29 @@ export const useVault = create<VaultState>((set, get) => {
       try {
         const status = await api.touchSession();
         applySessionStatus(status);
+        if (get().phase === "unlocked") {
+          set({ lastActivityAt: Date.now() });
+        }
       } catch (err) {
         handleSessionError(err);
       }
+    },
+
+    loadIdleLockMs: async () => {
+      if (get().phase !== "unlocked") return;
+      try {
+        const settings = await api.lockSettings();
+        if (get().phase === "unlocked") {
+          set({ idleLockMs: settings.idleLockMs });
+        }
+      } catch {
+        // Cincin menunggu pembacaan berikutnya; status sesi tetap diurus polling.
+      }
+    },
+
+    setIdleLockMs: (idleLockMs) => {
+      if (get().phase !== "unlocked") return;
+      set({ idleLockMs, lastActivityAt: Date.now() });
     },
 
     handleLocked: (biometricUnlock) => {
@@ -206,6 +243,8 @@ export const useVault = create<VaultState>((set, get) => {
         allEntries: [],
         query: "",
         entriesLoading: false,
+        idleLockMs: null,
+        lastActivityAt: 0,
         biometricUnlock:
           biometricUnlock === undefined ? state.biometricUnlock : biometricUnlock,
       }));
@@ -222,8 +261,11 @@ export const useVault = create<VaultState>((set, get) => {
         entries: [],
         allEntries: [],
         entriesLoading: false,
+        idleLockMs: null,
+        lastActivityAt: status.unlocked ? Date.now() : 0,
       });
       if (status.unlocked) {
+        void get().loadIdleLockMs();
         void get().reloadEntries();
       }
       get().showToast(

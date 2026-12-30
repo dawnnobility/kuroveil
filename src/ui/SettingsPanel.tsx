@@ -297,6 +297,7 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
       const saved = await api.saveSettings(next);
       if (!mountedRef.current) return;
       setLockSettings(saved);
+      useVault.getState().setIdleLockMs(saved.idleLockMs);
       setLockSaving(false);
       showToast(t.toasts.autoLockSaved);
     } catch (err) {

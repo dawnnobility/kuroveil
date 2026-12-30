@@ -583,6 +583,43 @@ html[data-theme="kabut"] {
     animation: kv-spin 2.2s linear infinite;
   }
 
+  /* Cincin kunci otomatis: menguras sesuai setelan, mengisi lagi saat ada aktivitas. */
+  .kv-lock-ring {
+    stroke-dasharray: 100;
+    stroke-dashoffset: 0;
+    animation:
+      kv-lock-drain var(--kv-lock-ms, 120s) linear both,
+      kv-lock-refill 420ms var(--ease-kv) both;
+  }
+
+  /* Roda kombinasi di belakang judul Brankas. */
+  .kv-dial-outer,
+  .kv-dial-inner {
+    transform-box: view-box;
+    transform-origin: 100px 100px;
+  }
+
+  .kv-dial-outer {
+    animation: kv-spin 160s linear infinite;
+  }
+
+  .kv-dial-inner {
+    animation: kv-dial-turn 110s linear infinite;
+  }
+
+  /* Fleuron bernapas dari tengah ke tepi. */
+  .kv-fl-part {
+    animation: kv-fleuron-breathe 5s ease-in-out infinite both;
+  }
+
+  .kv-fl-mid {
+    animation-delay: 0.22s;
+  }
+
+  .kv-fl-edge {
+    animation-delay: 0.44s;
+  }
+
   .kv-entry {
     position: relative;
     display: flex;
@@ -806,7 +843,8 @@ html[data-theme="kabut"] {
   }
 
   /* Segel tujuan disembunyikan selama splash keluar; segel terbang menggantikannya. */
-  html[data-splash="leaving"] [data-kv-mark-anchor] {
+  html[data-splash="leaving"] [data-kv-mark-anchor],
+  html[data-splash="leaving"] [data-kv-mark-wrap] {
     opacity: 0;
   }
 
@@ -823,6 +861,17 @@ html[data-theme="kabut"] {
 
   .kv-mark-arc-b {
     animation-delay: 280ms;
+  }
+
+  .kv-mark-sheen {
+    stroke-dasharray: 16 120;
+    stroke-dashoffset: 0;
+    opacity: 0;
+    animation: kv-mark-sheen 8s linear infinite;
+  }
+
+  .kv-mark-sheen-b {
+    animation-delay: 1.15s;
   }
 
   .kv-mark-key {
@@ -922,6 +971,62 @@ html[data-theme="kabut"] {
   }
 }
 
+@keyframes kv-mark-sheen {
+  0% {
+    stroke-dashoffset: 0;
+    opacity: 0;
+  }
+  3% {
+    opacity: 0.95;
+  }
+  11% {
+    stroke-dashoffset: -92;
+    opacity: 0.95;
+  }
+  13%,
+  100% {
+    stroke-dashoffset: -108;
+    opacity: 0;
+  }
+}
+
+@keyframes kv-lock-drain {
+  from {
+    stroke-dashoffset: 0;
+  }
+  to {
+    stroke-dashoffset: 100;
+  }
+}
+
+@keyframes kv-lock-refill {
+  from {
+    opacity: 0.45;
+  }
+  to {
+    opacity: 0.95;
+  }
+}
+
+@keyframes kv-dial-turn {
+  to {
+    transform: rotate(-360deg);
+  }
+}
+
+@keyframes kv-fleuron-breathe {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  12% {
+    opacity: 1;
+  }
+  32% {
+    opacity: 0.5;
+  }
+}
+
 /* Dikurangi: matikan animasi dekoratif dan transisi tanpa bergantung pada media query. */
 html[data-motion="reduced"] *,
 html[data-motion="reduced"] *::before,
@@ -936,4 +1041,22 @@ html[data-motion="reduced"] *::after {
 
 html[data-motion="reduced"] .kv-btn:active:not(:disabled) {
   transform: none;
+}
+
+/* Cincin kunci tetap penuh dan roda/Fleuron diam; kilau disembunyikan. */
+html[data-motion="reduced"] .kv-lock-ring {
+  animation: none !important;
+  stroke-dashoffset: 0 !important;
+  opacity: 0.95 !important;
+}
+
+html[data-motion="reduced"] .kv-dial-outer,
+html[data-motion="reduced"] .kv-dial-inner,
+html[data-motion="reduced"] .kv-fl-part,
+html[data-motion="reduced"] .kv-mark-sheen {
+  animation: none !important;
+}
+
+html[data-motion="reduced"] .kv-fl-part {
+  opacity: 1;
 }

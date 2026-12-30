@@ -4,12 +4,15 @@ export interface BrandMarkProps {
   draw?: boolean;
   /** Menandai segel BrandBar sebagai titik mendarat segel splash. */
   anchor?: boolean;
+  /** Kilau pendek yang menyusuri lengkung kiri lalu kanan. */
+  sheen?: boolean;
 }
 
 export function BrandMark({
   className = "",
   draw = false,
   anchor = false,
+  sheen = false,
 }: BrandMarkProps) {
   return (
     <svg
@@ -49,6 +52,28 @@ export function BrandMark({
         pathLength={draw ? 1 : undefined}
         className={draw ? "kv-mark-arc kv-mark-arc-b" : undefined}
       />
+      {sheen && (
+        <>
+          <path
+            d="M32 10.5c-8.6 5.2-13.2 13.8-13.2 24.4 0 8.1 3 15.1 8.6 20.1"
+            fill="none"
+            stroke="#FFF6DF"
+            strokeWidth="2.5"
+            strokeLinecap="round"
+            pathLength={100}
+            className="kv-mark-sheen kv-mark-sheen-a"
+          />
+          <path
+            d="M32 10.5c8.6 5.2 13.2 13.8 13.2 24.4 0 8.1-3 15.1-8.6 20.1"
+            fill="none"
+            stroke="#FFF6DF"
+            strokeWidth="2.5"
+            strokeLinecap="round"
+            pathLength={100}
+            className="kv-mark-sheen kv-mark-sheen-b"
+          />
+        </>
+      )}
       <g className={draw ? "kv-mark-key" : undefined}>
         <circle cx="32" cy="27" r="6.4" fill="#F1E8D5" />
         <path d="M28.6 31.4h6.8L33.3 45.5h-2.6z" fill="#F1E8D5" />

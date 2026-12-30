@@ -16,6 +16,8 @@ function resetStore() {
     query: "",
     entriesLoading: false,
     toast: null,
+    idleLockMs: null,
+    lastActivityAt: 0,
   });
 }
 
@@ -1286,6 +1288,95 @@ describe("useVault", () => {
       await useVault.getState().refreshBiometricAvailability();
 
       expect(useVault.getState().biometricAvailable).toBe(false);
+    });
+  });
+
+  describe("cincin kunci otomatis", () => {
+    it("membaca setelan kunci otomatis saat brankas terbuka", async () => {
+      mocks = installApiMock({
+        lockSettings: async () => ({
+          idleLockMs: 120_000,
+          backgroundGraceMs: 30_000,
+        }),
+      });
+      useVault.setState({ phase: "unlocked" });
+
+      await useVault.getState().loadIdleLockMs();
+
+      expect(mocks.lockSettings).toHaveBeenCalledTimes(1);
+      expect(useVault.getState().idleLockMs).toBe(120_000);
+    });
+
+    it("tidak membaca atau mengubah setelan saat brankas terkunci", async () => {
+      mocks = installApiMock();
+      useVault.setState({
+        phase: "locked",
+        idleLockMs: 60_000,
+        lastActivityAt: 5,
+      });
+
+      await useVault.getState().loadIdleLockMs();
+      useVault.getState().setIdleLockMs(30_000);
+
+      expect(mocks.lockSettings).not.toHaveBeenCalled();
+      expect(useVault.getState()).toMatchObject({
+        idleLockMs: 60_000,
+        lastActivityAt: 5,
+      });
+    });
+
+    it("menyimpan durasi baru dan mengisi ulang aktivitas", () => {
+      vi.spyOn(Date, "now").mockReturnValue(1_700_000);
+      useVault.setState({
+        phase: "unlocked",
+        idleLockMs: 120_000,
+        lastActivityAt: 1,
+      });
+
+      useVault.getState().setIdleLockMs(30_000);
+
+      expect(useVault.getState()).toMatchObject({
+        idleLockMs: 30_000,
+        lastActivityAt: 1_700_000,
+      });
+    });
+
+    it("menggeser aktivitas saat touch berhasil dan membiarkannya saat gagal", async () => {
+      const now = vi.spyOn(Date, "now").mockReturnValue(2_000);
+      mocks = installApiMock({
+        touchSession: async () => ({
+          hasVault: true,
+          unlocked: true,
+          biometricUnlock: false,
+        }),
+      });
+      useVault.setState({ phase: "unlocked", lastActivityAt: 1_000 });
+
+      await useVault.getState().touch();
+      expect(useVault.getState().lastActivityAt).toBe(2_000);
+
+      now.mockReturnValue(3_000);
+      mocks.touchSession.mockRejectedValueOnce(
+        new ApiError("INTERNAL", "Gagal memperbarui sesi."),
+      );
+      await useVault.getState().touch();
+      expect(useVault.getState().lastActivityAt).toBe(2_000);
+    });
+
+    it("mengosongkan cincin saat brankas terkunci", () => {
+      useVault.setState({
+        phase: "unlocked",
+        idleLockMs: 120_000,
+        lastActivityAt: 1_000,
+      });
+
+      useVault.getState().handleLocked();
+
+      expect(useVault.getState()).toMatchObject({
+        phase: "locked",
+        idleLockMs: null,
+        lastActivityAt: 0,
+      });
     });
   });
 });

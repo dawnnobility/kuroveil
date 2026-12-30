@@ -15,6 +15,7 @@ export default function App() {
   const bootstrap = useVault((state) => state.bootstrap);
   const checkSession = useVault((state) => state.checkSession);
   const touch = useVault((state) => state.touch);
+  const loadIdleLockMs = useVault((state) => state.loadIdleLockMs);
   const refreshBiometricAvailability = useVault(
     (state) => state.refreshBiometricAvailability,
   );
@@ -46,6 +47,7 @@ export default function App() {
     if (phase !== "unlocked") return;
 
     lastTouchRef.current = null;
+    void loadIdleLockMs();
     const interval = window.setInterval(() => {
       void checkSession();
     }, SESSION_POLL_MS);
@@ -74,7 +76,7 @@ export default function App() {
       window.removeEventListener("pointerdown", handleActivity);
       window.removeEventListener("keydown", handleActivity);
     };
-  }, [phase, checkSession, touch]);
+  }, [phase, checkSession, touch, loadIdleLockMs]);
 
   return (
     <MotionConfig reducedMotion={reducedMotion ? "always" : "never"}>

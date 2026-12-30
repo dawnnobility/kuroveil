@@ -32,6 +32,8 @@ function resetStore() {
     query: "",
     entriesLoading: false,
     toast: null,
+    idleLockMs: null,
+    lastActivityAt: 0,
   });
 }
 
@@ -111,6 +113,8 @@ describe("VaultScreen", () => {
     expect(
       screen.getByRole("heading", { level: 1, name: "Brankas" }),
     ).toBeInTheDocument();
+    expect(screen.getByTestId("roda-kombinasi")).toBeInTheDocument();
+    expect(document.querySelectorAll(".kv-fl-part")).toHaveLength(6);
     expect(await screen.findByText("Bank")).toBeInTheDocument();
 
     expect(mocks.listEntries).toHaveBeenCalledTimes(2);

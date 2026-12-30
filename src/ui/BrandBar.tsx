@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { ClipboardCheck, Settings } from "lucide-react";
 import { useI18n } from "../lib/useI18n";
+import { useVault } from "../store/useVault";
+import { AutoLockRing } from "./AutoLockRing";
 import { BrandMark } from "./BrandMark";
 import { HealthCheckDialog } from "./HealthCheckDialog";
 import { SettingsPanel } from "./SettingsPanel";
@@ -22,6 +24,8 @@ export function BrandBar({
   onOpenEntry,
 }: BrandBarProps) {
   const { t } = useI18n();
+  const idleLockMs = useVault((state) => state.idleLockMs);
+  const lastActivityAt = useVault((state) => state.lastActivityAt);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [healthOpen, setHealthOpen] = useState(false);
 
@@ -31,7 +35,18 @@ export function BrandBar({
         className={`flex items-center justify-between gap-2 border-b border-kv-line pb-3.5 sm:gap-3 ${className}`}
       >
         <div className="flex min-w-0 items-center gap-2.5">
-          <BrandMark anchor className="size-8 shrink-0" />
+          <span
+            data-kv-mark-wrap=""
+            className="relative inline-flex shrink-0 items-center justify-center"
+          >
+            <BrandMark anchor sheen className="size-8 shrink-0" />
+            {tone === "open" && idleLockMs !== null && (
+              <AutoLockRing
+                idleLockMs={idleLockMs}
+                lastActivityAt={lastActivityAt}
+              />
+            )}
+          </span>
           <span className="flex min-w-0 flex-col">
             <span className="truncate font-display text-xl font-semibold leading-none tracking-[-0.01em] text-kv-aluminium">
               Kuroveil
