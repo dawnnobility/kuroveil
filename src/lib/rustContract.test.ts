@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import constantsRs from "../../crates/vault-core/src/constants.rs?raw";
 import errorRs from "../../crates/vault-core/src/error.rs?raw";
+import commandErrorRs from "../../src-tauri/src/error.rs?raw";
 import * as constants from "./constants";
 import { TRANSLATIONS_EN } from "./i18n/errors";
 
@@ -63,6 +64,12 @@ function staticErrorMessages(source: string): string[] {
     .filter((message) => !message.includes("{"));
 }
 
+function fixedCommandErrorMessages(source: string): string[] {
+  return [...source.matchAll(/Self::fixed\(\s*"[^"]+",\s*"([^"]+)"/g)].map(
+    (match) => match[1],
+  );
+}
+
 describe("kontrak Rust dan TypeScript", () => {
   it("batas di constants.ts sama dengan constants.rs", () => {
     const rust = parseRustConstants(constantsRs);
@@ -87,10 +94,12 @@ describe("kontrak Rust dan TypeScript", () => {
     expect(mismatches).toEqual([]);
   });
 
-  it("setiap pesan galat baku vault-core punya padanan bahasa Inggris", () => {
-    const messages = staticErrorMessages(errorRs);
-    expect(messages.length).toBeGreaterThan(0);
-    const missing = messages.filter(
+  it("setiap pesan galat baku Rust punya padanan bahasa Inggris", () => {
+    const vaultCoreMessages = staticErrorMessages(errorRs);
+    const hostMessages = fixedCommandErrorMessages(commandErrorRs);
+    expect(vaultCoreMessages.length).toBeGreaterThan(0);
+    expect(hostMessages.length).toBeGreaterThan(0);
+    const missing = [...vaultCoreMessages, ...hostMessages].filter(
       (message) => !(message in TRANSLATIONS_EN),
     );
     expect(missing).toEqual([]);

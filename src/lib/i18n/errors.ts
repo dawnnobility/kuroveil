@@ -57,6 +57,8 @@ export const TRANSLATIONS_EN: Record<string, string> = {
   "Buka dengan sidik jari dimatikan.": "Fingerprint unlock disabled.",
   "Berkas cadangan tidak valid.": "Backup file is not valid.",
   "Gagal menulis berkas cadangan.": "Failed to write the backup file.",
+  "Berkas tujuan sudah berisi data. Pilih nama lain.":
+    "The destination file already has data. Choose another name.",
   "Gagal membaca berkas cadangan.": "Failed to read the backup file.",
   "Pilihan kunci otomatis tidak didukung.":
     "Auto-lock choice is not supported.",
@@ -78,6 +80,7 @@ export const TRANSLATIONS_EN: Record<string, string> = {
   "Tidak bisa membuka situs.": "Could not open the site.",
   "Tidak bisa membuka pengaturan isi otomatis.":
     "Could not open autofill settings.",
+  "Bahasa tidak dikenal.": "Unknown language.",
   "Tag maks. 10 buah; tiap tag 1–24 karakter tanpa karakter kontrol.":
     "At most 10 tags; each tag must be 1–24 characters with no control characters.",
   "Nama pemegang kartu wajib diisi (1–120 karakter) tanpa karakter kontrol.":
