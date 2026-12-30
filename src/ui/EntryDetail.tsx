@@ -1,29 +1,20 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
-  Calendar,
   Check,
   Copy,
   CreditCard,
   ExternalLink,
-  Eye,
-  EyeOff,
-  History,
   KeyRound,
-  Lock,
   Pencil,
-  ShieldCheck,
   Star,
   StickyNote,
   Trash2,
-  User,
 } from "lucide-react";
 import { motion } from "motion/react";
 import { api, normalizeError, type ApiError } from "../lib/api";
 import { useBackButton } from "../lib/backButton";
-import { groupCardNumber } from "../lib/card";
 import { REVEAL_VISIBLE_MS } from "../lib/constants";
-import type { Language } from "../lib/i18n";
 import { attemptSecretAction } from "../lib/secretAction";
 import { normalizeTag, tagKey } from "../lib/tags";
 import type {
@@ -36,10 +27,16 @@ import { useI18n } from "../lib/useI18n";
 import { useMotionReduced } from "../store/usePrefs";
 import { useVault } from "../store/useVault";
 import { VerifySheet } from "./VerifySheet";
-import { DossierStamp, Fleuron } from "./ornaments";
+import { CardDetails } from "./entry-detail/CardDetails";
+import { PasswordHistory } from "./entry-detail/PasswordHistory";
+import {
+  SecretSection,
+  type SecretSectionOptions,
+} from "./entry-detail/SecretSection";
+import { TotpBlock } from "./entry-detail/TotpBlock";
+import { Fleuron } from "./ornaments";
 
 const COPY_FEEDBACK_MS = 1500;
-const PASSWORD_MASK = "••••••••••••";
 const SHEET_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
 
 const ALL_SECRET_FIELDS: readonly SecretField[] = [
@@ -50,15 +47,6 @@ const ALL_SECRET_FIELDS: readonly SecretField[] = [
   "cardExpiry",
   "cardSecurityCode",
 ];
-
-const SECRET_TEST_IDS: Record<SecretField, string> = {
-  password: "password",
-  notes: "catatan",
-  cardHolder: "card-holder",
-  cardNumber: "card-number",
-  cardExpiry: "card-expiry",
-  cardSecurityCode: "card-security-code",
-};
 
 type RevealedSecrets = Partial<Record<SecretField, string>>;
 
@@ -74,15 +62,6 @@ export interface EntryDetailProps {
   onEdit?: (entry: EntryMeta) => void;
   onDelete?: (entry: EntryMeta) => void;
   onFavoriteChange?: (meta: EntryMeta) => void;
-}
-
-function formatHistoryDate(ms: number, language: Language): string {
-  const locale = language === "en" ? "en-US" : "id-ID";
-  return new Intl.DateTimeFormat(locale, {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-  }).format(new Date(ms));
 }
 
 export function EntryDetail({
@@ -636,100 +615,18 @@ export function EntryDetail({
     void runRevealTotp();
   }, [totpActive, totpSeconds, entry.id]);
 
-  function renderSecretSection(options: {
-    field: SecretField;
-    label: string;
-    icon: ReactNode;
-    multiline?: boolean;
-    format?: (value: string) => string;
-  }) {
-    const { field, label, icon, multiline = false, format } = options;
-    const testId = SECRET_TEST_IDS[field];
-    const value = revealed[field];
-    const visible = !verifyOpen && value !== undefined;
-    const copiedField = copiedSecretField === field;
-    const copyAria =
-      field === "password"
-        ? t.entryDetail.copyPasswordAria
-        : t.entry.copySecretAria(label);
+  function renderSecretSection(options: SecretSectionOptions) {
     return (
-      <section
-        key={field}
-        aria-label={label}
-        className="kv-inset flex flex-col gap-2.5 rounded-[4px] p-3.5"
-      >
-        <div className="flex items-center justify-between gap-2">
-          <h3 className="flex items-center gap-2 text-sm font-medium text-kv-aluminium">
-            {icon}
-            {label}
-          </h3>
-          {visible ? (
-            <DossierStamp testId={`cap-terlihat-${testId}`}>
-              {t.entryDetail.visible}
-            </DossierStamp>
-          ) : (
-            <span className="font-mono text-xs uppercase tracking-[0.14em] text-kv-fog">
-              {t.entryDetail.hidden}
-            </span>
-          )}
-        </div>
-        {visible ? (
-          <output
-            data-testid={`nilai-${testId}`}
-            className={`kv-fade block break-all rounded-[4px] border border-kv-steel bg-kv-obsidian px-3 py-2.5 font-mono text-sm leading-relaxed ${
-              multiline ? "whitespace-pre-wrap text-kv-aluminium" : "text-kv-amber"
-            }`}
-          >
-            {format ? format(value) : value}
-          </output>
-        ) : (
-          <p className="rounded-[4px] border border-kv-line bg-kv-obsidian px-3 py-2.5 font-mono text-sm tracking-[0.18em] text-kv-fog">
-            {PASSWORD_MASK}
-          </p>
-        )}
-        <div className="flex flex-wrap items-center gap-2">
-          {visible ? (
-            <button
-              type="button"
-              data-testid={`tombol-sembunyikan-${testId}`}
-              onClick={() => hideField(field)}
-              className="kv-btn kv-btn-secondary min-h-11 px-3"
-            >
-              <EyeOff aria-hidden="true" className="size-4" />
-              {t.common.hide}
-            </button>
-          ) : (
-            <button
-              type="button"
-              data-testid={`tombol-tampilkan-${testId}`}
-              onClick={() => void runReveal(field)}
-              className="kv-btn kv-btn-secondary min-h-11 px-3"
-            >
-              <Eye aria-hidden="true" className="size-4" />
-              {t.common.show}
-            </button>
-          )}
-          <button
-            type="button"
-            data-testid={`tombol-salin-${testId}`}
-            data-copied={copiedField ? "true" : "false"}
-            aria-label={copyAria}
-            onClick={() => void runCopySecret(field)}
-            className="kv-btn kv-btn-quiet min-h-11 px-3"
-          >
-            {copiedField ? (
-              <Check
-                key="check"
-                aria-hidden="true"
-                className="kv-pop size-4 text-kv-amber"
-              />
-            ) : (
-              <Copy key="copy" aria-hidden="true" className="size-4" />
-            )}
-            {t.common.copy}
-          </button>
-        </div>
-      </section>
+      <SecretSection
+        key={options.field}
+        {...options}
+        value={revealed[options.field]}
+        blocked={verifyOpen}
+        copiedField={copiedSecretField === options.field}
+        onHide={hideField}
+        onReveal={(field) => void runReveal(field)}
+        onCopy={(field) => void runCopySecret(field)}
+      />
     );
   }
 
@@ -915,55 +812,7 @@ export function EntryDetail({
             </>
           )}
 
-          {isCard && (
-            <>
-              {renderSecretSection({
-                field: "cardHolder",
-                label: t.entry.cardHolder,
-                icon: (
-                  <User
-                    aria-hidden="true"
-                    strokeWidth={1.75}
-                    className="size-4 text-kv-amber"
-                  />
-                ),
-              })}
-              {renderSecretSection({
-                field: "cardNumber",
-                label: t.entry.cardNumber,
-                icon: (
-                  <CreditCard
-                    aria-hidden="true"
-                    strokeWidth={1.75}
-                    className="size-4 text-kv-amber"
-                  />
-                ),
-                format: groupCardNumber,
-              })}
-              {renderSecretSection({
-                field: "cardExpiry",
-                label: t.entry.cardExpiry,
-                icon: (
-                  <Calendar
-                    aria-hidden="true"
-                    strokeWidth={1.75}
-                    className="size-4 text-kv-amber"
-                  />
-                ),
-              })}
-              {renderSecretSection({
-                field: "cardSecurityCode",
-                label: t.entry.cardSecurityCode,
-                icon: (
-                  <Lock
-                    aria-hidden="true"
-                    strokeWidth={1.75}
-                    className="size-4 text-kv-amber"
-                  />
-                ),
-              })}
-            </>
-          )}
+          {isCard && <CardDetails renderSecret={renderSecretSection} />}
 
           {entry.hasNotes &&
             renderSecretSection({
@@ -980,158 +829,23 @@ export function EntryDetail({
             })}
 
           {isLogin && entry.hasTotp && (
-            <section
-              aria-label={t.entryDetail.totp}
-              className="kv-inset flex flex-col gap-2.5 rounded-[4px] p-3.5"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="flex items-center gap-2 text-sm font-medium text-kv-aluminium">
-                  <ShieldCheck
-                    aria-hidden="true"
-                    strokeWidth={1.75}
-                    className="size-4 text-kv-amber"
-                  />
-                  {t.entryDetail.totp}
-                </h3>
-                {showTotp && (
-                  <span
-                    data-testid="sisa-totp"
-                    className="font-mono text-xs uppercase tracking-[0.14em] text-kv-amber"
-                  >
-                    {t.entryDetail.totpSeconds(totpSeconds)}
-                  </span>
-                )}
-              </div>
-              {showTotp ? (
-                <output
-                  data-testid="nilai-totp"
-                  className="kv-fade block rounded-[4px] border border-kv-steel bg-kv-obsidian px-3 py-2.5 text-center font-mono text-xl tracking-[0.28em] text-kv-amber"
-                >
-                  {totpValue}
-                </output>
-              ) : (
-                <p className="rounded-[4px] border border-kv-line bg-kv-obsidian px-3 py-2.5 text-center font-mono text-sm tracking-[0.28em] text-kv-fog">
-                  {"•".repeat(6)}
-                </p>
-              )}
-              <div className="flex flex-wrap items-center gap-2">
-                {showTotp ? (
-                  <>
-                    <button
-                      type="button"
-                      data-testid="tombol-sembunyikan-totp"
-                      onClick={hideTotp}
-                      className="kv-btn kv-btn-secondary min-h-11 px-3"
-                    >
-                      <EyeOff aria-hidden="true" className="size-4" />
-                      {t.common.hide}
-                    </button>
-                    <button
-                      type="button"
-                      data-testid="tombol-salin-totp"
-                      data-copied={totpCopied ? "true" : "false"}
-                      aria-label={t.entryDetail.totpCopyAria}
-                      onClick={() => void runCopyTotp()}
-                      className="kv-btn kv-btn-quiet min-h-11 px-3"
-                    >
-                      {totpCopied ? (
-                        <Check
-                          key="check"
-                          aria-hidden="true"
-                          className="kv-pop size-4 text-kv-amber"
-                        />
-                      ) : (
-                        <Copy key="copy" aria-hidden="true" className="size-4" />
-                      )}
-                      {t.common.copy}
-                    </button>
-                  </>
-                ) : (
-                  <button
-                    type="button"
-                    data-testid="tombol-tampilkan-totp"
-                    onClick={() => void runRevealTotp()}
-                    className="kv-btn kv-btn-secondary min-h-11 px-3"
-                  >
-                    <Eye aria-hidden="true" className="size-4" />
-                    {t.entryDetail.totpShow}
-                  </button>
-                )}
-              </div>
-            </section>
+            <TotpBlock
+              totpValue={totpValue}
+              totpSeconds={totpSeconds}
+              totpCopied={totpCopied}
+              onHide={hideTotp}
+              onReveal={() => void runRevealTotp()}
+              onCopy={() => void runCopyTotp()}
+            />
           )}
 
           {isLogin && entry.historyCount > 0 && (
-            <section
-              aria-label={t.entry.passwordHistory}
-              data-testid="bagian-riwayat"
-              className="kv-inset flex flex-col gap-2.5 rounded-[4px] p-3.5"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="flex items-center gap-2 text-sm font-medium text-kv-aluminium">
-                  <History
-                    aria-hidden="true"
-                    strokeWidth={1.75}
-                    className="size-4 text-kv-amber"
-                  />
-                  {t.entry.passwordHistory}
-                </h3>
-              </div>
-              {history === null ? (
-                <button
-                  type="button"
-                  data-testid="tombol-tampilkan-riwayat"
-                  disabled={historyLoading}
-                  onClick={() => void runLoadHistory()}
-                  className="kv-btn kv-btn-secondary min-h-11 self-start px-3"
-                >
-                  <History aria-hidden="true" className="size-4" />
-                  {historyLoading
-                    ? t.entry.historyLoading
-                    : t.entry.showHistory}
-                </button>
-              ) : (
-                <>
-                  {history.length === 0 ? (
-                    <p className="rounded-[4px] border border-kv-line bg-kv-obsidian px-3 py-2.5 text-sm text-kv-fog">
-                      {t.entry.historyEmpty}
-                    </p>
-                  ) : (
-                    <ol
-                      data-testid="daftar-riwayat"
-                      className="flex flex-col gap-2"
-                    >
-                      {history.map((item, index) => (
-                        <li
-                          key={`${item.replacedAt}-${index}`}
-                          data-testid="item-riwayat"
-                          className="flex flex-col gap-1 rounded-[4px] border border-kv-line bg-kv-obsidian px-3 py-2"
-                        >
-                          <span className="break-all font-mono text-sm text-kv-aluminium">
-                            {item.password}
-                          </span>
-                          <time
-                            dateTime={new Date(item.replacedAt).toISOString()}
-                            className="font-mono text-xs text-kv-fog"
-                          >
-                            {formatHistoryDate(item.replacedAt, language)}
-                          </time>
-                        </li>
-                      ))}
-                    </ol>
-                  )}
-                  <button
-                    type="button"
-                    data-testid="tombol-sembunyikan-riwayat"
-                    onClick={hideHistory}
-                    className="kv-btn kv-btn-quiet min-h-11 self-start px-3"
-                  >
-                    <EyeOff aria-hidden="true" className="size-4" />
-                    {t.entry.hideHistory}
-                  </button>
-                </>
-              )}
-            </section>
+            <PasswordHistory
+              history={history}
+              historyLoading={historyLoading}
+              onLoad={() => void runLoadHistory()}
+              onHide={hideHistory}
+            />
           )}
 
           {(onEdit || onDelete || onFavoriteChange) && (
