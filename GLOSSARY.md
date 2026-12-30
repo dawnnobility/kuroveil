@@ -55,7 +55,7 @@ Kunci 32 byte hasil Argon2id dari **Kata sandi induk** dan salt. Hanya hidup sel
 _Avoid_: Kunci master, kunci turunan
 
 **Envelope**:
-Berkas JSON terenkripsi: `format`, `vault_id`, `kdf`, `key_wrap`, `payload`. `payload` yang terdekripsi memuat `schema` (kini 3), **Entri**, dan pengaturan. Semua yang tersimpan di disk adalah **Envelope**; tidak ada plaintext.
+Berkas JSON terenkripsi: `format`, `vault_id`, `kdf`, `key_wrap`, `payload`. `payload` yang terdekripsi memuat `schema` (3 di aplikasi Android `v0.1.0`, 4 setelah fase web), **Entri**, pengaturan, dan mulai skema 4 **Penanda Hapus** serta `sync`. Semua yang tersimpan di disk atau IndexedDB adalah **Envelope**; tidak ada plaintext.
 _Avoid_: File vault, database
 
 **Segel** (`Sealed`):
@@ -132,6 +132,24 @@ _Avoid_: Sinkronisasi, merge (di teks UI)
 **Pengingat cadangan**:
 Banner di daftar entri saat brankas terbuka dan sudah 30 hari sejak ekspor terakhir, atau 7 hari sejak entri tertua bila belum pernah ekspor; bisa ditunda 7 hari. Cap waktu ada di preferensi lokal `kuroveil-prefs` (`lastBackupAt`, `backupSnoozeUntil`).
 _Avoid_: Notifikasi, alarm
+
+## Sinkronisasi
+
+**Kunci Sinkronisasi**:
+Kunci acak 32 byte di dalam payload **Brankas** (`sync.key`, atau `sync.pendingKey` selama rotasi **Kode Penghubung** belum tuntas). Diturunkan lewat HMAC-SHA256 menjadi otorisasi server; bukan **Kata sandi induk** dan tidak pernah disimpan di luar payload terenkripsi.
+_Avoid_: Sync key, token, API key
+
+**Kode Penghubung**:
+Teks `KV1.<roomId>.<kunci>` untuk menghubungkan browser atau perangkat lain ke **Ruang Sinkronisasi** yang sama. Diperlakukan sebagai rahasia karena pemegangnya bisa membaca ciphertext dan menimpa ruang cloud, tetapi tidak bisa membuka **Brankas** tanpa **Kata sandi induk**.
+_Avoid_: Kode sync, pairing code, undangan
+
+**Ruang Sinkronisasi**:
+Satu ruang Durable Object berisi satu **Envelope** terenkripsi dan nomor revisinya, dialamatkan `roomId` 32 karakter heksadesimal. `roomId` bukan `vault_id`.
+_Avoid_: Akun, bucket, folder cloud
+
+**Penanda Hapus**:
+Catatan `{ id, deletedAt }` di payload **Brankas** skema 4 agar **Entri** yang dihapus tidak hidup kembali saat **Gabung** atau sinkronisasi. Tombstone menang bila `deletedAt >= updatedAt`. Di kode: `tombstone`.
+_Avoid_: Sampah, recycle bin, soft delete
 
 ## Tampilan
 

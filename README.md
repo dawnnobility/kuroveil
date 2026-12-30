@@ -1,6 +1,6 @@
 # Kuroveil
 
-Password manager lokal-first untuk Android. Brankas terenkripsi disimpan di penyimpanan privat aplikasi, tanpa akun, server, atau jaringan. Rust memegang kriptografi, kebijakan sesi, pencarian, dan generator; UI React hanya menampilkan apa yang diizinkan Rust.
+Password manager lokal-first untuk Android, dengan versi web PWA yang memakai inti Rust yang sama lewat WASM. Brankas terenkripsi disimpan di penyimpanan privat aplikasi atau IndexedDB browser, tanpa akun dan tanpa pemulihan kata sandi induk. Rust memegang kriptografi, kebijakan sesi, pencarian, generator, impor, cadangan, dan logika sinkronisasi; UI React hanya menampilkan apa yang diizinkan Rust.
 
 ## Status fase Android
 
@@ -22,6 +22,16 @@ Yang sudah berjalan:
 - Generator kata sandi acak dan frasa sandi EFF berjalan di Rust.
 - Bahasa Indonesia dan Inggris, tema Malam dan Fajar, serta buka dengan sidik jari.
 - Tanpa database. Isi brankas ada di `vault.json` terenkripsi, ditulis atomik dengan cadangan terenkripsi `vault.bak.json`. Status jeda disimpan di `throttle.json` dan hanya berisi hitungan serta waktu, tanpa data rahasia.
+
+## Status fase web
+
+Desain fase web sudah disetujui dan implementasinya dibagi tiga tahap:
+
+- **W1 — Inti bersama dan web lokal.** Layanan Android diangkat ke crate `vault-engine`, `vault-wasm` membungkusnya untuk browser, dan PWA berjalan penuh tanpa server.
+- **W2 — Sinkronisasi Cloudflare.** Skema 4 dengan Penanda Hapus, merge konvergen, Worker `kuroveil` dengan Durable Object SQLite, dan UI sinkronisasi opsional lewat Kode Penghubung.
+- **W3 — Pengerasan dan rilis web.** Header CSP, uji offline, audit bundel, deploy ke `https://kuroveil.dawnnobility.workers.dev` (fallback `kuroveil.pcfajar01.workers.dev`), dan catatan rilis.
+
+Sinkronisasi Android–web menyusul di tahap terpisah. APK Android `v0.1.0` tidak diubah pada fase web dan belum bisa membuka brankas skema 4.
 
 ## Prasyarat
 
@@ -133,7 +143,7 @@ Jalankan di emulator API 24 atau perangkat fisik:
 - Impor hanya menerima CSV berpemisah koma dan Bitwarden JSON tanpa enkripsi, maksimal 4 MiB dan 2.000 baris atau item. Folder menjadi satu tag, Bitwarden hanya mengambil URI pertama, nilai 2FA tidak valid dilewati. Kandidat impor berada di memori sampai diterapkan, dibatalkan, atau brankas terkunci.
 - Gabung memakai `updatedAt` dari jam perangkat; pengaturan tidak ikut digabung. Pengingat cadangan memakai jam perangkat dan preferensi lokal yang tidak terenkripsi, jadi hilang bila data aplikasi dihapus.
 - Dialog berkas native memakai bahasa aplikasi untuk judul dan filter, sedangkan tombol sistemnya mengikuti bahasa perangkat.
-- Fase web WASM dan iOS belum ada. Saat ini hanya jalur Android Tauri yang dibangun.
+- Versi web dan iOS belum tersedia untuk pengguna. Saat ini hanya jalur Android Tauri yang sudah rilis.
 - APK dibuat dan dipasang secara lokal, tidak lewat Play Store atau CI.
 
 ## Struktur repo

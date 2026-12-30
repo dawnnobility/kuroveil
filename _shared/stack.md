@@ -5,10 +5,10 @@ Fakta tetap yang berlaku untuk semua tahap: versi, batas platform, konvensi. Dok
 ## Prinsip
 
 - Security over convenience. Tidak ada kriptografi buatan sendiri; hanya crate RustCrypto/Android Keystore yang mapan.
-- Rust sebagai inti: semua kriptografi, model brankas, pencarian, generator, dan kebijakan sesi ada di `vault-core`. UI tidak pernah memegang kunci.
+- Rust sebagai inti: semua kriptografi, model brankas, pencarian, generator, dan kebijakan sesi ada di `vault-core`; layanan bersama Android dan web ada di `vault-engine`. UI tidak pernah memegang kunci.
 - Android native dulu lewat Tauri 2; web memakai UI yang sama + `vault-wasm` + Cloudflare; iOS native menyusul.
-- Tanpa database. Satu **Envelope** terenkripsi di penyimpanan privat aplikasi.
-- Tanpa layanan berbayar. Tanpa telemetri, iklan, atau jaringan di fase Android.
+- Tanpa database lokal. Android menyimpan satu **Envelope** di `vault.json`; web menyimpan **Envelope** terenkripsi, `syncMeta`, dan keadaan jeda di IndexedDB `kuroveil-web`. Cloud hanya menyimpan **Envelope** terenkripsi di **Ruang Sinkronisasi**.
+- Tanpa layanan berbayar. Tanpa telemetri atau iklan. Android tetap tanpa izin jaringan; web hanya menghubungi server saat sinkronisasi aktif.
 
 ## Versi & tooling (fakta per Des 2026)
 
@@ -23,10 +23,16 @@ Fakta tetap yang berlaku untuk semua tahap: versi, batas platform, konvensi. Dok
 | Font | `@fontsource-variable/unbounded`, `instrument-sans`, `jetbrains-mono` | Di-bundle lokal, tanpa CDN/Google Fonts |
 | Tes UI | Vitest 5, Testing Library, jsdom | Mock `@tauri-apps/api` |
 | Plugin Tauri | `tauri-plugin-biometric` 2.5.0, `tauri-plugin-clipboard-manager` 2.5.0 | Dipanggil dari Rust; tidak membuka permission plugin ke WebView |
-| Kripto | `argon2` 0.6, `aes-gcm` 0.11.1, `zeroize`, `secrecy` 0.10.3, `getrandom` | Tanpa crate kripto lain |
+| Kripto | `argon2` 0.6, `aes-gcm` 0.11.1, `zeroize`, `secrecy` 0.10.3, `getrandom` | Tanpa crate kripto lain; `hmac` 0.12 + `sha2` 0.10 untuk otorisasi sinkronisasi |
 | Serde/util | `serde`, `serde_json`, `base64` 0.22, `thiserror` 2, `tokio` 1 (`time`, khusus `src-tauri`) | `serde(deny_unknown_fields)` di envelope; `tokio` hanya untuk loop housekeeping 1 detik |
 | Android | SDK/NDK stabil + JDK 17, minSdk 24 | `npx tauri android init` membuat proyek Android |
 | Android native | `jni` 0.21 khusus target Android; Autofill API 26+ | Plugin sistem `kuroveil-system` lewat `SystemPlugin.kt`; layanan isi otomatis aktif lewat `res/values-v26/bools.xml`, tanpa izin baru |
+| Layanan bersama | `vault-engine` (crate Rust baru) | Tanpa Tauri, filesystem, atau browser; waktu lewat `Clock`, keacakan lewat `RandomSource`, simpan lewat protokol siap-konfirmasi host |
+| WASM | `vault-wasm` (`wasm-bindgen`), target `wasm32-unknown-unknown`, `getrandom` fitur `wasm_js` | Argumen dan hasil JSON `camelCase` sama dengan kontrak Tauri; `--cfg getrandom_backend="wasm_js"` saat build WASM |
+| Web build | `vite.web.config.ts` → `dist-web/`; `vite-plugin-pwa` | Tauri tetap memakai `vite.config.ts` → `dist/`; PWA hanya men-cache kerangka aplikasi |
+| Web runtime | Web Worker `vault.worker.ts`, IndexedDB `kuroveil-web`, Web Lock `kuroveil-vault` | DEK, Envelope, dan Kunci Sinkronisasi hanya di Worker; `localStorage` hanya preferensi `kuroveil-prefs` |
+| Cloudflare | Worker `kuroveil` + Durable Object SQLite `VaultRoom`, `wrangler` devDependency | `/api/v1/vault/:roomId`, `Cache-Control: no-store`, tanpa `account_id` atau rahasia di repo |
+| Tes web | `fake-indexeddb`, Vitest pool Workers, Playwright | Playwright terhadap Vite web + `wrangler dev`; Worker diuji terpisah dengan pool Workers |
 
 Ambil versi stabil terbaru yang memenuhi batas di atas saat scaffold, lalu kunci di `package-lock.json` dan `Cargo.lock`. Jangan upgrade Tauri atau plugin di tengah rencana.
 
@@ -47,12 +53,22 @@ Ambil versi stabil terbaru yang memenuhi batas di atas saat scaffold, lalu kunci
 - Build rilis tanpa izin `INTERNET`, tanpa `usesCleartextTraffic`, tanpa devtools, tanpa `withGlobalTauri`. `core:default` saja di capability; plugin biometric/clipboard tidak diberi permission WebView.
 - Tidak ada log, crash reporter, analytics, atau pesan galat yang memuat rahasia.
 
+## Batas keamanan web
+
+- Main thread hanya memegang metadata tampilan dan teks yang diminta pengguna (reveal atau salin). DEK, Envelope, Kunci Sinkronisasi, dan kata sandi induk hanya ada di Worker.
+- CSP dari `_headers`: `default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`. Ditambah `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, dan `Permissions-Policy` yang mematikan kamera, mikrofon, dan lokasi.
+- Service worker hanya men-cache kerangka aplikasi; `/api/*` tidak pernah di-cache atau di-fallback ke `index.html`, dan respons API memakai `Cache-Control: no-store`.
+- Tanpa akun, pemulihan kata sandi induk, analytics, CDN, atau skrip pihak ketiga.
+- Satu tab aktif dijaga Web Lock `kuroveil-vault`; setiap tulis IndexedDB membawa `dataVersion` dan ditolak bila basi. Browser tanpa Web Locks belum didukung.
+
 ## Konvensi
 
 - Nama berkas, folder kode, tipe, fungsi: Inggris. Teks UI, pesan galat pengguna, dan dokumen: Indonesia.
 - Di batas IPC: field JSON dan argumen perintah `camelCase`; nama command Rust `snake_case`.
 - `src/` hanya berbicara ke Rust lewat `src/lib/api.ts`. Tidak ada `invoke()` di komponen.
 - `vault-core` bebas Tauri, filesystem, jaringan, dan jam dinding: waktu masuk sebagai `now_ms: u64`, keacakan lewat trait `RandomSource`, sehingga bisa diuji dengan jam dan RNG palsu serta dipakai ulang oleh `vault-wasm`.
+- `vault-engine` bebas Tauri, filesystem, browser, dan jam dinding. Operasi yang mengubah brankas menyusun Envelope lebih dulu, host menyimpannya secara atomik, lalu host mengonfirmasi; bila simpan gagal, sesi tidak berubah. Perilaku khusus platform (biometrik, autofill, dialog, papan klip native, bahasa native) tinggal di adapter host.
+- Batas web: `src/lib/api.ts` memilih `createTauriApi()` atau `createWebApi()` saat runtime; `capabilities()` menentukan fitur yang tampil. Metode khusus Android di adapter web menjawab `UNSUPPORTED`. Semua teks baru tersedia dalam bahasa Indonesia dan Inggris.
 - Angka keamanan dan pesan validasi tinggal di `vault-core::constants` dan validasi Rust sebagai penentu akhir. `src/lib/constants.ts` hanya untuk tampilan dan cermin batas kontrol UI; bila cermin berubah, keduanya dan tesnya diubah bersamaan.
 - Lisensi: EFF Large Wordlist untuk frasa sandi disertakan apa adanya di `crates/vault-core/src/eff_large_wordlist.txt` (format asli EFF); atribusi CC BY 3.0 untuk EFF ditulis di README.
 - Setiap artefak dokumen ditulis lugas; hindari klise dan pola khas AI. Periksa tautan dengan `python -I _tools/links.py` dari root.
