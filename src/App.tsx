@@ -1,7 +1,8 @@
 import { useEffect, useRef } from "react";
 import { MotionConfig } from "motion/react";
+import { api } from "./lib/api";
 import { SESSION_POLL_MS, TOUCH_THROTTLE_MS } from "./lib/constants";
-import { useMotionReduced } from "./store/usePrefs";
+import { useMotionReduced, usePrefs } from "./store/usePrefs";
 import { useVault } from "./store/useVault";
 import { FirstRunScreen } from "./ui/FirstRunScreen";
 import { LaunchSplash } from "./ui/LaunchSplash";
@@ -15,11 +16,18 @@ export default function App() {
   const checkSession = useVault((state) => state.checkSession);
   const touch = useVault((state) => state.touch);
   const reducedMotion = useMotionReduced();
+  const language = usePrefs((state) => state.language);
   const lastTouchRef = useRef<number | null>(null);
 
   useEffect(() => {
     void bootstrap();
   }, [bootstrap]);
+
+  useEffect(() => {
+    void Promise.resolve()
+      .then(() => api.setNativeLanguage(language))
+      .catch(() => {});
+  }, [language]);
 
   useEffect(() => {
     if (phase !== "unlocked") return;

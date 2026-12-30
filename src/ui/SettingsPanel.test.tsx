@@ -7,23 +7,72 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { PASSWORD_DEFAULTS } from "../lib/types";
+import { ApiError } from "../lib/api";
+import { PASSWORD_DEFAULTS, type ImportPreview } from "../lib/types";
 import { defaultPrefs, usePrefs } from "../store/usePrefs";
+import { useVault } from "../store/useVault";
+import { installApiMock, type ApiMock } from "../test/api.mock";
 import { SettingsPanel } from "./SettingsPanel";
+
+const ORIGINAL_HANDLE_RESTORED = useVault.getState().handleRestored;
+const ORIGINAL_HANDLE_LOCKED = useVault.getState().handleLocked;
+const ORIGINAL_RELOAD = useVault.getState().reloadEntries;
+
+const visibilityDescriptor = Object.getOwnPropertyDescriptor(
+  document,
+  "visibilityState",
+);
+
+function setDocumentVisibility(state: DocumentVisibilityState) {
+  Object.defineProperty(document, "visibilityState", {
+    configurable: true,
+    get: () => state,
+  });
+}
+
+function restoreDocumentVisibility() {
+  if (visibilityDescriptor) {
+    Object.defineProperty(document, "visibilityState", visibilityDescriptor);
+  } else {
+    delete (
+      document as unknown as { visibilityState?: DocumentVisibilityState }
+    ).visibilityState;
+  }
+}
 
 function resetPrefs() {
   usePrefs.setState(defaultPrefs());
   localStorage.clear();
 }
 
+function resetVault() {
+  useVault.setState({
+    phase: "loading",
+    biometricUnlock: false,
+    error: null,
+    retryUntil: null,
+    entries: [],
+    allEntries: [],
+    query: "",
+    entriesLoading: false,
+    toast: null,
+    handleRestored: ORIGINAL_HANDLE_RESTORED,
+    handleLocked: ORIGINAL_HANDLE_LOCKED,
+    reloadEntries: ORIGINAL_RELOAD,
+  });
+}
+
 beforeEach(() => {
   resetPrefs();
+  resetVault();
 });
 
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  restoreDocumentVisibility();
   resetPrefs();
+  resetVault();
 });
 
 describe("SettingsPanel", () => {
@@ -229,5 +278,270 @@ describe("SettingsPanel", () => {
     unmount();
     await waitFor(() => expect(document.activeElement).toBe(trigger));
     trigger.remove();
+  });
+});
+
+describe("SettingsPanel isi otomatis, impor, uji, dan pulihkan cadangan", () => {
+  let mocks: ApiMock;
+
+  const PREVIEW: ImportPreview = {
+    token: "tok-1",
+    totalRows: 8,
+    importable: 5,
+    duplicates: 1,
+    skipped: 1,
+    totpSkipped: 1,
+  };
+
+  beforeEach(() => {
+    useVault.setState({
+      phase: "unlocked",
+      biometricUnlock: false,
+      error: null,
+      retryUntil: null,
+      entries: [],
+      allEntries: [],
+      query: "",
+      entriesLoading: false,
+      toast: null,
+    });
+    mocks = installApiMock({
+      autofillStatus: async () => ({ available: true, enabled: true }),
+      openAutofillSettings: async () => {},
+    });
+  });
+
+  it("menampilkan status loading lalu Aktif, membuka pengaturan, dan menyegarkan saat tab terlihat", async () => {
+    const user = userEvent.setup();
+    let resolveStatus: (value: { available: boolean; enabled: boolean }) => void =
+      () => {};
+    mocks.autofillStatus.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveStatus = resolve;
+        }),
+    );
+    render(<SettingsPanel onClose={vi.fn()} />);
+
+    expect(
+      await screen.findByText("Memeriksa isi otomatis…"),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("status-autofill")).not.toBeInTheDocument();
+
+    resolveStatus({ available: true, enabled: true });
+    expect(await screen.findByTestId("status-autofill")).toHaveTextContent(
+      "Aktif",
+    );
+    expect(mocks.autofillStatus).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByTestId("tombol-pengaturan-autofill"));
+    await waitFor(() => expect(mocks.openAutofillSettings).toHaveBeenCalledTimes(1));
+
+    setDocumentVisibility("hidden");
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(mocks.autofillStatus).toHaveBeenCalledTimes(1);
+
+    setDocumentVisibility("visible");
+    document.dispatchEvent(new Event("visibilitychange"));
+    await waitFor(() => expect(mocks.autofillStatus).toHaveBeenCalledTimes(2));
+  });
+
+  it("menampilkan Belum diaktifkan dengan tombol pengaturan", async () => {
+    mocks.autofillStatus.mockResolvedValue({ available: true, enabled: false });
+    render(<SettingsPanel onClose={vi.fn()} />);
+
+    expect(await screen.findByTestId("status-autofill")).toHaveTextContent(
+      "Belum diaktifkan",
+    );
+    expect(screen.getByTestId("tombol-pengaturan-autofill")).toBeInTheDocument();
+  });
+
+  it("menampilkan Tidak tersedia tanpa tombol pengaturan", async () => {
+    mocks.autofillStatus.mockResolvedValue({ available: false, enabled: false });
+    render(<SettingsPanel onClose={vi.fn()} />);
+
+    expect(await screen.findByTestId("status-autofill")).toHaveTextContent(
+      "Tidak tersedia",
+    );
+    expect(
+      screen.queryByTestId("tombol-pengaturan-autofill"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("galat membuka pengaturan isi otomatis tampil sebagai toast", async () => {
+    const user = userEvent.setup();
+    mocks.openAutofillSettings.mockRejectedValue(
+      new ApiError(
+        "AUTOFILL_SETTINGS_FAILED",
+        "Tidak bisa membuka pengaturan isi otomatis.",
+      ),
+    );
+    render(<SettingsPanel onClose={vi.fn()} />);
+
+    await user.click(
+      await screen.findByTestId("tombol-pengaturan-autofill"),
+    );
+
+    await waitFor(() =>
+      expect(useVault.getState().toast?.message).toBe(
+        "Tidak bisa membuka pengaturan isi otomatis.",
+      ),
+    );
+  });
+
+  it("Uji cadangan mengabaikan pilihan null dan membuka dialog untuk JSON", async () => {
+    const user = userEvent.setup();
+    mocks.pickBackup
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce('{"versi":3}');
+    render(<SettingsPanel onClose={vi.fn()} />);
+
+    await user.click(screen.getByTestId("tombol-uji-cadangan"));
+    await waitFor(() => expect(mocks.pickBackup).toHaveBeenCalledTimes(1));
+    expect(mocks.pickBackup).toHaveBeenCalledWith("id");
+    expect(
+      screen.queryByTestId("dialog-uji-cadangan"),
+    ).not.toBeInTheDocument();
+
+    await user.click(screen.getByTestId("tombol-uji-cadangan"));
+    expect(
+      await screen.findByTestId("dialog-uji-cadangan"),
+    ).toBeInTheDocument();
+  });
+
+  it("galat memilih berkas cadangan tampil sebagai toast", async () => {
+    const user = userEvent.setup();
+    mocks.pickBackup.mockRejectedValue(
+      new ApiError("BACKUP_READ_FAILED", "Gagal membaca berkas cadangan."),
+    );
+    render(<SettingsPanel onClose={vi.fn()} />);
+
+    await user.click(screen.getByTestId("tombol-uji-cadangan"));
+
+    await waitFor(() =>
+      expect(useVault.getState().toast?.message).toBe(
+        "Gagal membaca berkas cadangan.",
+      ),
+    );
+  });
+
+  it("Impor mengabaikan pratinjau null dan membuka dialog untuk pratinjau berisi", async () => {
+    const user = userEvent.setup();
+    mocks.importPreview
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(PREVIEW);
+    render(<SettingsPanel onClose={vi.fn()} />);
+
+    await user.click(screen.getByTestId("tombol-impor"));
+    await waitFor(() => expect(mocks.importPreview).toHaveBeenCalledTimes(1));
+    expect(mocks.importPreview).toHaveBeenCalledWith("id");
+    expect(screen.queryByTestId("dialog-impor")).not.toBeInTheDocument();
+
+    await user.click(screen.getByTestId("tombol-impor"));
+    expect(await screen.findByTestId("dialog-impor")).toBeInTheDocument();
+    expect(screen.getByTestId("impor-bisa")).toHaveTextContent("5");
+  });
+
+  it("galat IMPORT_UNSUPPORTED tampil sebagai toast", async () => {
+    const user = userEvent.setup();
+    mocks.importPreview.mockRejectedValue(
+      new ApiError(
+        "IMPORT_UNSUPPORTED",
+        "Format berkas impor tidak didukung.",
+      ),
+    );
+    render(<SettingsPanel onClose={vi.fn()} />);
+
+    await user.click(screen.getByTestId("tombol-impor"));
+
+    await waitFor(() =>
+      expect(useVault.getState().toast?.message).toBe(
+        "Format berkas impor tidak didukung.",
+      ),
+    );
+  });
+
+  it("Pulihkan menampilkan pilihan mode dan mode gabung menampilkan hasil lalu memanggil reloadEntries", async () => {
+    const user = userEvent.setup();
+    const reloadSpy = vi.fn(async () => {});
+    useVault.setState({ reloadEntries: reloadSpy });
+    mocks.pickBackup.mockResolvedValue('{"versi":3}');
+    mocks.restoreBackup.mockResolvedValue({
+      mode: "merge",
+      added: 2,
+      updated: 1,
+      unchanged: 3,
+    });
+    render(<SettingsPanel onClose={vi.fn()} />);
+
+    await user.click(
+      screen.getByTestId("tombol-pulihkan-cadangan-pengaturan"),
+    );
+    expect(
+      screen.getByTestId("dialog-pulihkan-cadangan"),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("mode-pulihkan-replace")).toBeChecked();
+    expect(screen.getByTestId("mode-pulihkan-merge")).not.toBeChecked();
+
+    await user.click(screen.getByTestId("tombol-pilih-cadangan"));
+    const input = await screen.findByTestId("input-sandi-pulihkan");
+    fireEvent.change(input, { target: { value: "sandi-cadangan" } });
+    await user.click(screen.getByTestId("mode-pulihkan-merge"));
+    await user.click(screen.getByTestId("tombol-pulihkan-cadangan"));
+
+    await waitFor(() =>
+      expect(mocks.restoreBackup).toHaveBeenCalledWith(
+        '{"versi":3}',
+        "sandi-cadangan",
+        "merge",
+      ),
+    );
+    const summary = await screen.findByTestId("hasil-gabung");
+    expect(summary).toHaveTextContent("2 ditambah");
+    expect(summary).toHaveTextContent("1 diperbarui");
+    expect(summary).toHaveTextContent("3 tetap");
+    expect(reloadSpy).toHaveBeenCalledTimes(1);
+    expect(
+      screen.getByTestId("dialog-pulihkan-cadangan"),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByTestId("tombol-tutup-hasil-gabung"));
+    expect(
+      screen.queryByTestId("dialog-pulihkan-cadangan"),
+    ).not.toBeInTheDocument();
+    expect(screen.getByTestId("panel-pengaturan")).toBeInTheDocument();
+  });
+
+  it("Pulihkan mode replace menutup dialog setelah berhasil", async () => {
+    const user = userEvent.setup();
+    mocks.pickBackup.mockResolvedValue('{"versi":3}');
+    mocks.restoreBackup.mockResolvedValue({
+      mode: "replace",
+      status: {
+        hasVault: true,
+        unlocked: true,
+        biometricUnlock: false,
+      },
+    });
+    render(<SettingsPanel onClose={vi.fn()} />);
+
+    await user.click(
+      screen.getByTestId("tombol-pulihkan-cadangan-pengaturan"),
+    );
+    await user.click(screen.getByTestId("tombol-pilih-cadangan"));
+    const input = await screen.findByTestId("input-sandi-pulihkan");
+    fireEvent.change(input, { target: { value: "sandi-cadangan" } });
+    await user.click(screen.getByTestId("tombol-pulihkan-cadangan"));
+
+    await waitFor(() =>
+      expect(
+        screen.queryByTestId("dialog-pulihkan-cadangan"),
+      ).not.toBeInTheDocument(),
+    );
+    expect(mocks.restoreBackup).toHaveBeenCalledWith(
+      '{"versi":3}',
+      "sandi-cadangan",
+      "replace",
+    );
   });
 });

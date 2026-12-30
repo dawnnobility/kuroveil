@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
 import { ApiError } from "./lib/api";
 import { SESSION_POLL_MS, TOUCH_THROTTLE_MS } from "./lib/constants";
+import { defaultPrefs, usePrefs } from "./store/usePrefs";
 import { useVault } from "./store/useVault";
 import { installApiMock } from "./test/api.mock";
 import { SPLASH_FADE_MS, SPLASH_HOLD_MS } from "./ui/LaunchSplash";
@@ -43,6 +44,8 @@ function resetStore() {
 }
 
 beforeEach(() => {
+  usePrefs.setState(defaultPrefs());
+  localStorage.clear();
   resetStore();
 });
 
@@ -51,6 +54,8 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.useRealTimers();
   restoreDocumentVisibility();
+  usePrefs.setState(defaultPrefs());
+  localStorage.clear();
   resetStore();
 });
 
@@ -443,5 +448,60 @@ describe("App", () => {
       window.dispatchEvent(new Event("keydown"));
     });
     expect(mocks.touchSession).toHaveBeenCalledTimes(2);
+  });
+
+  it("mengirim bahasa native saat mount dan saat bahasa berubah", async () => {
+    const mocks = installApiMock({
+      status: async () => ({
+        hasVault: true,
+        unlocked: false,
+        biometricUnlock: false,
+      }),
+    });
+    render(<App />);
+
+    expect(await screen.findByTestId("layar-kunci")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(mocks.setNativeLanguage).toHaveBeenCalledWith("id"),
+    );
+    expect(mocks.setNativeLanguage).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      usePrefs.getState().setLanguage("en");
+    });
+
+    await waitFor(() =>
+      expect(mocks.setNativeLanguage).toHaveBeenCalledWith("en"),
+    );
+    expect(mocks.setNativeLanguage).toHaveBeenCalledTimes(2);
+    expect(usePrefs.getState().language).toBe("en");
+  });
+
+  it("penolakan dan lemparan sinkron setNativeLanguage tidak mengubah layar atau bahasa", async () => {
+    const mocks = installApiMock({
+      status: async () => ({
+        hasVault: true,
+        unlocked: false,
+        biometricUnlock: false,
+      }),
+      setNativeLanguage: () => {
+        throw new Error("kanal native belum siap");
+      },
+    });
+    mocks.setNativeLanguage.mockRejectedValueOnce(new Error("ditolak"));
+    render(<App />);
+
+    expect(await screen.findByTestId("layar-kunci")).toBeInTheDocument();
+    await waitFor(() => expect(mocks.setNativeLanguage).toHaveBeenCalledTimes(1));
+    expect(usePrefs.getState().language).toBe("id");
+
+    await act(async () => {
+      usePrefs.getState().setLanguage("en");
+    });
+
+    await waitFor(() => expect(mocks.setNativeLanguage).toHaveBeenCalledTimes(2));
+    expect(screen.getByTestId("layar-kunci")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1 })).toBeInTheDocument();
+    expect(usePrefs.getState().language).toBe("en");
   });
 });

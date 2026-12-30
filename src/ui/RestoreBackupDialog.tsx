@@ -1,10 +1,16 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
-import { FolderOpen, LoaderCircle, RotateCcw, TriangleAlert } from "lucide-react";
+import {
+  FolderOpen,
+  LoaderCircle,
+  RotateCcw,
+  TriangleAlert,
+} from "lucide-react";
 import { motion } from "motion/react";
 import { api, normalizeError } from "../lib/api";
 import { useBackButton } from "../lib/backButton";
 import { useCountdown } from "../lib/useCountdown";
 import { useI18n } from "../lib/useI18n";
+import type { RestoreMode } from "../lib/types";
 import { useMotionReduced } from "../store/usePrefs";
 import { useVault } from "../store/useVault";
 import { AttemptError } from "./AttemptError";
@@ -14,33 +20,47 @@ const SHEET_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
 export interface RestoreBackupDialogProps {
   onClose(): void;
   onRestored?: () => void;
+  allowMerge?: boolean;
+}
+
+interface MergeSummary {
+  added: number;
+  updated: number;
+  unchanged: number;
 }
 
 export function RestoreBackupDialog({
   onClose,
   onRestored,
+  allowMerge = false,
 }: RestoreBackupDialogProps) {
-  const { t } = useI18n();
+  const { language, t } = useI18n();
   const reducedMotion = useMotionReduced();
   const handleLocked = useVault((state) => state.handleLocked);
   const handleRestored = useVault((state) => state.handleRestored);
+  const reloadEntries = useVault((state) => state.reloadEntries);
+  const showToast = useVault((state) => state.showToast);
 
   const titleId = useId();
   const passwordId = useId();
 
   const [backupJson, setBackupJson] = useState<string | null>(null);
   const [password, setPassword] = useState("");
+  const [mode, setMode] = useState<RestoreMode>("replace");
   const [picking, setPicking] = useState(false);
   const [restoring, setRestoring] = useState(false);
+  const [mergeSummary, setMergeSummary] = useState<MergeSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [retryUntil, setRetryUntil] = useState<number | null>(null);
 
   const passwordRef = useRef<HTMLInputElement>(null);
+  const pickRef = useRef<HTMLButtonElement>(null);
+  const mergeCloseRef = useRef<HTMLButtonElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const mountedRef = useRef(true);
 
-  const busy = picking || restoring;
   const cooling = useCountdown(retryUntil) > 0;
+  const busy = picking || restoring;
 
   useBackButton(() => {
     if (!busy) onClose();
@@ -52,6 +72,7 @@ export function RestoreBackupDialog({
     if (active instanceof HTMLElement) {
       previousFocusRef.current = active;
     }
+    pickRef.current?.focus();
     return () => {
       mountedRef.current = false;
       const previous = previousFocusRef.current;
@@ -62,10 +83,16 @@ export function RestoreBackupDialog({
   }, []);
 
   useEffect(() => {
-    if (backupJson !== null) {
+    if (backupJson !== null && mergeSummary === null) {
       passwordRef.current?.focus();
     }
-  }, [backupJson]);
+  }, [backupJson, mergeSummary]);
+
+  useEffect(() => {
+    if (mergeSummary !== null) {
+      mergeCloseRef.current?.focus();
+    }
+  }, [mergeSummary]);
 
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
@@ -98,14 +125,16 @@ export function RestoreBackupDialog({
 
   async function handlePick() {
     if (busy) return;
-    setError(null);
     setPicking(true);
+    setError(null);
     try {
-      const json = await api.pickBackup();
+      const json = await api.pickBackup(language);
       if (!mountedRef.current) return;
       setPicking(false);
       if (json === null) return;
       setBackupJson(json);
+      setPassword("");
+      setRetryUntil(null);
     } catch (err) {
       if (!mountedRef.current) return;
       setPicking(false);
@@ -115,16 +144,41 @@ export function RestoreBackupDialog({
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || cooling || backupJson === null) return;
-    setError(null);
+    if (busy || cooling || backupJson === null || mergeSummary !== null) {
+      return;
+    }
     setRestoring(true);
+    setError(null);
     try {
-      const status = await api.restoreBackup(backupJson, password);
+      const chosenMode: RestoreMode = allowMerge ? mode : "replace";
+      const outcome = await api.restoreBackup(
+        backupJson,
+        password,
+        chosenMode,
+      );
       if (!mountedRef.current) return;
       setRestoring(false);
       setPassword("");
-      handleRestored(status);
-      onClose();
+      if (outcome.mode === "replace") {
+        handleRestored(outcome.status);
+        onRestored?.();
+        onClose();
+        return;
+      }
+      setMergeSummary({
+        added: outcome.added,
+        updated: outcome.updated,
+        unchanged: outcome.unchanged,
+      });
+      showToast(
+        t.toasts.backupMerged(
+          outcome.added,
+          outcome.updated,
+          outcome.unchanged,
+        ),
+      );
+      await reloadEntries();
+      if (!mountedRef.current) return;
       onRestored?.();
     } catch (err) {
       if (!mountedRef.current) return;
@@ -167,96 +221,190 @@ export function RestoreBackupDialog({
               >
                 {t.backup.restoreTitle}
               </h2>
-              <p className="text-sm leading-relaxed text-kv-fog">
-                {t.backup.restoreDescription}
-              </p>
+              {!allowMerge && (
+                <p className="text-sm leading-relaxed text-kv-fog">
+                  {t.backup.restoreDescription}
+                </p>
+              )}
             </div>
           </div>
 
-          <p className="flex items-start gap-2 rounded-[4px] border border-kv-alert/50 bg-kv-obsidian px-3 py-2 text-sm text-kv-alert">
-            <TriangleAlert
-              aria-hidden="true"
-              strokeWidth={1.75}
-              className="mt-0.5 size-4 shrink-0"
-            />
-            <span>{t.backup.restoreWarning}</span>
-          </p>
-
-          <AttemptError error={error} retryUntil={retryUntil} testId="galat-pulihkan-cadangan" />
-
-          {backupJson === null ? (
-            <div className="flex flex-col gap-2 border-t border-kv-line pt-4">
+          {mergeSummary !== null ? (
+            <div
+              data-testid="hasil-gabung"
+              className="flex flex-col gap-3 border-t border-kv-line pt-4"
+            >
+              <h3 className="font-display text-lg text-kv-aluminium">
+                {t.backup.mergeResultTitle}
+              </h3>
+              <ul className="flex flex-wrap gap-2 text-sm">
+                <li className="rounded-[3px] border border-kv-steel bg-kv-obsidian px-2.5 py-1 font-mono text-xs text-kv-aluminium">
+                  {t.backup.mergeAdded(mergeSummary.added)}
+                </li>
+                <li className="rounded-[3px] border border-kv-steel bg-kv-obsidian px-2.5 py-1 font-mono text-xs text-kv-aluminium">
+                  {t.backup.mergeUpdated(mergeSummary.updated)}
+                </li>
+                <li className="rounded-[3px] border border-kv-steel bg-kv-obsidian px-2.5 py-1 font-mono text-xs text-kv-aluminium">
+                  {t.backup.mergeUnchanged(mergeSummary.unchanged)}
+                </li>
+              </ul>
               <button
+                ref={mergeCloseRef}
                 type="button"
-                data-testid="tombol-pilih-cadangan"
-                onClick={() => void handlePick()}
-                disabled={picking}
+                data-testid="tombol-tutup-hasil-gabung"
+                onClick={onClose}
                 className="kv-btn kv-btn-primary w-full px-4"
               >
-                {picking ? (
-                  <LoaderCircle aria-hidden="true" className="kv-spin size-4" />
-                ) : (
-                  <FolderOpen aria-hidden="true" className="size-4" />
-                )}
-                {picking ? t.backup.picking : t.backup.restorePick}
-              </button>
-              <button
-                type="button"
-                data-testid="tombol-batal-pulihkan"
-                onClick={onClose}
-                disabled={picking}
-                className="kv-btn kv-btn-secondary w-full px-4"
-              >
-                {t.common.cancel}
+                {t.common.close}
               </button>
             </div>
           ) : (
-            <form
-              onSubmit={(event) => void handleSubmit(event)}
-              className="flex flex-col gap-3.5"
-              noValidate
-            >
-              <div className="flex flex-col gap-1.5">
-                <label htmlFor={passwordId} className="kv-label">
-                  {t.backup.restorePassword}
-                </label>
-                <input
-                  ref={passwordRef}
-                  id={passwordId}
-                  data-testid="input-sandi-pulihkan"
-                  type="password"
-                  value={password}
-                  onChange={(event) => setPassword(event.target.value)}
-                  disabled={restoring}
-                  autoComplete="current-password"
-                  className="kv-input"
-                />
-              </div>
-              <div className="flex flex-col gap-2 border-t border-kv-line pt-4">
-                <button
-                  type="submit"
-                  data-testid="tombol-pulihkan-cadangan"
-                  disabled={restoring || cooling}
-                  className="kv-btn kv-btn-primary w-full px-4"
+            <>
+              {allowMerge && (
+                <fieldset className="flex min-w-0 flex-col gap-2 border-t border-kv-line pt-4">
+                  <legend className="kv-label px-1.5">
+                    {t.backup.restoreModeLegend}
+                  </legend>
+                  {(["replace", "merge"] as RestoreMode[]).map((option) => {
+                    const label =
+                      option === "replace"
+                        ? t.backup.restoreModeReplace
+                        : t.backup.restoreModeMerge;
+                    const hint =
+                      option === "replace"
+                        ? t.backup.restoreModeReplaceHint
+                        : t.backup.restoreModeMergeHint;
+                    const selected = mode === option;
+                    return (
+                      <label
+                        key={option}
+                        className="kv-option flex min-w-0 flex-col items-stretch gap-1 px-3 py-2"
+                        data-selected={selected ? "true" : "false"}
+                      >
+                        <span className="flex w-full items-center gap-2">
+                          <input
+                            type="radio"
+                            name="mode-pulihkan"
+                            value={option}
+                            checked={selected}
+                            onChange={() => setMode(option)}
+                            data-testid={`mode-pulihkan-${option}`}
+                            className="sr-only"
+                          />
+                          <span className="min-w-0 flex-1 text-sm font-medium">
+                            {label}
+                          </span>
+                          <span className="kv-radio-dot" aria-hidden="true" />
+                        </span>
+                        <span className="text-xs leading-relaxed font-normal text-kv-fog">
+                          {hint}
+                        </span>
+                      </label>
+                    );
+                  })}
+                </fieldset>
+              )}
+
+              {(!allowMerge || mode === "replace") && (
+                <p className="flex items-start gap-2 rounded-[4px] border border-kv-alert/40 bg-kv-obsidian px-3 py-2 text-sm text-kv-alert">
+                  <TriangleAlert
+                    aria-hidden="true"
+                    className="mt-0.5 size-4 shrink-0"
+                  />
+                  <span>{t.backup.restoreWarning}</span>
+                </p>
+              )}
+
+              <AttemptError
+                error={error}
+                retryUntil={retryUntil}
+                testId="galat-pulihkan-cadangan"
+              />
+
+              {backupJson === null ? (
+                <div className="flex flex-col gap-2 border-t border-kv-line pt-4">
+                  <button
+                    ref={pickRef}
+                    type="button"
+                    data-testid="tombol-pilih-cadangan"
+                    onClick={() => void handlePick()}
+                    disabled={picking}
+                    className="kv-btn kv-btn-primary w-full px-4"
+                  >
+                    {picking ? (
+                      <LoaderCircle
+                        aria-hidden="true"
+                        className="kv-spin size-4"
+                      />
+                    ) : (
+                      <FolderOpen aria-hidden="true" className="size-4" />
+                    )}
+                    {picking ? t.backup.picking : t.backup.restorePick}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="tombol-batal-pulihkan"
+                    onClick={onClose}
+                    disabled={picking}
+                    className="kv-btn kv-btn-secondary w-full px-4"
+                  >
+                    {t.common.cancel}
+                  </button>
+                </div>
+              ) : (
+                <form
+                  onSubmit={(event) => void handleSubmit(event)}
+                  className="flex flex-col gap-3.5"
+                  noValidate
                 >
-                  {restoring ? (
-                    <LoaderCircle aria-hidden="true" className="kv-spin size-4" />
-                  ) : (
-                    <RotateCcw aria-hidden="true" className="size-4" />
-                  )}
-                  {restoring ? t.backup.restoring : t.backup.restoreSubmit}
-                </button>
-                <button
-                  type="button"
-                  data-testid="tombol-batal-pulihkan"
-                  onClick={onClose}
-                  disabled={restoring}
-                  className="kv-btn kv-btn-secondary w-full px-4"
-                >
-                  {t.common.cancel}
-                </button>
-              </div>
-            </form>
+                  <div className="flex flex-col gap-1.5">
+                    <label htmlFor={passwordId} className="kv-label">
+                      {t.backup.restorePassword}
+                    </label>
+                    <input
+                      ref={passwordRef}
+                      id={passwordId}
+                      data-testid="input-sandi-pulihkan"
+                      type="password"
+                      value={password}
+                      onChange={(event) => setPassword(event.target.value)}
+                      disabled={restoring}
+                      autoComplete="current-password"
+                      className="kv-input"
+                    />
+                  </div>
+                  <div className="flex flex-col gap-2 border-t border-kv-line pt-4">
+                    <button
+                      type="submit"
+                      data-testid="tombol-pulihkan-cadangan"
+                      disabled={restoring || cooling}
+                      className="kv-btn kv-btn-primary w-full px-4"
+                    >
+                      {restoring ? (
+                        <LoaderCircle
+                          aria-hidden="true"
+                          className="kv-spin size-4"
+                        />
+                      ) : (
+                        <RotateCcw aria-hidden="true" className="size-4" />
+                      )}
+                      {restoring
+                        ? t.backup.restoring
+                        : t.backup.restoreSubmit}
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="tombol-batal-pulihkan"
+                      onClick={onClose}
+                      disabled={restoring}
+                      className="kv-btn kv-btn-secondary w-full px-4"
+                    >
+                      {t.common.cancel}
+                    </button>
+                  </div>
+                </form>
+              )}
+            </>
           )}
         </div>
       </motion.div>

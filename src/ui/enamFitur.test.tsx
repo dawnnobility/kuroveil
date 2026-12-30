@@ -183,9 +183,12 @@ describe("pulihkan cadangan", () => {
     const onRestored = vi.fn();
     mocks.pickBackup.mockResolvedValue('{"versi":2}');
     mocks.restoreBackup.mockResolvedValue({
-      hasVault: true,
-      unlocked: true,
-      biometricUnlock: false,
+      mode: "replace",
+      status: {
+        hasVault: true,
+        unlocked: true,
+        biometricUnlock: false,
+      },
     });
     render(<RestoreBackupDialog onClose={onClose} onRestored={onRestored} />);
 
@@ -198,6 +201,7 @@ describe("pulihkan cadangan", () => {
       expect(mocks.restoreBackup).toHaveBeenCalledWith(
         '{"versi":2}',
         "sandi-brankas-panjang",
+        "replace",
       ),
     );
     await waitFor(() => expect(onRestored).toHaveBeenCalledTimes(1));
@@ -483,6 +487,7 @@ describe("buku periksa brankas", () => {
       weak: [{ id: "e1", title: "Bank" }],
       reused: [],
       stale: [{ id: "e2", title: "Surel" }],
+      no2fa: [],
     });
     render(
       <BrandBar status="Terbuka" tone="open" onOpenEntry={onOpenEntry} />,
@@ -504,7 +509,13 @@ describe("buku periksa brankas", () => {
 
   it("menampilkan pesan rapi, kosong, dan menangani brankas terkunci", async () => {
     const onClose = vi.fn();
-    const clean: HealthReport = { total: 2, weak: [], reused: [], stale: [] };
+    const clean: HealthReport = {
+      total: 2,
+      weak: [],
+      reused: [],
+      stale: [],
+      no2fa: [],
+    };
     mocks.healthReport.mockResolvedValueOnce(clean);
     render(<HealthCheckDialog onClose={onClose} />);
     expect(await screen.findByTestId("periksa-aman")).toHaveTextContent(
@@ -517,6 +528,7 @@ describe("buku periksa brankas", () => {
       weak: [],
       reused: [],
       stale: [],
+      no2fa: [],
     });
     render(<HealthCheckDialog onClose={vi.fn()} />);
     expect(await screen.findByTestId("periksa-kosong")).toHaveTextContent(

@@ -10,6 +10,7 @@ import {
   Moon,
   Palette,
   RotateCcw,
+  ShieldCheck,
   Sun,
   Upload,
   X,
@@ -26,7 +27,11 @@ import {
   PASSWORD_LEN_MIN,
 } from "../lib/constants";
 import { LANGUAGES, translate } from "../lib/i18n";
-import type { VaultSettings } from "../lib/types";
+import type {
+  AutofillStatus,
+  ImportPreview,
+  VaultSettings,
+} from "../lib/types";
 import { useI18n } from "../lib/useI18n";
 import {
   useMotionReduced,
@@ -38,7 +43,9 @@ import {
 import { useVault } from "../store/useVault";
 import { ChangePasswordDialog } from "./ChangePasswordDialog";
 import { ExportBackupDialog } from "./ExportBackupDialog";
+import { ImportDialog } from "./ImportDialog";
 import { RestoreBackupDialog } from "./RestoreBackupDialog";
+import { VerifyBackupDialog } from "./VerifyBackupDialog";
 
 const SHEET_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
 
@@ -93,8 +100,16 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
   const showToast = useVault((state) => state.showToast);
 
   const [dialog, setDialog] = useState<
-    "password" | "export" | "restore" | null
+    "password" | "export" | "restore" | "verify" | "import" | null
   >(null);
+  const [verifyJson, setVerifyJson] = useState<string | null>(null);
+  const [importPreview, setImportPreview] = useState<ImportPreview | null>(
+    null,
+  );
+  const [autofillStatus, setAutofillStatus] = useState<AutofillStatus | null>(
+    null,
+  );
+  const [autofillLoading, setAutofillLoading] = useState(false);
   const [lockSettings, setLockSettings] = useState<VaultSettings | null>(null);
   const [lockLoading, setLockLoading] = useState(false);
   const [lockSaving, setLockSaving] = useState(false);
@@ -172,6 +187,98 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
     void loadLockSettings();
   }, [unlocked]);
 
+  async function loadAutofillStatus() {
+    setAutofillLoading(true);
+    try {
+      const status = await api.autofillStatus();
+      if (!mountedRef.current) return;
+      setAutofillStatus(status);
+    } catch (err) {
+      if (!mountedRef.current) return;
+      const normalized = normalizeError(err);
+      if (normalized.code === "LOCKED") {
+        handleLocked();
+        onClose();
+        return;
+      }
+      setAutofillStatus({ available: false, enabled: false });
+    } finally {
+      if (mountedRef.current) setAutofillLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    if (!unlocked) {
+      setAutofillStatus(null);
+      return;
+    }
+    void loadAutofillStatus();
+    function handleVisibility() {
+      if (document.visibilityState === "visible") {
+        void loadAutofillStatus();
+      }
+    }
+    document.addEventListener("visibilitychange", handleVisibility);
+    return () => document.removeEventListener("visibilitychange", handleVisibility);
+  }, [unlocked]);
+
+  async function handleVerifyPick() {
+    try {
+      const json = await api.pickBackup(language);
+      if (!mountedRef.current) return;
+      if (json === null) return;
+      setVerifyJson(json);
+      setDialog("verify");
+    } catch (err) {
+      if (!mountedRef.current) return;
+      const normalized = normalizeError(err);
+      if (normalized.code === "LOCKED") {
+        handleLocked();
+        onClose();
+        return;
+      }
+      showToast(normalized.message);
+    }
+  }
+
+  async function handleImportPick() {
+    try {
+      const preview = await api.importPreview(language);
+      if (!mountedRef.current) return;
+      if (preview === null) return;
+      setImportPreview(preview);
+      setDialog("import");
+    } catch (err) {
+      if (!mountedRef.current) return;
+      const normalized = normalizeError(err);
+      if (normalized.code === "LOCKED") {
+        handleLocked();
+        onClose();
+        return;
+      }
+      showToast(normalized.message);
+    }
+  }
+
+  async function handleOpenAutofillSettings() {
+    try {
+      await api.openAutofillSettings();
+    } catch (err) {
+      if (!mountedRef.current) return;
+      const normalized = normalizeError(err);
+      if (normalized.code === "LOCKED") {
+        handleLocked();
+        onClose();
+        return;
+      }
+      showToast(
+        normalized.code === "AUTOFILL_SETTINGS_FAILED"
+          ? t.errors.AUTOFILL_SETTINGS_FAILED
+          : normalized.message,
+      );
+    }
+  }
+
   async function saveLockSettings(next: VaultSettings) {
     if (lockSaving) return;
     setLockSaving(true);
@@ -247,6 +354,15 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
     }`;
 
   const optionClass = "kv-option flex-col items-stretch gap-2 p-2.5";
+
+  const autofillText =
+    autofillStatus === null
+      ? null
+      : !autofillStatus.available
+        ? t.settings.autofillUnavailable
+        : autofillStatus.enabled
+          ? t.settings.autofillActive
+          : t.settings.autofillInactive;
 
   const initial = reducedMotion ? { opacity: 0 } : { opacity: 0, y: 24 };
   const animate = reducedMotion ? { opacity: 1 } : { opacity: 1, y: 0 };
@@ -786,6 +902,15 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
                     </button>
                     <button
                       type="button"
+                      data-testid="tombol-uji-cadangan"
+                      onClick={() => void handleVerifyPick()}
+                      className="kv-btn kv-btn-quiet min-h-11 px-4"
+                    >
+                      <ShieldCheck aria-hidden="true" className="size-4" />
+                      {t.settings.verifyBackup}
+                    </button>
+                    <button
+                      type="button"
                       data-testid="tombol-pulihkan-cadangan-pengaturan"
                       onClick={() => setDialog("restore")}
                       className="kv-btn kv-btn-quiet min-h-11 px-4"
@@ -794,6 +919,81 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
                       {t.backup.restoreButton}
                     </button>
                   </div>
+                </div>
+              </fieldset>
+
+              <fieldset
+                data-testid="bagian-impor"
+                className="min-w-0 border-t border-kv-line pt-3"
+              >
+                <legend className="kv-label px-1.5">
+                  {t.settings.importLegend}
+                </legend>
+                <div className="mt-1 flex flex-col gap-3">
+                  <p className="text-sm leading-relaxed text-kv-fog">
+                    {t.settings.importIntro}
+                  </p>
+                  <div>
+                    <button
+                      type="button"
+                      data-testid="tombol-impor"
+                      onClick={() => void handleImportPick()}
+                      className="kv-btn kv-btn-secondary min-h-11 px-4"
+                    >
+                      <FileText aria-hidden="true" className="size-4" />
+                      {t.settings.importButton}
+                    </button>
+                  </div>
+                </div>
+              </fieldset>
+
+              <fieldset
+                data-testid="bagian-autofill"
+                className="min-w-0 border-t border-kv-line pt-3"
+              >
+                <legend className="kv-label px-1.5">
+                  {t.settings.autofillLegend}
+                </legend>
+                <div className="mt-1 flex flex-col gap-3">
+                  <p className="text-sm leading-relaxed text-kv-fog">
+                    {t.settings.autofillIntro}
+                  </p>
+                  {autofillLoading && autofillStatus === null ? (
+                    <p
+                      role="status"
+                      className="flex items-center gap-2 text-sm text-kv-fog"
+                    >
+                      <LoaderCircle
+                        aria-hidden="true"
+                        className="kv-spin size-4"
+                      />
+                      {t.settings.autofillLoading}
+                    </p>
+                  ) : autofillText !== null ? (
+                    <p
+                      data-testid="status-autofill"
+                      className="flex items-center gap-2.5 rounded-[4px] border border-kv-line bg-kv-obsidian/60 px-3 py-2.5 text-sm text-kv-aluminium"
+                    >
+                      <ShieldCheck
+                        aria-hidden="true"
+                        className="size-4 shrink-0 text-kv-amber"
+                      />
+                      {autofillText}
+                    </p>
+                  ) : null}
+                  {autofillStatus?.available && (
+                    <div>
+                      <button
+                        type="button"
+                        data-testid="tombol-pengaturan-autofill"
+                        onClick={() => void handleOpenAutofillSettings()}
+                        className="kv-btn kv-btn-secondary min-h-11 px-4"
+                      >
+                        <ShieldCheck aria-hidden="true" className="size-4" />
+                        {t.settings.autofillOpenSettings}
+                      </button>
+                    </div>
+                  )}
                 </div>
               </fieldset>
             </>
@@ -834,9 +1034,24 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
       <ExportBackupDialog onClose={() => setDialog(null)} />
     )}
     {dialog === "restore" && (
-      <RestoreBackupDialog
-        onClose={() => setDialog(null)}
-        onRestored={onClose}
+      <RestoreBackupDialog allowMerge onClose={() => setDialog(null)} />
+    )}
+    {dialog === "verify" && verifyJson !== null && (
+      <VerifyBackupDialog
+        backupJson={verifyJson}
+        onClose={() => {
+          setDialog(null);
+          setVerifyJson(null);
+        }}
+      />
+    )}
+    {dialog === "import" && importPreview !== null && (
+      <ImportDialog
+        preview={importPreview}
+        onClose={() => {
+          setDialog(null);
+          setImportPreview(null);
+        }}
       />
     )}
     </>
