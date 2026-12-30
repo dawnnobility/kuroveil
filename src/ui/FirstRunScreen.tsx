@@ -84,7 +84,6 @@ export function FirstRunScreen() {
         </div>
 
         <div className="kv-panel kv-brackets relative w-full p-5 sm:p-6 lg:p-7">
-          <span className="kv-keyline" />
           <form
             onSubmit={(event) => void handleSubmit(event)}
             className="flex flex-col gap-4"

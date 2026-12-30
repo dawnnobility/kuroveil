@@ -16,9 +16,9 @@ Sumber kebenaran visual proyek ini. Semua layar, komponen, dan perubahan berikut
 
 - **Produk:** password manager lokal-first untuk orang yang menyimpan kata sandi di perangkat sendiri; Android lewat Tauri, web menyusul.
 - **Karakter:** tenang, berwibawa, seperti buku besar rahasia yang disimpan di balik tirai beludru.
-- **Dunia:** berkas rahasia di atas meja beludru hijau tua. Lembar kertas krem polos, panel bertepi emas, stempel lilin, dan pita aksen yang bisa diganti pemilik brankas. Kuroveil berarti tirai hitam: nama dan fungsinya bertemu di selubung yang menutupi rahasia sampai pemiliknya membuka.
+- **Dunia:** berkas rahasia di atas meja beludru hijau tua. Lembar kertas krem polos, panel bertepi tipis dengan kurung sudut emas, stempel lilin, dan pita aksen yang bisa diganti pemilik brankas. Kuroveil berarti tirai hitam: nama dan fungsinya bertemu di selubung yang menutupi rahasia sampai pemiliknya membuka.
 - **Momen:** kertas rahasia terungkap dari balik beludru saat brankas dibuka; cap verifikasi muncul di samping kata sandi yang baru ditampilkan; panel Pengaturan terasa seperti membuka laci alat tulis.
-- **Tanda tangan:** kertas krem polos tanpa garis latar, garis kunci emas di tepi atas panel, kurung sudut tipis, segel `K` di BrandMark, dan display Fraunces dengan aksen miring.
+- **Tanda tangan:** kertas krem polos tanpa garis latar, kurung sudut tipis, segel `K` di BrandMark, dan display Fraunces dengan aksen miring.
 - **Anti-contoh:** dasbor password manager gelap yang datar, gradient ungu-biru, kaca buram bertumpuk, kartu neon dengan glow, atau emoji sebagai ikon.
 
 **Thesis:** buku besar rahasia di atas beludru — kertas krem polos dan tinta gelap di atas beludru hijau tua, dengan satu aksen permata yang bisa dipilih; menolak dasbor password manager generik dan glassmorphism ungu-biru.
@@ -62,13 +62,13 @@ Strategi: restrained, dua tema. Tema `malam` aktif lewat `html[data-theme="malam
 | `emas` (default) | `#E8BF6A` | `#754F10` | `#E6BA61` |
 | `zamrud` | `#77D9B0` | `#12624A` | `#6FD4A9` |
 | `nilam` | `#AEC0FF` | `#33479E` | `#A8BCFF` |
-| `delima` | `#F7A0B0` | `#A12D47` | `#F598A9` |
+| `delima` | `#F7A0B0` | `#96283F` | `#F598A9` |
 
 Teks di atas isi aksen memakai `--color-kv-on-accent #10130F` (tema malam) atau `#FBF6E9` (fajar). Tema Fajar memetakan ulang peran permukaan gelap ke linen hangat: `--color-kv-obsidian #E6DBC5`, `--color-kv-graphite #D9CCB1`, `--color-kv-steel #C6B797`, `--color-kv-line #C2B18F`, `--color-kv-edge #7B705C`, `--color-kv-aluminium #1E2B24`, `--color-kv-fog #4B584E`, `--color-kv-alert #9E2B20`, `--color-kv-veil #12211C`.
 
 Warna yang bekerja: aksen hanya untuk aksi utama, status terbuka, fokus, nilai yang baru terungkap, dan pilihan aktif; alert untuk hapus dan galat; fog untuk metadata. Tidak ada gradient teks.
 
-Material & dekorasi: `.kv-panel` dan `.kv-entry` adalah kertas krem polos (`#F7F0E0`) tanpa garis latar, pola, atau gradien, dengan kilau atas 1 px, border steel, dan bayangan lembut; `.kv-keyline` garis aksen di tepi atas; `.kv-brackets` kurung sudut; `.kv-scrim` tirai gelap untuk overlay. Latar halaman `html`/`body` polos: `#0C1714` di Malam, `#E6DBC5` di Fajar; tidak ada lapisan beludru, garis latar, cahaya sudut, atau gradien.
+Material & dekorasi: `.kv-panel` dan `.kv-entry` adalah kertas krem polos (`#F7F0E0`) tanpa garis latar, pola, atau gradien, dengan kilau atas 1 px, border steel, dan bayangan lembut; `.kv-brackets` kurung sudut; `.kv-scrim` tirai gelap untuk overlay. Tidak ada garis aksen menumpuk di tepi atas panel. Latar halaman `html`/`body` polos: `#0C1714` di Malam, `#E6DBC5` di Fajar; tidak ada lapisan beludru, garis latar, cahaya sudut, atau gradien.
 
 ## 3. Tipografi
 

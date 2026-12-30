@@ -390,7 +390,6 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
           data-testid="panel-pengaturan"
           className="kv-panel kv-brackets relative flex max-h-[calc(100dvh-2rem)] flex-col"
         >
-          <span className="kv-keyline" />
           <div className="flex min-h-0 flex-col gap-5 overflow-y-auto p-5 sm:p-6">
           <div className="flex items-start justify-between gap-3">
             <div className="flex items-start gap-3">

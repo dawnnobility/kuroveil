@@ -83,7 +83,6 @@ export function ConfirmDialog({
           data-testid="dialog-konfirmasi"
           className="kv-panel kv-brackets relative flex flex-col gap-4 p-5 sm:p-6"
         >
-          <span className="kv-keyline" />
           <div className="flex items-start gap-3">
             <span className="kv-icon-badge text-kv-alert" aria-hidden="true">
               <TriangleAlert className="size-5" strokeWidth={1.75} />

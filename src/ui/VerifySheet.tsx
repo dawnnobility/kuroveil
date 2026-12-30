@@ -171,7 +171,6 @@ export function VerifySheet({ entryId, onClose, onVerified }: VerifySheetProps) 
           data-testid="lembar-verifikasi"
           className="kv-panel kv-brackets relative flex flex-col gap-4 p-5 sm:p-6"
         >
-          <span className="kv-keyline" />
           <div className="flex items-start gap-3">
             <span className="kv-icon-badge" aria-hidden="true">
               <ShieldCheck className="size-5" strokeWidth={1.75} />

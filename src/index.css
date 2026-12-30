@@ -213,21 +213,6 @@ html[data-theme="fajar"] {
     box-shadow: inset 0 1px 2px rgb(38 31 22 / 0.08);
   }
 
-  .kv-keyline {
-    position: absolute;
-    top: -1px;
-    left: 20px;
-    width: 72px;
-    height: 3px;
-    border-radius: 0 0 3px 3px;
-    background: linear-gradient(
-      90deg,
-      var(--color-kv-accent-fill),
-      color-mix(in srgb, var(--color-kv-accent-fill) 0%, transparent)
-    );
-    pointer-events: none;
-  }
-
   .kv-brackets::before,
   .kv-brackets::after {
     content: "";

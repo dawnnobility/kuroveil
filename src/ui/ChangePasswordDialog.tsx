@@ -155,7 +155,6 @@ export function ChangePasswordDialog({ onClose }: ChangePasswordDialogProps) {
           data-testid="dialog-ganti-sandi"
           className="kv-panel kv-brackets relative flex max-h-[calc(100dvh-2rem)] flex-col"
         >
-          <span className="kv-keyline" />
           <div className="flex min-h-0 flex-col gap-4 overflow-y-auto p-5 sm:p-6">
           <div className="flex items-start gap-3">
             <span className="kv-icon-badge" aria-hidden="true">

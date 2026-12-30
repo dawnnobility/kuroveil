@@ -78,7 +78,6 @@ export function LockScreen() {
         </div>
 
         <div className="kv-panel kv-brackets relative w-full p-5 sm:p-6 lg:p-7">
-          <span className="kv-keyline" />
           <div className="flex flex-col gap-4">
             {showBiometric && (
               <>
