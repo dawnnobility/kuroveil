@@ -2,7 +2,9 @@ import { useEffect, useId, useRef, useState } from "react";
 import {
   Check,
   CircleAlert,
+  CloudFog,
   Download,
+  Droplet,
   FileText,
   KeyRound,
   Languages,
@@ -19,6 +21,7 @@ import { motion } from "motion/react";
 import { api, normalizeError } from "../lib/api";
 import { useBackButton } from "../lib/backButton";
 import {
+  APP_VERSION,
   BACKGROUND_GRACE_CHOICES_MS,
   IDLE_LOCK_CHOICES_MS,
   PASSPHRASE_WORDS_MAX,
@@ -46,6 +49,7 @@ import { ExportBackupDialog } from "./ExportBackupDialog";
 import { ImportDialog } from "./ImportDialog";
 import { RestoreBackupDialog } from "./RestoreBackupDialog";
 import { VerifyBackupDialog } from "./VerifyBackupDialog";
+import { WaxSeal } from "./ornaments";
 
 const SHEET_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
 
@@ -55,7 +59,9 @@ const THEME_OPTIONS: Array<{
   icon: typeof Moon;
 }> = [
   { id: "malam", preview: "kv-preview-malam", icon: Moon },
+  { id: "tinta", preview: "kv-preview-tinta", icon: Droplet },
   { id: "fajar", preview: "kv-preview-fajar", icon: Sun },
+  { id: "kabut", preview: "kv-preview-kabut", icon: CloudFog },
 ];
 
 const ACCENT_OPTIONS: Array<{
@@ -66,6 +72,10 @@ const ACCENT_OPTIONS: Array<{
   { id: "zamrud", swatch: "bg-kv-swatch-zamrud" },
   { id: "nilam", swatch: "bg-kv-swatch-nilam" },
   { id: "delima", swatch: "bg-kv-swatch-delima" },
+  { id: "kecubung", swatch: "bg-kv-swatch-kecubung" },
+  { id: "pirus", swatch: "bg-kv-swatch-pirus" },
+  { id: "koral", swatch: "bg-kv-swatch-koral" },
+  { id: "perak", swatch: "bg-kv-swatch-perak" },
 ];
 
 const MOTION_IDS: MotionPref[] = ["system", "full", "reduced"];
@@ -1017,6 +1027,20 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
                 <Check aria-hidden="true" className="size-4" />
                 {t.settings.done}
               </button>
+            </div>
+            <div className="flex items-center gap-3 pt-1">
+              <WaxSeal className="size-9 shrink-0 text-kv-amber" />
+              <div className="flex min-w-0 flex-col gap-0.5">
+                <p className="font-mono text-xs font-medium uppercase tracking-[0.12em] text-kv-amber">
+                  {t.ornaments.version(APP_VERSION)}
+                </p>
+                <p
+                  data-testid="footer-suite"
+                  className="text-xs leading-relaxed text-kv-fog"
+                >
+                  {t.ornaments.footerSuite}
+                </p>
+              </div>
             </div>
             <p className="text-xs text-kv-fog">
               {t.settings.storedNote}

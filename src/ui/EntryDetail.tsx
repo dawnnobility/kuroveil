@@ -36,6 +36,7 @@ import { useI18n } from "../lib/useI18n";
 import { useMotionReduced } from "../store/usePrefs";
 import { useVault } from "../store/useVault";
 import { VerifySheet } from "./VerifySheet";
+import { DossierStamp, Fleuron } from "./ornaments";
 
 const COPY_FEEDBACK_MS = 1500;
 const PASSWORD_MASK = "••••••••••••";
@@ -662,9 +663,15 @@ export function EntryDetail({
             {icon}
             {label}
           </h3>
-          <span className="font-mono text-xs uppercase tracking-[0.14em] text-kv-fog">
-            {visible ? t.entryDetail.visible : t.entryDetail.hidden}
-          </span>
+          {visible ? (
+            <DossierStamp testId={`cap-terlihat-${testId}`}>
+              {t.entryDetail.visible}
+            </DossierStamp>
+          ) : (
+            <span className="font-mono text-xs uppercase tracking-[0.14em] text-kv-fog">
+              {t.entryDetail.hidden}
+            </span>
+          )}
         </div>
         {visible ? (
           <output
@@ -757,7 +764,8 @@ export function EntryDetail({
               <ArrowLeft aria-hidden="true" className="size-4" />
               {t.common.back}
             </button>
-            <span className="font-mono text-xs uppercase tracking-[0.18em] text-kv-fog">
+            <span className="flex items-center gap-2 font-mono text-xs uppercase tracking-[0.18em] text-kv-fog">
+              <Fleuron className="hidden h-2.5 w-9 shrink-0 text-kv-amber min-[360px]:block" />
               {t.entryDetail.heading}
             </span>
           </div>

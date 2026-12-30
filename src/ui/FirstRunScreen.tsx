@@ -12,6 +12,7 @@ import { useI18n } from "../lib/useI18n";
 import { useVault } from "../store/useVault";
 import { BrandBar } from "./BrandBar";
 import { SecurityStrip } from "./SecurityStrip";
+import { DossierStamp, Fleuron, WaxSeal } from "./ornaments";
 
 export function FirstRunScreen() {
   const { language, t } = useI18n();
@@ -80,10 +81,28 @@ export function FirstRunScreen() {
           >
             {t.firstRun.hint}
           </p>
+          <div
+            data-testid="segel-buat"
+            className="flex items-center gap-3 lg:hidden"
+          >
+            <WaxSeal className="size-10 shrink-0 text-kv-amber" />
+            <div className="flex min-w-0 flex-col gap-1">
+              <p className="font-mono text-xs font-medium uppercase tracking-[0.16em] text-kv-amber">
+                {t.ornaments.localKey}
+              </p>
+              <p className="font-mono text-xs leading-relaxed text-kv-fog">
+                {t.ornaments.suite}
+              </p>
+            </div>
+          </div>
           <SecurityStrip className="hidden lg:grid lg:max-w-md" />
         </div>
 
-        <div className="kv-panel kv-brackets relative w-full p-5 sm:p-6 lg:p-7">
+        <div className="kv-panel kv-brackets relative flex w-full flex-col gap-4 p-5 sm:p-6 lg:p-7">
+          <div className="flex items-center justify-between gap-3">
+            <Fleuron className="h-3 w-11 shrink-0 text-kv-amber" />
+            <DossierStamp testId="cap-buat">{t.ornaments.localKey}</DossierStamp>
+          </div>
           <form
             onSubmit={(event) => void handleSubmit(event)}
             className="flex flex-col gap-4"

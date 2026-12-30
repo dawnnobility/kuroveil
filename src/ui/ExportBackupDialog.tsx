@@ -9,6 +9,7 @@ import { useI18n } from "../lib/useI18n";
 import { useMotionReduced, usePrefs } from "../store/usePrefs";
 import { useVault } from "../store/useVault";
 import { AttemptError } from "./AttemptError";
+import { DossierStamp, WaxSeal } from "./ornaments";
 
 const SHEET_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
 
@@ -145,6 +146,13 @@ export function ExportBackupDialog({ onClose }: ExportBackupDialogProps) {
                 {t.backup.exportDescription}
               </p>
             </div>
+          </div>
+
+          <div className="flex items-center gap-2.5">
+            <WaxSeal className="size-7 shrink-0 text-kv-amber" />
+            <DossierStamp testId="cap-ekspor">
+              {t.ornaments.encrypted}
+            </DossierStamp>
           </div>
 
           <AttemptError error={error} retryUntil={retryUntil} testId="galat-ekspor-cadangan" />

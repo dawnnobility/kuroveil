@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { useI18n } from "../lib/useI18n";
 import { BrandMark } from "./BrandMark";
+import { Fleuron } from "./ornaments";
 
 /** Lama minimal segel digambar sebelum lapisan splash mulai keluar. */
 export const SPLASH_HOLD_MS = 2000;
@@ -100,6 +101,13 @@ export function LaunchSplash({ ready, reducedMotion }: LaunchSplashProps) {
         </p>
         <p className="font-mono text-xs uppercase tracking-[0.18em] text-kv-fog">
           {t.common.tagline}
+        </p>
+        <Fleuron className="mt-1 h-3 w-12 text-kv-amber" />
+        <p
+          data-testid="splash-suite"
+          className="font-mono text-xs uppercase tracking-[0.12em] text-kv-amber"
+        >
+          {t.ornaments.suite}
         </p>
       </div>
     </div>

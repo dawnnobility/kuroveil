@@ -90,8 +90,12 @@ describe("SettingsPanel", () => {
     expect(dialog).toHaveAttribute("aria-labelledby", heading.id);
     expect(screen.getByTestId("tombol-tutup-pengaturan")).toHaveFocus();
     expect(screen.getByTestId("pilih-tema-malam")).toBeChecked();
+    expect(screen.getByTestId("pilih-tema-tinta")).not.toBeChecked();
     expect(screen.getByTestId("pilih-tema-fajar")).not.toBeChecked();
+    expect(screen.getByTestId("pilih-tema-kabut")).not.toBeChecked();
     expect(screen.getByTestId("pilih-aksen-emas")).toBeChecked();
+    expect(screen.getByTestId("pilih-aksen-kecubung")).not.toBeChecked();
+    expect(screen.getByTestId("pilih-aksen-perak")).not.toBeChecked();
     expect(screen.getByTestId("pilih-gerakan-system")).toBeChecked();
     expect(screen.getByTestId("pilih-bahasa-id")).toBeChecked();
     expect(screen.getByTestId("pilih-bahasa-en")).not.toBeChecked();
@@ -146,6 +150,39 @@ describe("SettingsPanel", () => {
     expect(screen.getByTestId("pilih-gerakan-reduced")).toBeChecked();
     expect(usePrefs.getState().motion).toBe("reduced");
     expect(document.documentElement.dataset.motion).toBe("reduced");
+  });
+
+  it("menyediakan tema Tinta dan Kabut serta empat aksen tambahan", async () => {
+    const user = userEvent.setup();
+    render(<SettingsPanel onClose={vi.fn()} />);
+
+    await user.click(screen.getByTestId("pilih-tema-tinta"));
+    expect(usePrefs.getState().theme).toBe("tinta");
+    expect(document.documentElement.dataset.theme).toBe("tinta");
+    expect(screen.getByText("Biru dawat")).toBeInTheDocument();
+
+    await user.click(screen.getByTestId("pilih-tema-kabut"));
+    expect(usePrefs.getState().theme).toBe("kabut");
+    expect(document.documentElement.dataset.theme).toBe("kabut");
+    expect(screen.getByText("Embun dingin")).toBeInTheDocument();
+
+    for (const [id, label] of [
+      ["kecubung", "Kecubung"],
+      ["pirus", "Pirus"],
+      ["koral", "Koral"],
+      ["perak", "Perak"],
+    ] as const) {
+      await user.click(screen.getByTestId(`pilih-aksen-${id}`));
+      expect(screen.getByTestId(`pilih-aksen-${id}`)).toBeChecked();
+      expect(usePrefs.getState().accent).toBe(id);
+      expect(document.documentElement.dataset.accent).toBe(id);
+      expect(screen.getByText(label)).toBeInTheDocument();
+    }
+
+    expect(screen.getByTestId("footer-suite")).toHaveTextContent(
+      "Argon2id · AES-256-GCM",
+    );
+    expect(screen.getByText("Kuroveil 0.1.0")).toBeInTheDocument();
   });
 
   it("mengubah bawaan generator: panjang, checkbox, mode frasa, dan jumlah kata", async () => {

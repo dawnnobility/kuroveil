@@ -33,6 +33,7 @@ import { EntryForm } from "./EntryForm";
 import { ExportBackupDialog } from "./ExportBackupDialog";
 import { SecurityStrip } from "./SecurityStrip";
 import { VerifySheet } from "./VerifySheet";
+import { DossierStamp, Fleuron } from "./ornaments";
 
 type FormState =
   | { mode: "create" }
@@ -309,6 +310,7 @@ export function VaultScreen() {
             <h1 className="font-display text-[clamp(2.25rem,4.2vw,3rem)] leading-[1.04] text-kv-aluminium">
               {t.vault.title}
             </h1>
+            <Fleuron className="h-3 w-11 text-kv-amber" />
             <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-kv-fog">
               {!entriesLoading && (
                 <span className="inline-flex items-center gap-1.5 font-mono text-xs uppercase tracking-[0.12em] text-kv-fog">
@@ -557,15 +559,20 @@ export function VaultScreen() {
             </div>
           </div>
 
-          <div className="flex items-center justify-between gap-3 border-b border-kv-line pb-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-kv-line pb-2.5">
             <h2 className="font-mono text-xs font-medium uppercase tracking-[0.2em] text-kv-fog">
               {t.vault.listHeading}
             </h2>
-            {!entriesLoading && (
-              <span className="font-mono text-xs tabular-nums text-kv-fog">
-                {String(entries.length).padStart(2, "0")}
-              </span>
-            )}
+            <div className="flex items-center gap-3">
+              <DossierStamp testId="cap-brankas">
+                {t.ornaments.localOnly}
+              </DossierStamp>
+              {!entriesLoading && (
+                <span className="font-mono text-xs tabular-nums text-kv-fog">
+                  {String(entries.length).padStart(2, "0")}
+                </span>
+              )}
+            </div>
           </div>
 
           {entriesLoading && (
@@ -630,6 +637,7 @@ export function VaultScreen() {
                       ? t.vault.emptyFavorite
                       : t.vault.emptyVault}
               </p>
+              <Fleuron className="h-3 w-12 text-kv-amber" />
             </div>
           )}
         </div>

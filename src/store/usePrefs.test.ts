@@ -2,12 +2,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BACKUP_SNOOZE_MS } from "../lib/backupReminder";
 import { PASSWORD_DEFAULTS } from "../lib/types";
 import {
+  ACCENTS,
   applyPrefs,
   defaultPrefs,
   isEntryFilter,
   PREFS_STORAGE_KEY,
   sanitizePrefs,
   sanitizePasswordOptions,
+  THEMES,
   usePrefs,
 } from "./usePrefs";
 
@@ -399,6 +401,38 @@ describe("applyPrefs", () => {
 
     applyPrefs({ theme: "fajar", accent: "emas", motion: "full" });
     expect(meta.getAttribute("content")).toBe("#E6DBC5");
+
+    applyPrefs({ theme: "tinta", accent: "kecubung", motion: "full" });
+    expect(meta.getAttribute("content")).toBe("#0B1220");
+
+    applyPrefs({ theme: "kabut", accent: "perak", motion: "full" });
+    expect(meta.getAttribute("content")).toBe("#D9DFE4");
+  });
+
+  it("menerima dua tema dan empat aksen tambahan", () => {
+    expect(THEMES).toEqual(["malam", "tinta", "fajar", "kabut"]);
+    expect(ACCENTS).toEqual([
+      "emas",
+      "zamrud",
+      "nilam",
+      "delima",
+      "kecubung",
+      "pirus",
+      "koral",
+      "perak",
+    ]);
+
+    const state = usePrefs.getState();
+    state.setTheme("tinta");
+    state.setAccent("kecubung");
+    expect(usePrefs.getState().theme).toBe("tinta");
+    expect(usePrefs.getState().accent).toBe("kecubung");
+    expect(document.documentElement.dataset.theme).toBe("tinta");
+    expect(document.documentElement.dataset.accent).toBe("kecubung");
+
+    applyPrefs({ theme: "kabut", accent: "koral", motion: "full" });
+    expect(document.documentElement.dataset.theme).toBe("kabut");
+    expect(document.documentElement.dataset.accent).toBe("koral");
   });
 
   it("mengikuti perubahan preferensi lewat store", () => {

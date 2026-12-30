@@ -13,6 +13,7 @@ import { AttemptError } from "./AttemptError";
 import { BrandBar } from "./BrandBar";
 import { RestoreBackupDialog } from "./RestoreBackupDialog";
 import { SecurityStrip } from "./SecurityStrip";
+import { DossierStamp, Fleuron, WaxSeal } from "./ornaments";
 
 export function LockScreen() {
   const { t } = useI18n();
@@ -74,11 +75,29 @@ export function LockScreen() {
               ? t.lock.description
               : t.lock.descriptionNoBiometric}
           </p>
+          <div
+            data-testid="segel-kunci"
+            className="flex items-center gap-3 lg:hidden"
+          >
+            <WaxSeal className="size-10 shrink-0 text-kv-amber" />
+            <div className="flex min-w-0 flex-col gap-1">
+              <p className="font-mono text-xs font-medium uppercase tracking-[0.16em] text-kv-amber">
+                {t.ornaments.sealed}
+              </p>
+              <p className="font-mono text-xs leading-relaxed text-kv-fog">
+                {t.ornaments.suite}
+              </p>
+            </div>
+          </div>
           <SecurityStrip className="hidden lg:grid lg:max-w-md" />
         </div>
 
         <div className="kv-panel kv-brackets relative w-full p-5 sm:p-6 lg:p-7">
           <div className="flex flex-col gap-4">
+            <div className="flex items-center justify-between gap-3">
+              <Fleuron className="h-3 w-11 shrink-0 text-kv-amber" />
+              <DossierStamp testId="cap-kunci">{t.ornaments.sealed}</DossierStamp>
+            </div>
             {showBiometric && (
               <>
                 <button

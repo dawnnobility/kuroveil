@@ -34,6 +34,9 @@ describe("LaunchSplash", () => {
     expect(splash).toHaveAttribute("data-docking", "false");
     expect(splash.querySelectorAll(".kv-mark-arc")).toHaveLength(2);
     expect(splash.querySelector(".kv-mark-key")).not.toBeNull();
+    expect(screen.getByTestId("splash-suite")).toHaveTextContent(
+      "Argon2id · AES-256-GCM",
+    );
   });
 
   it("menahan animasi dua kali lebih lama sebelum mulai keluar", () => {

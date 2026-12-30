@@ -30,6 +30,16 @@ const id = {
     data: "Data",
     localOnly: "Lokal di perangkat",
   },
+  ornaments: {
+    sealed: "Tersegel",
+    localKey: "Kunci lokal",
+    localOnly: "100% lokal",
+    localAudit: "Audit lokal",
+    encrypted: "Terenkripsi",
+    suite: "Argon2id · AES-256-GCM · Lokal",
+    footerSuite: "Argon2id · AES-256-GCM · Enkripsi lokal",
+    version: (version: string) => `Kuroveil ${version}`,
+  },
   firstRun: {
     eyebrow: "Langkah pertama",
     titleLead: "Buat kata sandi ",
@@ -281,13 +291,19 @@ const id = {
     storedNote: "Preferensi tersimpan di perangkat ini.",
     themes: {
       malam: { label: "Malam", hint: "Beludru hijau" },
+      tinta: { label: "Tinta", hint: "Biru dawat" },
       fajar: { label: "Fajar", hint: "Linen hangat" },
+      kabut: { label: "Kabut", hint: "Embun dingin" },
     },
     accents: {
       emas: "Emas",
       zamrud: "Zamrud",
       nilam: "Nilam",
       delima: "Delima",
+      kecubung: "Kecubung",
+      pirus: "Pirus",
+      koral: "Koral",
+      perak: "Perak",
     },
     motions: {
       system: { label: "Ikuti sistem", hint: "Pakai setelan perangkat" },
@@ -484,6 +500,16 @@ const en: Messages = {
     encryption: "Encryption",
     data: "Data",
     localOnly: "On this device",
+  },
+  ornaments: {
+    sealed: "Sealed",
+    localKey: "Local key",
+    localOnly: "100% local",
+    localAudit: "Local audit",
+    encrypted: "Encrypted",
+    suite: "Argon2id · AES-256-GCM · Local",
+    footerSuite: "Argon2id · AES-256-GCM · Local encryption",
+    version: (version: string) => `Kuroveil ${version}`,
   },
   firstRun: {
     eyebrow: "First step",
@@ -740,13 +766,19 @@ const en: Messages = {
     storedNote: "Preferences are stored on this device.",
     themes: {
       malam: { label: "Night", hint: "Velvet green" },
+      tinta: { label: "Ink", hint: "Deep ink blue" },
       fajar: { label: "Dawn", hint: "Warm linen" },
+      kabut: { label: "Mist", hint: "Cool mist" },
     },
     accents: {
       emas: "Gold",
       zamrud: "Emerald",
       nilam: "Indigo",
       delima: "Ruby",
+      kecubung: "Amethyst",
+      pirus: "Turquoise",
+      koral: "Coral",
+      perak: "Silver",
     },
     motions: {
       system: { label: "Follow system", hint: "Use device setting" },

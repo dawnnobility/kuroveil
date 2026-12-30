@@ -17,10 +17,19 @@ import {
   type PasswordOptions,
 } from "../lib/types";
 
-export const THEMES = ["malam", "fajar"] as const;
+export const THEMES = ["malam", "tinta", "fajar", "kabut"] as const;
 export type ThemePref = (typeof THEMES)[number];
 
-export const ACCENTS = ["emas", "zamrud", "nilam", "delima"] as const;
+export const ACCENTS = [
+  "emas",
+  "zamrud",
+  "nilam",
+  "delima",
+  "kecubung",
+  "pirus",
+  "koral",
+  "perak",
+] as const;
 export type AccentPref = (typeof ACCENTS)[number];
 
 export const MOTIONS = ["system", "full", "reduced"] as const;
@@ -71,7 +80,9 @@ const DEFAULT_WORDS = 6;
 
 const THEME_COLORS: Record<ThemePref, string> = {
   malam: "#0C1714",
+  tinta: "#0B1220",
   fajar: "#E6DBC5",
+  kabut: "#D9DFE4",
 };
 
 function pick<T extends string>(

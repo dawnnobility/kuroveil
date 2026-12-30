@@ -27,8 +27,8 @@
 
 /*
  * Selubung Malam — sistem visual Kuroveil.
- * Beludru hijau gelap sebagai tanah, kertas krem polos sebagai lembar
- * rahasia, dan aksen permata yang bisa dipilih pemilik brankas.
+ * Empat tema (Malam, Tinta, Fajar, Kabut), kertas krem polos sebagai lembar
+ * rahasia, dan delapan aksen permata yang bisa dipilih pemilik brankas.
  */
 @theme static {
   --font-display: "Fraunces Variable", Georgia, "Times New Roman", serif;
@@ -71,6 +71,10 @@
   --color-kv-swatch-zamrud: #6fd4a9;
   --color-kv-swatch-nilam: #a8bcff;
   --color-kv-swatch-delima: #f598a9;
+  --color-kv-swatch-kecubung: #c9a8ff;
+  --color-kv-swatch-pirus: #6fd6dc;
+  --color-kv-swatch-koral: #ffb08c;
+  --color-kv-swatch-perak: #d8dfe6;
 
   --color-kv-veil: #040a08;
 
@@ -104,6 +108,60 @@ html[data-accent="delima"] {
   --color-kv-accent-fill-hover: #dd7d90;
 }
 
+html[data-accent="kecubung"] {
+  --color-kv-amber: #c9a8ff;
+  --color-kv-ember: #ac8ae8;
+  --color-kv-amber-paper: #5b2e91;
+  --color-kv-ember-paper: #48216f;
+  --color-kv-accent-fill: #c9a8ff;
+  --color-kv-accent-fill-hover: #ac8ae8;
+}
+
+html[data-accent="pirus"] {
+  --color-kv-amber: #6fd6dc;
+  --color-kv-ember: #4ebdc4;
+  --color-kv-amber-paper: #0e5c66;
+  --color-kv-ember-paper: #0a4650;
+  --color-kv-accent-fill: #6fd6dc;
+  --color-kv-accent-fill-hover: #4ebdc4;
+}
+
+html[data-accent="koral"] {
+  --color-kv-amber: #ffb08c;
+  --color-kv-ember: #ee9a72;
+  --color-kv-amber-paper: #8e3410;
+  --color-kv-ember-paper: #6f2709;
+  --color-kv-accent-fill: #ffb08c;
+  --color-kv-accent-fill-hover: #ee9a72;
+}
+
+html[data-accent="perak"] {
+  --color-kv-amber: #d8dfe6;
+  --color-kv-ember: #bac5cf;
+  --color-kv-amber-paper: #3f4c58;
+  --color-kv-ember-paper: #2f3a44;
+  --color-kv-accent-fill: #d8dfe6;
+  --color-kv-accent-fill-hover: #bac5cf;
+}
+
+/* Tinta: biru dawat dalam, kertas tetap krem, aksen menyala di atas gelap. */
+html[data-theme="tinta"] {
+  color-scheme: dark;
+  --color-kv-obsidian: #0b1220;
+  --color-kv-graphite: #111a2b;
+  --color-kv-steel: #1d2a40;
+  --color-kv-line: #223149;
+  --color-kv-edge: #7e93bc;
+  --color-kv-aluminium: #f1ecdf;
+  --color-kv-fog: #b4bdd4;
+  --color-kv-alert: #f59b8b;
+  --color-kv-field-bg: #08101b;
+  --color-kv-field-ink: #f1ecdf;
+  --color-kv-field-border: #7e93bc;
+  --color-kv-field-placeholder: #b4bdd4;
+  --color-kv-veil: #03070f;
+}
+
 /* Fajar: linen hangat di tanah, kertas tetap terang, aksen menjadi tinta tua. */
 html[data-theme="fajar"] {
   color-scheme: light;
@@ -127,8 +185,31 @@ html[data-theme="fajar"] {
   --color-kv-veil: #12211c;
 }
 
+/* Kabut: kabut dingin yang terang, aksen turun menjadi tinta tua. */
+html[data-theme="kabut"] {
+  color-scheme: light;
+  --color-kv-obsidian: #d9dfe4;
+  --color-kv-graphite: #cdd6dd;
+  --color-kv-steel: #b6c3cd;
+  --color-kv-line: #b2bfc9;
+  --color-kv-edge: #5f7280;
+  --color-kv-aluminium: #17232b;
+  --color-kv-fog: #3f5361;
+  --color-kv-amber: var(--color-kv-amber-paper);
+  --color-kv-ember: var(--color-kv-ember-paper);
+  --color-kv-alert: var(--color-kv-alert-paper);
+  --color-kv-accent-fill: var(--color-kv-amber-paper);
+  --color-kv-accent-fill-hover: var(--color-kv-ember-paper);
+  --color-kv-on-accent: #fbf6e9;
+  --color-kv-field-bg: #f2f6f8;
+  --color-kv-field-ink: #17232b;
+  --color-kv-field-border: #66798a;
+  --color-kv-field-placeholder: #4f6270;
+  --color-kv-veil: #0e1a22;
+}
+
 /*
- * Permukaan kertas selalu terang di kedua tema. Variabel lokal ini membuat
+ * Permukaan kertas selalu terang di keempat tema. Variabel lokal ini membuat
  * util seperti text-kv-aluminium, bg-kv-obsidian, dan text-kv-amber otomatis
  * membaca tinta gelap saat berada di atas kertas.
  */
@@ -588,8 +669,36 @@ html[data-theme="fajar"] {
     background-color: #0c1714;
   }
 
+  .kv-preview-tinta {
+    background-color: #0b1220;
+  }
+
   .kv-preview-fajar {
     background-color: #e6dbc5;
+  }
+
+  .kv-preview-kabut {
+    background-color: #d9dfe4;
+  }
+
+  /* Cap kertas: bingkai ganda miring, teks kecil mono, warna mengikuti aksen. */
+  .kv-stamp {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    border: 2px solid currentColor;
+    border-radius: 3px;
+    outline: 1px solid currentColor;
+    outline-offset: -4px;
+    padding: 0.1875rem 0.5rem;
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+    line-height: 1rem;
+    font-weight: 500;
+    letter-spacing: 0.13em;
+    text-transform: uppercase;
+    white-space: nowrap;
+    transform: rotate(-2deg);
   }
 
   .kv-scrim {

@@ -15,6 +15,7 @@ import type { HealthIssue, HealthReport } from "../lib/types";
 import { useI18n } from "../lib/useI18n";
 import { useMotionReduced } from "../store/usePrefs";
 import { useVault } from "../store/useVault";
+import { DossierStamp } from "./ornaments";
 
 const SHEET_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
 
@@ -217,12 +218,17 @@ export function HealthCheckDialog({
 
           {report !== null && !loading && (
             <>
-              <p
-                data-testid="ringkasan-periksa"
-                className="font-mono text-xs uppercase tracking-[0.14em] text-kv-fog"
-              >
-                {t.health.total(report.total)}
-              </p>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p
+                  data-testid="ringkasan-periksa"
+                  className="font-mono text-xs uppercase tracking-[0.14em] text-kv-fog"
+                >
+                  {t.health.total(report.total)}
+                </p>
+                <DossierStamp testId="cap-periksa">
+                  {t.ornaments.localAudit}
+                </DossierStamp>
+              </div>
               <p
                 data-testid="catatan-periksa"
                 className="text-xs leading-relaxed text-kv-fog"
