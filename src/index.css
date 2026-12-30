@@ -592,6 +592,14 @@ html[data-theme="kabut"] {
       kv-lock-refill 420ms var(--ease-kv) both;
   }
 
+  .kv-lock-head {
+    transform-box: view-box;
+    transform-origin: 22px 22px;
+    animation:
+      kv-lock-orbit var(--kv-lock-ms, 120s) linear both,
+      kv-lock-head-pulse 1.6s ease-in-out infinite;
+  }
+
   /* Roda kombinasi di belakang judul Brankas. */
   .kv-dial-outer,
   .kv-dial-inner {
@@ -609,15 +617,15 @@ html[data-theme="kabut"] {
 
   /* Fleuron bernapas dari tengah ke tepi. */
   .kv-fl-part {
-    animation: kv-fleuron-breathe 5s ease-in-out infinite both;
+    animation: kv-fleuron-breathe 4s ease-in-out infinite both;
   }
 
   .kv-fl-mid {
-    animation-delay: 0.22s;
+    animation-delay: 0.2s;
   }
 
   .kv-fl-edge {
-    animation-delay: 0.44s;
+    animation-delay: 0.4s;
   }
 
   .kv-entry {
@@ -864,14 +872,14 @@ html[data-theme="kabut"] {
   }
 
   .kv-mark-sheen {
-    stroke-dasharray: 16 120;
+    stroke-dasharray: 24 130;
     stroke-dashoffset: 0;
     opacity: 0;
-    animation: kv-mark-sheen 8s linear infinite;
+    animation: kv-mark-sheen 5s linear infinite;
   }
 
   .kv-mark-sheen-b {
-    animation-delay: 1.15s;
+    animation-delay: 0.6s;
   }
 
   .kv-mark-key {
@@ -976,17 +984,36 @@ html[data-theme="kabut"] {
     stroke-dashoffset: 0;
     opacity: 0;
   }
-  3% {
-    opacity: 0.95;
+  2% {
+    opacity: 1;
   }
-  11% {
-    stroke-dashoffset: -92;
-    opacity: 0.95;
+  13% {
+    stroke-dashoffset: -100;
+    opacity: 1;
   }
-  13%,
+  16%,
   100% {
-    stroke-dashoffset: -108;
+    stroke-dashoffset: -124;
     opacity: 0;
+  }
+}
+
+@keyframes kv-lock-orbit {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(-360deg);
+  }
+}
+
+@keyframes kv-lock-head-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.3;
   }
 }
 
@@ -1017,12 +1044,12 @@ html[data-theme="kabut"] {
 @keyframes kv-fleuron-breathe {
   0%,
   100% {
-    opacity: 0.35;
+    opacity: 0.22;
   }
-  12% {
+  14% {
     opacity: 1;
   }
-  32% {
+  40% {
     opacity: 0.5;
   }
 }
@@ -1048,6 +1075,11 @@ html[data-motion="reduced"] .kv-lock-ring {
   animation: none !important;
   stroke-dashoffset: 0 !important;
   opacity: 0.95 !important;
+}
+
+html[data-motion="reduced"] .kv-lock-head {
+  animation: none !important;
+  opacity: 0 !important;
 }
 
 html[data-motion="reduced"] .kv-dial-outer,

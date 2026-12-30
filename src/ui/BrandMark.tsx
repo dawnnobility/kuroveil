@@ -58,7 +58,7 @@ export function BrandMark({
             d="M32 10.5c-8.6 5.2-13.2 13.8-13.2 24.4 0 8.1 3 15.1 8.6 20.1"
             fill="none"
             stroke="#FFF6DF"
-            strokeWidth="2.5"
+            strokeWidth="2.8"
             strokeLinecap="round"
             pathLength={100}
             className="kv-mark-sheen kv-mark-sheen-a"
@@ -67,7 +67,7 @@ export function BrandMark({
             d="M32 10.5c8.6 5.2 13.2 13.8 13.2 24.4 0 8.1-3 15.1-8.6 20.1"
             fill="none"
             stroke="#FFF6DF"
-            strokeWidth="2.5"
+            strokeWidth="2.8"
             strokeLinecap="round"
             pathLength={100}
             className="kv-mark-sheen kv-mark-sheen-b"

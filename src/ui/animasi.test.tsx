@@ -46,8 +46,12 @@ describe("gerak tetap Kuroveil", () => {
       <AutoLockRing idleLockMs={60_000} lastActivityAt={1_000} />,
     );
     const first = screen.getByTestId("kuras-kunci");
+    const firstHead = screen.getByTestId("titik-kunci");
     expect(first).toHaveClass("kv-lock-ring");
-    expect(first.style.getPropertyValue("--kv-lock-ms")).toBe("60000ms");
+    expect(firstHead).toHaveClass("kv-lock-head");
+    expect(
+      screen.getByTestId("cincin-kunci").style.getPropertyValue("--kv-lock-ms"),
+    ).toBe("60000ms");
     expect(screen.getByTestId("cincin-kunci")).toHaveAttribute(
       "aria-hidden",
       "true",
@@ -56,6 +60,7 @@ describe("gerak tetap Kuroveil", () => {
     rerender(<AutoLockRing idleLockMs={60_000} lastActivityAt={2_000} />);
 
     expect(screen.getByTestId("kuras-kunci")).not.toBe(first);
+    expect(screen.getByTestId("titik-kunci")).not.toBe(firstHead);
   });
 
   it("BrandBar memasang cincin hanya saat terbuka dan setelan sudah terbaca", () => {

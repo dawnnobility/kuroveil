@@ -6,8 +6,9 @@ export interface AutoLockRingProps {
 }
 
 /**
- * Cincin kunci otomatis di keliling segel BrandBar. Menguras sejak aktivitas
- * terakhir; backend tetap yang memutuskan kapan brankas benar-benar terkunci.
+ * Cincin kunci otomatis di keliling segel BrandBar. Busur dan titik aksennya
+ * menguras sejak aktivitas terakhir; backend tetap yang memutuskan kapan
+ * brankas benar-benar terkunci.
  */
 export function AutoLockRing({ idleLockMs, lastActivityAt }: AutoLockRingProps) {
   const style = { "--kv-lock-ms": `${idleLockMs}ms` } as CSSProperties;
@@ -17,6 +18,7 @@ export function AutoLockRing({ idleLockMs, lastActivityAt }: AutoLockRingProps) 
       aria-hidden="true"
       focusable="false"
       data-testid="cincin-kunci"
+      style={style}
       className="pointer-events-none absolute -inset-1.5 text-kv-amber"
     >
       <circle
@@ -28,21 +30,29 @@ export function AutoLockRing({ idleLockMs, lastActivityAt }: AutoLockRingProps) 
         strokeOpacity="0.22"
         strokeWidth="1"
       />
-      <circle
-        key={`${lastActivityAt}-${idleLockMs}`}
-        data-testid="kuras-kunci"
-        cx="22"
-        cy="22"
-        r="20.5"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.5"
-        strokeLinecap="round"
-        pathLength={100}
-        transform="rotate(-90 22 22)"
-        className="kv-lock-ring"
-        style={style}
-      />
+      <g key={`${lastActivityAt}-${idleLockMs}`}>
+        <circle
+          data-testid="kuras-kunci"
+          cx="22"
+          cy="22"
+          r="20.5"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          pathLength={100}
+          transform="rotate(-90 22 22)"
+          className="kv-lock-ring"
+        />
+        <circle
+          data-testid="titik-kunci"
+          cx="22"
+          cy="1.8"
+          r="1.7"
+          fill="currentColor"
+          className="kv-lock-head"
+        />
+      </g>
     </svg>
   );
 }
