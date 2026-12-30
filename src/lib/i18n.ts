@@ -33,7 +33,6 @@ const id = {
   ornaments: {
     sealed: "Tersegel",
     localKey: "Kunci lokal",
-    localOnly: "100% lokal",
     localAudit: "Audit lokal",
     encrypted: "Terenkripsi",
     suite: "Argon2id · AES-256-GCM · Lokal",
@@ -504,7 +503,6 @@ const en: Messages = {
   ornaments: {
     sealed: "Sealed",
     localKey: "Local key",
-    localOnly: "100% local",
     localAudit: "Local audit",
     encrypted: "Encrypted",
     suite: "Argon2id · AES-256-GCM · Local",
