@@ -263,27 +263,6 @@ impl Session {
         Ok(SecretString::from(secret))
     }
 
-    pub fn secret_for_copy(
-        &mut self,
-        id: &str,
-        field: SecretField,
-        now_ms: u64,
-    ) -> Result<SecretString, VaultError> {
-        self.reveal_secret(id, field, now_ms)
-    }
-
-    pub fn reveal_password(
-        &mut self,
-        id: &str,
-        now_ms: u64,
-    ) -> Result<SecretString, VaultError> {
-        self.reveal_secret(id, SecretField::Password, now_ms)
-    }
-
-    pub fn reveal_notes(&mut self, id: &str, now_ms: u64) -> Result<SecretString, VaultError> {
-        self.reveal_secret(id, SecretField::Notes, now_ms)
-    }
-
     pub fn password_history(
         &mut self,
         id: &str,
@@ -344,14 +323,6 @@ impl Session {
             .ok_or(VaultError::EntryNotFound)?;
         self.touch_activity(now_ms);
         Ok(url)
-    }
-
-    pub fn password_for_copy(
-        &mut self,
-        id: &str,
-        now_ms: u64,
-    ) -> Result<SecretString, VaultError> {
-        self.secret_for_copy(id, SecretField::Password, now_ms)
     }
 
     pub fn reveal_totp(&mut self, id: &str, now_ms: u64) -> Result<(String, u32), VaultError> {
@@ -932,17 +903,17 @@ mod tests {
             Err(VaultError::Locked)
         );
         assert!(matches!(
-            session.reveal_password("a", 0),
+            session.reveal_secret("a", SecretField::Password, 0),
             Err(VaultError::Locked)
         ));
         assert!(matches!(
-            session.reveal_notes("a", 0),
+            session.reveal_secret("a", SecretField::Notes, 0),
             Err(VaultError::Locked)
         ));
         assert_eq!(session.username("a", 0), Err(VaultError::Locked));
         assert_eq!(session.url("a", 0), Err(VaultError::Locked));
         assert!(matches!(
-            session.password_for_copy("a", 0),
+            session.reveal_secret("a", SecretField::Password, 0),
             Err(VaultError::Locked)
         ));
         assert_eq!(
@@ -1019,7 +990,7 @@ mod tests {
         assert_eq!(session.url("a", 1_000).unwrap(), "https://bank.contoh.id");
         assert_eq!(session.url("tidak-ada", 1_000), Err(VaultError::EntryNotFound));
         assert!(matches!(
-            session.reveal_password("a", 1_000),
+            session.reveal_secret("a", SecretField::Password, 1_000),
             Err(VaultError::VerificationRequired)
         ));
     }
@@ -1095,31 +1066,31 @@ mod tests {
         session.grant_secret("a", 1_000).unwrap();
 
         assert_eq!(
-            session.reveal_password("a", 30_000).unwrap().expose_secret(),
+            session.reveal_secret("a", SecretField::Password, 30_000).unwrap().expose_secret(),
             "sandi-bank"
         );
         assert_eq!(
-            session.reveal_notes("a", 30_000).unwrap().expose_secret(),
+            session.reveal_secret("a", SecretField::Notes, 30_000).unwrap().expose_secret(),
             "catatan-bank"
         );
         assert_eq!(
-            session.password_for_copy("a", 30_000).unwrap().expose_secret(),
+            session.reveal_secret("a", SecretField::Password, 30_000).unwrap().expose_secret(),
             "sandi-bank"
         );
         assert_eq!(
-            session.reveal_password("a", 60_999).unwrap().expose_secret(),
+            session.reveal_secret("a", SecretField::Password, 60_999).unwrap().expose_secret(),
             "sandi-bank"
         );
         assert!(matches!(
-            session.reveal_password("a", 61_000),
+            session.reveal_secret("a", SecretField::Password, 61_000),
             Err(VaultError::VerificationRequired)
         ));
         assert!(matches!(
-            session.reveal_notes("a", 61_000),
+            session.reveal_secret("a", SecretField::Notes, 61_000),
             Err(VaultError::VerificationRequired)
         ));
         assert!(matches!(
-            session.password_for_copy("a", 61_000),
+            session.reveal_secret("a", SecretField::Password, 61_000),
             Err(VaultError::VerificationRequired)
         ));
         assert_eq!(session.username("a", 61_000).unwrap(), "budi");
@@ -1130,15 +1101,15 @@ mod tests {
         let mut session = unlocked_session(0);
         session.grant_secret("b", 0).unwrap();
         assert!(matches!(
-            session.reveal_password("a", 1_000),
+            session.reveal_secret("a", SecretField::Password, 1_000),
             Err(VaultError::VerificationRequired)
         ));
         assert_eq!(
-            session.reveal_password("b", 1_000).unwrap().expose_secret(),
+            session.reveal_secret("b", SecretField::Password, 1_000).unwrap().expose_secret(),
             "sandi-surel"
         );
         assert_eq!(
-            session.reveal_notes("b", 1_000).unwrap().expose_secret(),
+            session.reveal_secret("b", SecretField::Notes, 1_000).unwrap().expose_secret(),
             ""
         );
         assert_eq!(
@@ -1146,25 +1117,25 @@ mod tests {
             Err(VaultError::EntryNotFound)
         );
         assert!(matches!(
-            session.reveal_password("a", 2_000),
+            session.reveal_secret("a", SecretField::Password, 2_000),
             Err(VaultError::VerificationRequired)
         ));
     }
 
     #[test]
-    fn username_tanpa_izin_dan_password_for_copy_butuh_izin() {
+    fn username_tanpa_izin_dan_salin_rahasia_butuh_izin() {
         let mut session = unlocked_session(0);
         assert_eq!(session.username("a", 1_000).unwrap(), "budi");
         assert!(matches!(
-            session.password_for_copy("a", 1_000),
+            session.reveal_secret("a", SecretField::Password, 1_000),
             Err(VaultError::VerificationRequired)
         ));
         assert!(matches!(
-            session.reveal_password("a", 1_000),
+            session.reveal_secret("a", SecretField::Password, 1_000),
             Err(VaultError::VerificationRequired)
         ));
         assert!(matches!(
-            session.reveal_notes("a", 1_000),
+            session.reveal_secret("a", SecretField::Notes, 1_000),
             Err(VaultError::VerificationRequired)
         ));
         assert_eq!(
@@ -1178,7 +1149,7 @@ mod tests {
 
         session.grant_secret("a", 1_000).unwrap();
         assert_eq!(
-            session.password_for_copy("a", 2_000).unwrap().expose_secret(),
+            session.reveal_secret("a", SecretField::Password, 2_000).unwrap().expose_secret(),
             "sandi-bank"
         );
     }
@@ -1187,19 +1158,19 @@ mod tests {
     fn reveal_entri_tak_ada_mengembalikan_entry_not_found() {
         let mut session = unlocked_session(0);
         assert!(matches!(
-            session.reveal_password("tidak-ada", 1_000),
+            session.reveal_secret("tidak-ada", SecretField::Password, 1_000),
             Err(VaultError::EntryNotFound)
         ));
         assert!(matches!(
-            session.reveal_notes("tidak-ada", 1_000),
+            session.reveal_secret("tidak-ada", SecretField::Notes, 1_000),
             Err(VaultError::EntryNotFound)
         ));
         assert!(matches!(
-            session.password_for_copy("tidak-ada", 1_000),
+            session.reveal_secret("tidak-ada", SecretField::Password, 1_000),
             Err(VaultError::EntryNotFound)
         ));
         assert!(matches!(
-            session.reveal_password("a", 1_000),
+            session.reveal_secret("a", SecretField::Password, 1_000),
             Err(VaultError::VerificationRequired)
         ));
     }
@@ -1216,7 +1187,7 @@ mod tests {
             Err(VaultError::InvalidCredentials)
         );
         assert!(matches!(
-            session.reveal_password("a", 2_000),
+            session.reveal_secret("a", SecretField::Password, 2_000),
             Err(VaultError::VerificationRequired)
         ));
         // Kegagalan tidak menggeser aktivitas terakhir.
@@ -1235,7 +1206,7 @@ mod tests {
             Err(VaultError::EntryNotFound)
         );
         assert!(matches!(
-            session.reveal_password("a", 2_000),
+            session.reveal_secret("a", SecretField::Password, 2_000),
             Err(VaultError::VerificationRequired)
         ));
 
@@ -1243,11 +1214,11 @@ mod tests {
             .verify_master_password_and_grant("a", MASTER, 3_000)
             .unwrap();
         assert_eq!(
-            session.reveal_password("a", 62_999).unwrap().expose_secret(),
+            session.reveal_secret("a", SecretField::Password, 62_999).unwrap().expose_secret(),
             "sandi-bank"
         );
         assert!(matches!(
-            session.reveal_password("a", 63_000),
+            session.reveal_secret("a", SecretField::Password, 63_000),
             Err(VaultError::VerificationRequired)
         ));
     }
@@ -1299,14 +1270,14 @@ mod tests {
         session.grant_secret("a", 1_000).unwrap();
         assert_eq!(session.on_background(10_000), None);
         assert!(matches!(
-            session.reveal_password("a", 20_000),
+            session.reveal_secret("a", SecretField::Password, 20_000),
             Err(VaultError::VerificationRequired)
         ));
         assert_eq!(session.enforce_lock(39_999), None);
         assert_eq!(session.on_foreground(39_999), None);
         assert!(session.is_unlocked());
         assert!(matches!(
-            session.reveal_password("a", 39_999),
+            session.reveal_secret("a", SecretField::Password, 39_999),
             Err(VaultError::VerificationRequired)
         ));
     }
@@ -1478,7 +1449,7 @@ mod tests {
         session.unlock(&envelope, MASTER, 20_000).unwrap();
         assert!(session.is_unlocked());
         assert!(matches!(
-            session.reveal_password("a", 20_001),
+            session.reveal_secret("a", SecretField::Password, 20_001),
             Err(VaultError::VerificationRequired)
         ));
         assert_eq!(session.enforce_lock(49_999), None);
@@ -1842,41 +1813,41 @@ mod tests {
     }
 
     #[test]
-    fn secret_for_copy_mengikuti_aturan_field_dan_izin() {
+    fn salin_rahasia_mengikuti_aturan_field_dan_izin() {
         let mut session = session_dengan(semua_jenis(), 0);
         assert!(matches!(
-            session.secret_for_copy("login", SecretField::Password, 1),
+            session.reveal_secret("login", SecretField::Password, 1),
             Err(VaultError::VerificationRequired)
         ));
         assert!(matches!(
-            session.secret_for_copy("tidak-ada", SecretField::Password, 1),
+            session.reveal_secret("tidak-ada", SecretField::Password, 1),
             Err(VaultError::EntryNotFound)
         ));
         session.grant_secret("card", 1).unwrap();
         assert_eq!(
             session
-                .secret_for_copy("card", SecretField::CardNumber, 2)
+                .reveal_secret("card", SecretField::CardNumber, 2)
                 .unwrap()
                 .expose_secret(),
             "4111111111111111"
         );
         assert_eq!(
             session
-                .secret_for_copy("card", SecretField::CardSecurityCode, 2)
+                .reveal_secret("card", SecretField::CardSecurityCode, 2)
                 .unwrap()
                 .expose_secret(),
             "123"
         );
         assert_eq!(
             session
-                .secret_for_copy("card", SecretField::Password, 2)
+                .reveal_secret("card", SecretField::Password, 2)
                 .unwrap_err(),
             VaultError::InvalidEntry(RAHASIA_TIDAK_TERSEDIA.to_string())
         );
         session.grant_secret("login", 2).unwrap();
         assert_eq!(
             session
-                .secret_for_copy("login", SecretField::Password, 3)
+                .reveal_secret("login", SecretField::Password, 3)
                 .unwrap()
                 .expose_secret(),
             "sandi-login"
@@ -1884,7 +1855,7 @@ mod tests {
         session.grant_secret("note", 3).unwrap();
         assert_eq!(
             session
-                .secret_for_copy("note", SecretField::Notes, 4)
+                .reveal_secret("note", SecretField::Notes, 4)
                 .unwrap()
                 .expose_secret(),
             "isi catatan rahasia"
@@ -1925,7 +1896,7 @@ mod tests {
             Err(VaultError::VerificationRequired)
         ));
         assert!(matches!(
-            session.secret_for_copy("card", SecretField::CardNumber, 1_000),
+            session.reveal_secret("card", SecretField::CardNumber, 1_000),
             Err(VaultError::VerificationRequired)
         ));
         assert_eq!(session.enforce_lock(119_999), None);
@@ -1948,7 +1919,7 @@ mod tests {
         session.grant_secret("card", 2_000).unwrap();
         assert_eq!(
             session
-                .secret_for_copy("card", SecretField::CardHolder, 50_000)
+                .reveal_secret("card", SecretField::CardHolder, 50_000)
                 .unwrap()
                 .expose_secret(),
             "Budi Santoso"
@@ -1973,7 +1944,7 @@ mod tests {
                 VaultError::EntryNotFound
             );
             assert_eq!(
-                session.secret_for_copy("tidak-ada", field, 1).unwrap_err(),
+                session.reveal_secret("tidak-ada", field, 1).unwrap_err(),
                 VaultError::EntryNotFound
             );
         }
@@ -2249,7 +2220,7 @@ mod tests {
             Err(VaultError::Locked)
         ));
         assert!(matches!(
-            session.secret_for_copy("a", SecretField::Notes, 0),
+            session.reveal_secret("a", SecretField::Notes, 0),
             Err(VaultError::Locked)
         ));
         assert_eq!(session.password_history("a", 0), Err(VaultError::Locked));

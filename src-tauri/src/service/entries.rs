@@ -25,7 +25,7 @@ impl VaultService {
         let mut session = self.lock_session();
         self.enforce(&mut session, now);
         let secret = session
-            .secret_for_copy(entry_id, field, now)
+            .reveal_secret(entry_id, field, now)
             .map_err(CommandError::from_vault)?;
         self.write_clipboard(secret.expose_secret())?;
         session.note_clipboard_write(now);
