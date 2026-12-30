@@ -334,10 +334,11 @@ export function createWebApi(
       ) {
         throw new ApiError("SITE_OPEN_FAILED", "Tidak bisa membuka situs.");
       }
-      const opened = window.open(url, "_blank", "noopener,noreferrer");
+      const opened = window.open(url, "_blank");
       if (opened === null) {
         throw new ApiError("SITE_OPEN_FAILED", "Tidak bisa membuka situs.");
       }
+      opened.opener = null;
     },
     copyUrl: (entryId) => copyPrepared("entry_copy_url", { entryId }),
     saveEntry: (input) => call("entry_save", { input }),

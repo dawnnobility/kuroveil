@@ -682,11 +682,12 @@ describe("createWebApi", () => {
     });
   });
 
-  it("openSite membuka URL di tab baru dan gagal dengan SITE_OPEN_FAILED bila ditolak", async () => {
+  it("openSite membuka URL di tab baru, memutus opener, dan gagal dengan SITE_OPEN_FAILED bila ditolak", async () => {
     const { client, request } = makeClient({
       entry_open_site: () => "https://bank.contoh.id",
     });
-    const open = vi.spyOn(window, "open").mockReturnValue({} as Window);
+    const newTab = { opener: {} as Window } as Window;
+    const open = vi.spyOn(window, "open").mockReturnValue(newTab);
     const { clipboard } = makeClipboard();
     const api = createWebApi(client, clipboard, async () => null);
 
@@ -694,11 +695,8 @@ describe("createWebApi", () => {
     expect(request).toHaveBeenCalledWith("entry_open_site", {
       entryId: "entri-1",
     });
-    expect(open).toHaveBeenCalledWith(
-      "https://bank.contoh.id",
-      "_blank",
-      "noopener,noreferrer",
-    );
+    expect(open).toHaveBeenCalledWith("https://bank.contoh.id", "_blank");
+    expect(newTab.opener).toBeNull();
 
     open.mockReturnValueOnce(null);
     const error = await captureUncaught(api.openSite("entri-1"));
