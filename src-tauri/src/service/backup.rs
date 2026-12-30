@@ -22,7 +22,7 @@ impl VaultService {
         master_password: &str,
         mode: RestoreMode,
     ) -> Result<RestoreOutcome, CommandError> {
-        self.with_host(|engine, host| {
+        let outcome = self.with_host(|engine, host| {
             let prepared = engine.restore_backup(backup_json, master_password, mode, host)?;
             let outcome = match mode {
                 RestoreMode::Replace => self.save_engine_write(
@@ -30,25 +30,20 @@ impl VaultService {
                     prepared,
                     SaveTarget::Everywhere,
                     host.throttle,
-                    || {
-                        remove_biometric(&self.dir);
-                        self.autofill.cancel_active();
-                    },
+                    || remove_biometric(&self.dir),
                 )?,
-                RestoreMode::Merge => {
-                    let outcome = self.save_engine_write(
-                        engine,
-                        prepared,
-                        SaveTarget::Primary,
-                        host.throttle,
-                        || {},
-                    )?;
-                    self.autofill.cancel_active();
-                    outcome
-                }
+                RestoreMode::Merge => self.save_engine_write(
+                    engine,
+                    prepared,
+                    SaveTarget::Primary,
+                    host.throttle,
+                    || {},
+                )?,
             };
             Ok(self.restore_outcome(outcome))
-        })
+        })?;
+        self.autofill.cancel_active();
+        Ok(outcome)
     }
 
     fn restore_outcome(&self, outcome: EngineRestoreOutcome) -> RestoreOutcome {

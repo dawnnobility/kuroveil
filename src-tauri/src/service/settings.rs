@@ -25,7 +25,7 @@ impl VaultService {
         current_password: &str,
         new_password: &str,
     ) -> Result<(), CommandError> {
-        self.with_host(|engine, host| {
+        let outcome = self.with_host(|engine, host| {
             let prepared =
                 engine.prepare_change_master_password(current_password, new_password, host)?;
             self.save_engine_write(
@@ -33,8 +33,10 @@ impl VaultService {
                 prepared,
                 SaveTarget::Everywhere,
                 host.throttle,
-                || self.autofill.cancel_active(),
+                || {},
             )
-        })
+        })?;
+        self.autofill.cancel_active();
+        Ok(outcome)
     }
 }
