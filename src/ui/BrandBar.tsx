@@ -45,7 +45,7 @@ export function BrandBar({
           <StatusSeal
             status={status}
             tone={tone}
-            className="hidden min-[380px]:inline-flex"
+            className="max-[379px]:w-[1.875rem] max-[379px]:justify-center max-[379px]:px-0"
           />
           {tone === "open" && (
             <button

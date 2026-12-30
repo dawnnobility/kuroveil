@@ -93,7 +93,7 @@ export function StatusSeal({ status, tone, className = "" }: StatusSealProps) {
           />
         </g>
       </svg>
-      <span>{status}</span>
+      <span className="sr-only min-[380px]:not-sr-only">{status}</span>
     </span>
   );
 }
