@@ -559,7 +559,9 @@ export function EntryDetail({
     favoriteSavingRef.current = true;
     setFavoriteSaving(true);
     try {
-      const meta = await api.setFavorite(entryId, !entry.favorite);
+      const meta = await useVault
+        .getState()
+        .setFavorite(entryId, !entry.favorite);
       if (!mountedRef.current || currentEntryIdRef.current !== entryId) {
         return;
       }

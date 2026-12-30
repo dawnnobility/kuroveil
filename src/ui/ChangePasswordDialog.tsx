@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Check, KeyRound, LoaderCircle } from "lucide-react";
 import { motion } from "motion/react";
-import { api, normalizeError } from "../lib/api";
+import { normalizeError } from "../lib/api";
 import { useBackButton } from "../lib/backButton";
 import { useCountdown } from "../lib/useCountdown";
 import { useI18n } from "../lib/useI18n";
@@ -101,7 +101,7 @@ export function ChangePasswordDialog({ onClose }: ChangePasswordDialogProps) {
     }
     setPending(true);
     try {
-      await api.changeMasterPassword(current, next);
+      await useVault.getState().changeMasterPassword(current, next);
       if (!mountedRef.current) return;
       setPending(false);
       showToast(t.toasts.passwordChanged);

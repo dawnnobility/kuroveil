@@ -60,7 +60,7 @@ export function AutoLockSection({ onSessionLocked }: AutoLockSectionProps) {
     setLockSaving(true);
     setLockError(null);
     try {
-      const saved = await api.saveSettings(next);
+      const saved = await useVault.getState().saveSettings(next);
       if (!mountedRef.current) return;
       setLockSettings(saved);
       useVault.getState().setIdleLockMs(saved.idleLockMs);

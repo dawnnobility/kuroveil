@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../lib/api";
-import type { EntryMeta, StatusView } from "../lib/types";
+import type { EntryInput, EntryMeta, StatusView } from "../lib/types";
 import { installApiMock, type ApiMock } from "../test/api.mock";
 import { defaultPrefs, usePrefs } from "./usePrefs";
 import { useVault } from "./useVault";
@@ -1505,6 +1505,326 @@ describe("useVault", () => {
         error: null,
         retryUntil: null,
       });
+    });
+
+    it("applyLifecycle terkunci membuang hasil reload yang masih terbang", async () => {
+      let resolveList!: (entries: EntryMeta[]) => void;
+      const pending = new Promise<EntryMeta[]>((resolve) => {
+        resolveList = resolve;
+      });
+      installApiMock({
+        listEntries: () => pending,
+      });
+      useVault.setState({
+        phase: "unlocked",
+        entries: CONTOH_ENTRI,
+        allEntries: CONTOH_ENTRI,
+      });
+
+      const loading = useVault.getState().reloadEntries();
+      useVault.getState().applyLifecycle({
+        hasVault: true,
+        unlocked: false,
+        biometricUnlock: false,
+      });
+      expect(useVault.getState().phase).toBe("locked");
+      expect(useVault.getState().entries).toEqual([]);
+      expect(useVault.getState().allEntries).toEqual([]);
+
+      resolveList(CONTOH_ENTRI);
+      await loading;
+
+      expect(useVault.getState().entries).toEqual([]);
+      expect(useVault.getState().allEntries).toEqual([]);
+    });
+  });
+
+  describe("konflik penyimpanan", () => {
+    const KONFLIK_PESAN = "Brankas diubah di tab lain. Muat ulang halaman.";
+    const CONTOH_INPUT: EntryInput = {
+      id: null,
+      kind: "login",
+      title: "Bank",
+      username: "budi",
+      password: "kata-sandi-panjang",
+      notes: "",
+      url: "",
+      favorite: false,
+      totp: { action: "keep" },
+      tags: [],
+      card: null,
+    };
+
+    function konflik(): ApiError {
+      return new ApiError("STORAGE_CONFLICT", KONFLIK_PESAN);
+    }
+
+    function setUnlockedWithEntries() {
+      useVault.setState({
+        phase: "unlocked",
+        biometricUnlock: true,
+        entries: CONTOH_ENTRI,
+        allEntries: CONTOH_ENTRI,
+        query: "bank",
+        entriesLoading: true,
+        toast: { id: 9, message: "toast lama" },
+        idleLockMs: 60_000,
+        lastActivityAt: 5_000,
+      });
+    }
+
+    function expectLockedAfterConflict() {
+      expect(useVault.getState()).toMatchObject({
+        phase: "locked",
+        biometricUnlock: true,
+        entries: [],
+        allEntries: [],
+        query: "",
+        entriesLoading: false,
+        idleLockMs: null,
+        lastActivityAt: 0,
+      });
+      expect(useVault.getState().toast?.message).toBe(KONFLIK_PESAN);
+    }
+
+    async function expectConflictLocked(run: () => Promise<unknown>) {
+      const error = await run().then(
+        () => null,
+        (err: unknown) => err,
+      );
+      expect(error).toBeInstanceOf(ApiError);
+      expect((error as ApiError).code).toBe("STORAGE_CONFLICT");
+      expect((error as ApiError).message).toBe(KONFLIK_PESAN);
+      expectLockedAfterConflict();
+    }
+
+    it("handleStorageConflict mengosongkan state seperti lock tanpa memanggil API", () => {
+      mocks = installApiMock();
+      setUnlockedWithEntries();
+
+      useVault.getState().handleStorageConflict();
+
+      expect(mocks.lock).not.toHaveBeenCalled();
+      expect(useVault.getState()).toMatchObject({
+        phase: "locked",
+        biometricUnlock: true,
+        entries: [],
+        allEntries: [],
+        query: "",
+        entriesLoading: false,
+        toast: null,
+        idleLockMs: null,
+        lastActivityAt: 0,
+        error: null,
+      });
+    });
+
+    it("saveEntry STORAGE_CONFLICT mengunci brankas, mengosongkan entri, dan meneruskan galat", async () => {
+      mocks = installApiMock({
+        saveEntry: async () => {
+          throw konflik();
+        },
+      });
+      setUnlockedWithEntries();
+
+      await expectConflictLocked(() =>
+        useVault.getState().saveEntry(CONTOH_INPUT),
+      );
+      expect(mocks.saveEntry).toHaveBeenCalledWith(CONTOH_INPUT);
+    });
+
+    it("setFavorite STORAGE_CONFLICT mengunci brankas, mengosongkan entri, dan meneruskan galat", async () => {
+      mocks = installApiMock({
+        setFavorite: async () => {
+          throw konflik();
+        },
+      });
+      setUnlockedWithEntries();
+
+      await expectConflictLocked(() =>
+        useVault.getState().setFavorite("e1", true),
+      );
+      expect(mocks.setFavorite).toHaveBeenCalledWith("e1", true);
+    });
+
+    it("deleteEntry STORAGE_CONFLICT mengunci brankas dan meneruskan galat", async () => {
+      mocks = installApiMock({
+        deleteEntry: async () => {
+          throw konflik();
+        },
+      });
+      setUnlockedWithEntries();
+
+      await expectConflictLocked(() => useVault.getState().deleteEntry("e1"));
+      expect(mocks.deleteEntry).toHaveBeenCalledWith("e1");
+    });
+
+    it("saveSettings STORAGE_CONFLICT mengunci brankas dan meneruskan galat", async () => {
+      const settings = { idleLockMs: 30_000, backgroundGraceMs: 15_000 };
+      mocks = installApiMock({
+        saveSettings: async () => {
+          throw konflik();
+        },
+      });
+      setUnlockedWithEntries();
+
+      await expectConflictLocked(() => useVault.getState().saveSettings(settings));
+      expect(mocks.saveSettings).toHaveBeenCalledWith(settings);
+    });
+
+    it("changeMasterPassword STORAGE_CONFLICT mengunci brankas dan meneruskan galat", async () => {
+      mocks = installApiMock({
+        changeMasterPassword: async () => {
+          throw konflik();
+        },
+      });
+      setUnlockedWithEntries();
+
+      await expectConflictLocked(() =>
+        useVault.getState().changeMasterPassword("lama-panjang", "baru-panjang"),
+      );
+      expect(mocks.changeMasterPassword).toHaveBeenCalledWith(
+        "lama-panjang",
+        "baru-panjang",
+      );
+    });
+
+    it("importApply STORAGE_CONFLICT mengunci brankas dan meneruskan galat", async () => {
+      mocks = installApiMock({
+        importApply: async () => {
+          throw konflik();
+        },
+      });
+      setUnlockedWithEntries();
+
+      await expectConflictLocked(() =>
+        useVault.getState().importApply("token-impor", "sandi-panjang"),
+      );
+      expect(mocks.importApply).toHaveBeenCalledWith("token-impor", "sandi-panjang");
+    });
+
+    it("restoreBackup STORAGE_CONFLICT mengunci brankas dan meneruskan galat", async () => {
+      mocks = installApiMock({
+        restoreBackup: async () => {
+          throw konflik();
+        },
+      });
+      setUnlockedWithEntries();
+
+      await expectConflictLocked(() =>
+        useVault.getState().restoreBackup('{"v":1}', "sandi-panjang", "replace"),
+      );
+      expect(mocks.restoreBackup).toHaveBeenCalledWith(
+        '{"v":1}',
+        "sandi-panjang",
+        "replace",
+      );
+    });
+
+    it("galat tulis selain STORAGE_CONFLICT tidak mengunci brankas", async () => {
+      mocks = installApiMock({
+        saveEntry: async () => {
+          throw new ApiError("STORAGE_FAILED", "Gagal menyimpan brankas.");
+        },
+      });
+      setUnlockedWithEntries();
+
+      await expect(useVault.getState().saveEntry(CONTOH_INPUT)).rejects.toMatchObject({
+        code: "STORAGE_FAILED",
+      });
+
+      expect(useVault.getState()).toMatchObject({
+        phase: "unlocked",
+        entries: CONTOH_ENTRI,
+        allEntries: CONTOH_ENTRI,
+        query: "bank",
+        toast: { id: 9, message: "toast lama" },
+      });
+    });
+
+    it("aksi tulis meneruskan argumen dan hasil API", async () => {
+      const meta: EntryMeta = { ...CONTOH_ENTRI[0], favorite: true };
+      const settings = { idleLockMs: 30_000, backgroundGraceMs: 15_000 };
+      mocks = installApiMock({
+        saveEntry: async () => meta,
+        setFavorite: async () => meta,
+        saveSettings: async () => settings,
+        changeMasterPassword: async () => undefined,
+        importApply: async () => ({ imported: 2, skippedDuplicates: 1 }),
+        restoreBackup: async () => ({
+          mode: "merge" as const,
+          added: 1,
+          updated: 2,
+          unchanged: 3,
+        }),
+      });
+      useVault.setState({ phase: "unlocked" });
+
+      await expect(useVault.getState().saveEntry(CONTOH_INPUT)).resolves.toEqual(meta);
+      await expect(useVault.getState().setFavorite("e1", true)).resolves.toEqual(meta);
+      await expect(useVault.getState().saveSettings(settings)).resolves.toEqual(settings);
+      await expect(
+        useVault.getState().changeMasterPassword("lama-panjang", "baru-panjang"),
+      ).resolves.toBeUndefined();
+      await expect(
+        useVault.getState().importApply("token-impor", "sandi-panjang"),
+      ).resolves.toEqual({ imported: 2, skippedDuplicates: 1 });
+      await expect(
+        useVault.getState().restoreBackup("{}", "sandi-panjang", "merge"),
+      ).resolves.toEqual({ mode: "merge", added: 1, updated: 2, unchanged: 3 });
+      expect(mocks.importApply).toHaveBeenCalledWith("token-impor", "sandi-panjang");
+      expect(mocks.restoreBackup).toHaveBeenCalledWith("{}", "sandi-panjang", "merge");
+    });
+
+    it("createVault STORAGE_CONFLICT mengunci brankas dan menampilkan toast", async () => {
+      mocks = installApiMock({
+        createVault: async () => {
+          throw konflik();
+        },
+      });
+      useVault.setState({ phase: "firstRun" });
+
+      const ok = await useVault.getState().createVault("kata sandi panjang");
+
+      expect(ok).toBe(false);
+      expect(mocks.createVault).toHaveBeenCalledWith("kata sandi panjang");
+      expect(useVault.getState().phase).toBe("locked");
+      expect(useVault.getState().error).toBeNull();
+      expect(useVault.getState().toast?.message).toBe(KONFLIK_PESAN);
+    });
+
+    it("unlock STORAGE_CONFLICT mengunci brankas dan menampilkan toast", async () => {
+      mocks = installApiMock({
+        unlock: async () => {
+          throw konflik();
+        },
+      });
+      useVault.setState({ phase: "locked", error: null });
+
+      const ok = await useVault.getState().unlock("kata sandi panjang");
+
+      expect(ok).toBe(false);
+      expect(mocks.unlock).toHaveBeenCalledWith("kata sandi panjang");
+      expect(useVault.getState().phase).toBe("locked");
+      expect(useVault.getState().error).toBeNull();
+      expect(useVault.getState().toast?.message).toBe(KONFLIK_PESAN);
+    });
+
+    it("unlockBiometric STORAGE_CONFLICT mengunci brankas dan menampilkan toast", async () => {
+      mocks = installApiMock({
+        unlockBiometric: async () => {
+          throw konflik();
+        },
+      });
+      useVault.setState({ phase: "locked", error: null });
+
+      const ok = await useVault.getState().unlockBiometric();
+
+      expect(ok).toBe(false);
+      expect(mocks.unlockBiometric).toHaveBeenCalledTimes(1);
+      expect(useVault.getState().phase).toBe("locked");
+      expect(useVault.getState().error).toBeNull();
+      expect(useVault.getState().toast?.message).toBe(KONFLIK_PESAN);
     });
   });
 });

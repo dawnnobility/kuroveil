@@ -1,14 +1,26 @@
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { MotionConfig } from "motion/react";
-import { api } from "./lib/api";
+import { api, isWebPlatform } from "./lib/api";
 import { SESSION_POLL_MS, TOUCH_THROTTLE_MS } from "./lib/constants";
+import { getMessages } from "./lib/i18n";
+import {
+  createVaultTabLock,
+  type TabLockHandle,
+  type TabLockState,
+} from "./lib/tabLock";
 import { useMotionReduced, usePrefs } from "./store/usePrefs";
 import { useVault } from "./store/useVault";
 import { FirstRunScreen } from "./ui/FirstRunScreen";
 import { LaunchSplash } from "./ui/LaunchSplash";
 import { LockScreen } from "./ui/LockScreen";
+import { TabBlockedScreen } from "./ui/TabBlockedScreen";
 import { Toast } from "./ui/Toast";
 import { VaultScreen } from "./ui/VaultScreen";
+
+function browserLocks(): LockManager | null {
+  if (typeof navigator === "undefined") return null;
+  return navigator.locks ?? null;
+}
 
 export default function App() {
   const phase = useVault((state) => state.phase);
@@ -23,11 +35,57 @@ export default function App() {
   );
   const reducedMotion = useMotionReduced();
   const language = usePrefs((state) => state.language);
+  const t = getMessages(language);
+  const isWeb = isWebPlatform();
+  const [tabState, setTabState] = useState<TabLockState>(() =>
+    isWeb ? "checking" : "active",
+  );
+  const [takeoverBusy, setTakeoverBusy] = useState(false);
+  const [takeoverTimedOut, setTakeoverTimedOut] = useState(false);
+  const tabLockRef = useRef<TabLockHandle | null>(null);
   const lastTouchRef = useRef<number | null>(null);
+  const tabActive = !isWeb || tabState === "active";
 
   useEffect(() => {
+    if (!isWeb) return;
+    let disposed = false;
+    const handle = createVaultTabLock({
+      locks: browserLocks(),
+      onState: (state) => {
+        if (disposed) return;
+        setTabState(state);
+        if (state === "active") {
+          setTakeoverBusy(false);
+          setTakeoverTimedOut(false);
+        }
+      },
+      onTakeoverRequest: async () => {
+        try {
+          await useVault.getState().lock();
+        } catch {
+          // Penguncian tab lama upaya terbaik; kunci tab tetap dilepas.
+        }
+      },
+      onTakeoverTimeout: () => {
+        if (disposed) return;
+        setTakeoverBusy(false);
+        setTakeoverTimedOut(true);
+      },
+    });
+    tabLockRef.current = handle;
+    return () => {
+      disposed = true;
+      handle.release();
+      if (tabLockRef.current === handle) {
+        tabLockRef.current = null;
+      }
+    };
+  }, [isWeb]);
+
+  useEffect(() => {
+    if (!tabActive) return;
     void bootstrap();
-  }, [bootstrap]);
+  }, [bootstrap, tabActive]);
 
   useEffect(() => {
     if (!capabilities.nativeLanguage) return;
@@ -38,6 +96,7 @@ export default function App() {
 
   useEffect(() => {
     const handleVisibility = () => {
+      if (!tabActive) return;
       if (document.visibilityState === "hidden") {
         void Promise.resolve()
           .then(() => api.lifecycle(true))
@@ -56,7 +115,12 @@ export default function App() {
     };
     document.addEventListener("visibilitychange", handleVisibility);
     return () => document.removeEventListener("visibilitychange", handleVisibility);
-  }, [capabilities.biometric, refreshBiometricAvailability, applyLifecycle]);
+  }, [
+    tabActive,
+    capabilities.biometric,
+    refreshBiometricAvailability,
+    applyLifecycle,
+  ]);
 
   useEffect(() => {
     if (phase !== "unlocked") return;
@@ -68,7 +132,7 @@ export default function App() {
     }, SESSION_POLL_MS);
 
     const handleVisibility = () => {
-      if (document.visibilityState === "visible") {
+      if (document.visibilityState === "visible" && !isWeb) {
         void checkSession();
       }
     };
@@ -91,7 +155,39 @@ export default function App() {
       window.removeEventListener("pointerdown", handleActivity);
       window.removeEventListener("keydown", handleActivity);
     };
-  }, [phase, checkSession, touch, loadIdleLockMs]);
+  }, [phase, checkSession, touch, loadIdleLockMs, isWeb]);
+
+  const handleTakeover = useCallback(() => {
+    const handle = tabLockRef.current;
+    if (!handle || takeoverBusy) return;
+    setTakeoverTimedOut(false);
+    setTakeoverBusy(true);
+    handle.takeover();
+  }, [takeoverBusy]);
+
+  if (isWeb && tabState === "checking") {
+    return (
+      <MotionConfig reducedMotion={reducedMotion ? "always" : "never"}>
+        <LaunchSplash ready={false} reducedMotion={reducedMotion} />
+      </MotionConfig>
+    );
+  }
+
+  if (isWeb && (tabState === "blocked" || tabState === "unsupported")) {
+    return (
+      <MotionConfig reducedMotion={reducedMotion ? "always" : "never"}>
+        <main className="relative z-10 mx-auto flex min-h-dvh w-full max-w-[1280px] flex-col px-4 sm:px-6 lg:px-10">
+          <TabBlockedScreen
+            state={tabState}
+            busy={takeoverBusy}
+            error={takeoverTimedOut ? t.tabBlocked.timeout : null}
+            onTakeover={handleTakeover}
+          />
+        </main>
+        <Toast />
+      </MotionConfig>
+    );
+  }
 
   return (
     <MotionConfig reducedMotion={reducedMotion ? "always" : "never"}>

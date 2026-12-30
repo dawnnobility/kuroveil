@@ -110,4 +110,15 @@ export const TRANSLATIONS_EN: Record<string, string> = {
     "This feature is only available in the Android app.",
   "Brankas diubah di tab lain. Muat ulang halaman.":
     "The vault was changed in another tab. Reload the page.",
+  "Kuroveil sudah terbuka di tab lain":
+    "Kuroveil is already open in another tab",
+  "Brankas hanya bisa dibuka di satu tab. Ambil alih di tab ini untuk melanjutkan; tab lama akan langsung terkunci.":
+    "The vault can only be open in one tab. Take over in this tab to continue; the old tab will lock right away.",
+  "Ambil alih di tab ini": "Take over in this tab",
+  "Browser ini belum mendukung mode satu tab":
+    "This browser does not support single-tab mode yet",
+  "Kuroveil membutuhkan Web Locks agar brankas hanya terbuka di satu tab. Buka lewat browser terbaru atau aplikasi Android.":
+    "Kuroveil needs Web Locks to keep the vault open in only one tab. Open it in a recent browser or the Android app.",
+  "Tab lain tidak merespons. Tutup tab lain lalu coba lagi.":
+    "The other tab is not responding. Close the other tab and try again.",
 };

@@ -107,7 +107,9 @@ export function ImportDialog({ preview, onClose }: ImportDialogProps) {
     setError(null);
     setPending(true);
     try {
-      const applied = await api.importApply(preview.token, password);
+      const applied = await useVault
+        .getState()
+        .importApply(preview.token, password);
       if (!mountedRef.current) return;
       completedRef.current = true;
       setPending(false);

@@ -23,6 +23,15 @@ export const en: Messages = {
   splash: {
     opening: "Opening Kuroveil",
   },
+  tabBlocked: {
+    title: "Kuroveil is already open in another tab",
+    body: "The vault can only be open in one tab. Take over in this tab to continue; the old tab will lock right away.",
+    takeover: "Take over in this tab",
+    unsupported: "This browser does not support single-tab mode yet",
+    unsupportedBody:
+      "Kuroveil needs Web Locks to keep the vault open in only one tab. Open it in a recent browser or the Android app.",
+    timeout: "The other tab is not responding. Close the other tab and try again.",
+  },
   security: {
     key: "Key",
     encryption: "Encryption",

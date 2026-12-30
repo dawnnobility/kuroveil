@@ -11,7 +11,6 @@ import {
   Search,
   Star,
 } from "lucide-react";
-import { api } from "../lib/api";
 import {
   oldestEntryTimestamp,
   shouldShowBackupReminder,
@@ -238,7 +237,9 @@ export function VaultScreen() {
     if (deletingRef.current) return;
     deletingRef.current = true;
     setDeleting(true);
-    const result = await attemptSecretAction(() => api.deleteEntry(entry.id));
+    const result = await attemptSecretAction(() =>
+      useVault.getState().deleteEntry(entry.id),
+    );
     deletingRef.current = false;
     if (!mountedRef.current) return;
     setDeleting(false);

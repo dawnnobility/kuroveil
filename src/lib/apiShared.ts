@@ -25,6 +25,11 @@ import type {
 
 export type { Capabilities };
 
+/** True hanya pada build web; build Tauri tidak pernah memakai Web Locks. */
+export function isWebPlatform(): boolean {
+  return typeof __KUROVEIL_WEB__ !== "undefined" && __KUROVEIL_WEB__;
+}
+
 export const KNOWN_ERROR_CODES: ReadonlySet<string> = new Set<ErrorCode>([
   "INVALID_CREDENTIALS",
   "LOCKED",

@@ -1,4 +1,4 @@
-import type { VaultApi } from "./apiShared";
+import { isWebPlatform, type VaultApi } from "./apiShared";
 import { createTauriApi } from "./tauriApi";
 import {
   createWebApi,
@@ -15,8 +15,7 @@ const browserClipboardPort: ClipboardPort = {
 };
 
 function createApi(): VaultApi {
-  const isWeb = typeof __KUROVEIL_WEB__ !== "undefined" && __KUROVEIL_WEB__;
-  if (!isWeb) {
+  if (!isWebPlatform()) {
     return createTauriApi();
   }
   const worker = new Worker(

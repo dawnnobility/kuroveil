@@ -2,7 +2,15 @@ import { create } from "zustand";
 import { api, normalizeError, type Capabilities } from "../lib/api";
 import { getMessages } from "../lib/i18n";
 import { tagKey } from "../lib/tags";
-import type { EntryMeta, StatusView } from "../lib/types";
+import type {
+  EntryInput,
+  EntryMeta,
+  ImportResult,
+  RestoreMode,
+  RestoreOutcome,
+  StatusView,
+  VaultSettings,
+} from "../lib/types";
 import { trimWhitespace } from "../lib/validation";
 import { usePrefs } from "./usePrefs";
 
@@ -53,8 +61,23 @@ export interface VaultState {
   loadIdleLockMs: () => Promise<void>;
   setIdleLockMs: (idleLockMs: number) => void;
   handleLocked: (biometricUnlock?: boolean) => void;
+  handleStorageConflict: () => void;
   applyLifecycle: (status: StatusView | null) => void;
   handleRestored: (status: StatusView) => void;
+  saveEntry: (input: EntryInput) => Promise<EntryMeta>;
+  setFavorite: (entryId: string, favorite: boolean) => Promise<EntryMeta>;
+  deleteEntry: (entryId: string) => Promise<void>;
+  saveSettings: (settings: VaultSettings) => Promise<VaultSettings>;
+  changeMasterPassword: (
+    currentPassword: string,
+    newPassword: string,
+  ) => Promise<void>;
+  importApply: (token: string, masterPassword: string) => Promise<ImportResult>;
+  restoreBackup: (
+    backupJson: string,
+    masterPassword: string,
+    mode: RestoreMode,
+  ) => Promise<RestoreOutcome>;
   clearError: () => void;
   reloadEntries: (options?: { silent?: boolean }) => Promise<void>;
   setQuery: (q: string) => Promise<void>;
@@ -120,6 +143,23 @@ export const useVault = create<VaultState>((set, get) => {
     }
   }
 
+  function handleWriteConflict(err: unknown): boolean {
+    const normalized = normalizeError(err);
+    if (normalized.code !== "STORAGE_CONFLICT") return false;
+    get().handleStorageConflict();
+    get().showToast(normalized.message);
+    return true;
+  }
+
+  async function writeAction<T>(run: () => Promise<T>): Promise<T> {
+    try {
+      return await run();
+    } catch (err) {
+      handleWriteConflict(err);
+      throw err;
+    }
+  }
+
   return {
     phase: "loading",
     capabilities: DEFAULT_CAPABILITIES,
@@ -178,6 +218,7 @@ export const useVault = create<VaultState>((set, get) => {
         });
         return true;
       } catch (err) {
+        if (handleWriteConflict(err)) return false;
         set({ error: normalizeError(err).message, retryUntil: null });
         return false;
       }
@@ -200,6 +241,7 @@ export const useVault = create<VaultState>((set, get) => {
         }
         return true;
       } catch (err) {
+        if (handleWriteConflict(err)) return false;
         set(failureState(err));
         return false;
       }
@@ -223,6 +265,7 @@ export const useVault = create<VaultState>((set, get) => {
         }
         return true;
       } catch (err) {
+        if (handleWriteConflict(err)) return false;
         set(failureState(err));
         return false;
       }
@@ -295,12 +338,37 @@ export const useVault = create<VaultState>((set, get) => {
       }));
     },
 
+    handleStorageConflict: () => {
+      get().handleLocked();
+    },
+
     applyLifecycle: (status) => {
       if (status === null) return;
       if (!status.unlocked && get().phase === "unlocked") {
         get().handleLocked();
       }
     },
+
+    saveEntry: (input) => writeAction(() => api.saveEntry(input)),
+
+    setFavorite: (entryId, favorite) =>
+      writeAction(() => api.setFavorite(entryId, favorite)),
+
+    deleteEntry: (entryId) => writeAction(() => api.deleteEntry(entryId)),
+
+    saveSettings: (settings) =>
+      writeAction(() => api.saveSettings(settings)),
+
+    changeMasterPassword: (currentPassword, newPassword) =>
+      writeAction(() => api.changeMasterPassword(currentPassword, newPassword)),
+
+    importApply: (token, masterPassword) =>
+      writeAction(() => api.importApply(token, masterPassword)),
+
+    restoreBackup: (backupJson, masterPassword, mode) =>
+      writeAction(() =>
+        api.restoreBackup(backupJson, masterPassword, mode),
+      ),
 
     handleRestored: (status) => {
       entriesGeneration += 1;

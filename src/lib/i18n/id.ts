@@ -23,6 +23,15 @@ export const id = {
   splash: {
     opening: "Membuka Kuroveil",
   },
+  tabBlocked: {
+    title: "Kuroveil sudah terbuka di tab lain",
+    body: "Brankas hanya bisa dibuka di satu tab. Ambil alih di tab ini untuk melanjutkan; tab lama akan langsung terkunci.",
+    takeover: "Ambil alih di tab ini",
+    unsupported: "Browser ini belum mendukung mode satu tab",
+    unsupportedBody:
+      "Kuroveil membutuhkan Web Locks agar brankas hanya terbuka di satu tab. Buka lewat browser terbaru atau aplikasi Android.",
+    timeout: "Tab lain tidak merespons. Tutup tab lain lalu coba lagi.",
+  },
   security: {
     key: "Kunci",
     encryption: "Enkripsi",

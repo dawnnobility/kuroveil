@@ -151,11 +151,9 @@ export function RestoreBackupDialog({
     setError(null);
     try {
       const chosenMode: RestoreMode = allowMerge ? mode : "replace";
-      const outcome = await api.restoreBackup(
-        backupJson,
-        password,
-        chosenMode,
-      );
+      const outcome = await useVault
+        .getState()
+        .restoreBackup(backupJson, password, chosenMode);
       if (!mountedRef.current) return;
       setRestoring(false);
       setPassword("");

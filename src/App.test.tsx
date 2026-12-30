@@ -1,9 +1,18 @@
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
 import { ApiError } from "./lib/api";
 import { SESSION_POLL_MS, TOUCH_THROTTLE_MS } from "./lib/constants";
+import { getMessages } from "./lib/i18n";
+import { TAKEOVER_TIMEOUT_MS } from "./lib/tabLock";
 import { defaultPrefs, usePrefs } from "./store/usePrefs";
 import { useVault } from "./store/useVault";
 import { installApiMock } from "./test/api.mock";
@@ -49,6 +58,82 @@ function resetStore() {
   });
 }
 
+const locksDescriptor = Object.getOwnPropertyDescriptor(navigator, "locks");
+
+function restoreNavigatorLocks() {
+  if (locksDescriptor) {
+    Object.defineProperty(navigator, "locks", locksDescriptor);
+  } else {
+    delete (navigator as unknown as { locks?: LockManager }).locks;
+  }
+}
+
+type LockRequestCallback = (lock: Lock | null) => unknown;
+
+interface LockRequestOptions {
+  mode?: "exclusive" | "shared";
+  ifAvailable?: boolean;
+}
+
+function installFakeLocks(
+  options: { heldByOther?: boolean; autoGrantTakeover?: boolean } = {},
+) {
+  let held = options.heldByOther === true;
+  const pendingGrants: Array<() => void> = [];
+  const request = vi.fn(
+    (
+      name: string,
+      optionsOrCallback: LockRequestOptions | LockRequestCallback,
+      maybeCallback?: LockRequestCallback,
+    ): Promise<unknown> => {
+      const lockOptions =
+        typeof optionsOrCallback === "function" ? {} : optionsOrCallback;
+      const callback = (
+        typeof optionsOrCallback === "function"
+          ? optionsOrCallback
+          : maybeCallback
+      ) as LockRequestCallback;
+      const lock = { name, mode: "exclusive" } as unknown as Lock;
+      if (held) {
+        if (lockOptions.ifAvailable) {
+          return Promise.resolve(callback(null));
+        }
+        if (options.autoGrantTakeover !== false) {
+          return Promise.resolve(callback(lock));
+        }
+        return new Promise<unknown>((resolve) => {
+          pendingGrants.push(() => resolve(callback(lock)));
+        });
+      }
+      held = true;
+      return Promise.resolve(callback(lock));
+    },
+  );
+  Object.defineProperty(navigator, "locks", {
+    configurable: true,
+    value: { request },
+  });
+  return {
+    request,
+    grantPending() {
+      const grant = pendingGrants.shift();
+      grant?.();
+    },
+  };
+}
+
+const WEB_CAPABILITIES = {
+  biometric: false,
+  autofill: false,
+  nativeLanguage: false,
+  sync: false,
+};
+
+function enableWebPlatform() {
+  vi.stubGlobal("__KUROVEIL_WEB__", true);
+  vi.stubGlobal("BroadcastChannel", undefined);
+}
+
 beforeEach(() => {
   usePrefs.setState(defaultPrefs());
   localStorage.clear();
@@ -59,7 +144,9 @@ afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   vi.useRealTimers();
+  vi.unstubAllGlobals();
   restoreDocumentVisibility();
+  restoreNavigatorLocks();
   usePrefs.setState(defaultPrefs());
   localStorage.clear();
   resetStore();
@@ -624,5 +711,195 @@ describe("App", () => {
     expect(mocks.setNativeLanguage).not.toHaveBeenCalled();
     expect(mocks.biometricAvailable).not.toHaveBeenCalled();
     expect(mocks.lifecycle).toHaveBeenCalledWith(false);
+  });
+
+  it("web memblokir tab kedua tanpa bootstrap lalu mengambil alih setelah tab lama dilepas", async () => {
+    enableWebPlatform();
+    const locks = installFakeLocks({ heldByOther: true });
+    const mocks = installApiMock({
+      status: async () => ({
+        hasVault: true,
+        unlocked: false,
+        biometricUnlock: false,
+      }),
+      capabilities: async () => WEB_CAPABILITIES,
+    });
+
+    render(<App />);
+
+    expect(
+      await screen.findByRole("heading", {
+        level: 1,
+        name: "Kuroveil sudah terbuka di tab lain",
+      }),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("layar-tab-terblokir")).toBeInTheDocument();
+    expect(mocks.status).not.toHaveBeenCalled();
+    expect(mocks.capabilities).not.toHaveBeenCalled();
+    expect(locks.request).toHaveBeenCalledTimes(1);
+
+    await userEvent
+      .setup()
+      .click(
+        screen.getByRole("button", { name: "Ambil alih di tab ini" }),
+      );
+
+    expect(await screen.findByTestId("layar-kunci")).toBeInTheDocument();
+    expect(mocks.status).toHaveBeenCalledTimes(1);
+    expect(locks.request).toHaveBeenCalledTimes(2);
+    expect(
+      screen.queryByTestId("layar-tab-terblokir"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("web tanpa Web Locks menampilkan layar tidak didukung tanpa bootstrap", async () => {
+    enableWebPlatform();
+    restoreNavigatorLocks();
+    const messages = getMessages("id");
+    const mocks = installApiMock();
+
+    render(<App />);
+
+    expect(
+      await screen.findByRole("heading", {
+        level: 1,
+        name: messages.tabBlocked.unsupported,
+      }),
+    ).toBeInTheDocument();
+    expect(screen.getByText(messages.tabBlocked.unsupportedBody)).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: messages.tabBlocked.takeover }),
+    ).not.toBeInTheDocument();
+    expect(mocks.status).not.toHaveBeenCalled();
+  });
+
+  it("web menampilkan timeout lalu membersihkan galat dan sibuk saat takeover berikutnya berhasil", async () => {
+    vi.useFakeTimers();
+    enableWebPlatform();
+    const locks = installFakeLocks({
+      heldByOther: true,
+      autoGrantTakeover: false,
+    });
+    const mocks = installApiMock({
+      status: async () => ({
+        hasVault: true,
+        unlocked: false,
+        biometricUnlock: false,
+      }),
+      capabilities: async () => WEB_CAPABILITIES,
+    });
+
+    render(<App />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    const button = screen.getByTestId("tombol-ambil-alih");
+    expect(button).toBeEnabled();
+
+    await act(async () => {
+      fireEvent.click(button);
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(button).toBeDisabled();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(TAKEOVER_TIMEOUT_MS - 1);
+    });
+    expect(button).toBeDisabled();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(button).toBeEnabled();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Tab lain tidak merespons. Tutup tab lain lalu coba lagi.",
+    );
+    expect(mocks.status).not.toHaveBeenCalled();
+
+    await act(async () => {
+      fireEvent.click(button);
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(button).toBeDisabled();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+    await act(async () => {
+      locks.grantPending();
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(screen.getByTestId("layar-kunci")).toBeInTheDocument();
+    expect(mocks.status).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("web memakai lifecycle sebagai satu-satunya RPC status saat terlihat tanpa checkSession", async () => {
+    vi.useFakeTimers();
+    enableWebPlatform();
+    installFakeLocks();
+    const mocks = installApiMock({
+      status: async () => ({
+        hasVault: true,
+        unlocked: true,
+        biometricUnlock: false,
+      }),
+      capabilities: async () => WEB_CAPABILITIES,
+      checkSession: async () => ({
+        hasVault: true,
+        unlocked: true,
+        biometricUnlock: false,
+      }),
+      lifecycle: async (hidden) =>
+        hidden
+          ? null
+          : { hasVault: true, unlocked: false, biometricUnlock: false },
+    });
+
+    render(<App />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(screen.getByTestId("layar-brankas")).toBeInTheDocument();
+
+    await act(async () => {
+      setDocumentVisibility("hidden");
+      document.dispatchEvent(new Event("visibilitychange"));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(mocks.lifecycle).toHaveBeenCalledWith(true);
+
+    await act(async () => {
+      setDocumentVisibility("visible");
+      document.dispatchEvent(new Event("visibilitychange"));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(mocks.lifecycle).toHaveBeenCalledWith(false);
+    expect(mocks.lifecycle).toHaveBeenCalledTimes(2);
+    expect(mocks.checkSession).not.toHaveBeenCalled();
+    expect(screen.getByTestId("layar-kunci")).toBeInTheDocument();
+  });
+
+  it("build Tauri tidak menyentuh Web Locks dan langsung menampilkan layar kunci", async () => {
+    vi.stubGlobal("__KUROVEIL_WEB__", false);
+    const locks = installFakeLocks({ heldByOther: true });
+    const mocks = installApiMock({
+      status: async () => ({
+        hasVault: true,
+        unlocked: false,
+        biometricUnlock: false,
+      }),
+    });
+
+    render(<App />);
+
+    expect(await screen.findByTestId("layar-kunci")).toBeInTheDocument();
+    expect(locks.request).not.toHaveBeenCalled();
+    expect(
+      screen.queryByTestId("layar-tab-terblokir"),
+    ).not.toBeInTheDocument();
+    expect(mocks.status).toHaveBeenCalledTimes(1);
   });
 });

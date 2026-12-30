@@ -708,7 +708,9 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
     savingRef.current = true;
     setSaving(true);
     setSubmitError(null);
-    const result = await attemptSecretAction(() => api.saveEntry(input));
+    const result = await attemptSecretAction(() =>
+      useVault.getState().saveEntry(input),
+    );
     if (!isCurrent(generation)) {
       savingRef.current = false;
       return;
