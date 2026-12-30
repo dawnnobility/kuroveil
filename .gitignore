@@ -14,9 +14,16 @@ audit/
 # Node
 node_modules/
 dist/
+dist-web/
 coverage/
 *.log
 .DS_Store
+
+# Web W1
+src/wasm/pkg/
+.wrangler/
+playwright-report/
+test-results/
 
 # Rust dan Tauri
 target/
