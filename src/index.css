@@ -27,7 +27,7 @@
 
 /*
  * Selubung Malam — sistem visual Kuroveil.
- * Beludru hijau gelap sebagai tanah, kertas krem bergaris sebagai lembar
+ * Beludru hijau gelap sebagai tanah, kertas krem polos sebagai lembar
  * rahasia, dan aksen permata yang bisa dipilih pemilik brankas.
  */
 @theme static {
@@ -98,7 +98,7 @@ html[data-accent="nilam"] {
 html[data-accent="delima"] {
   --color-kv-amber: #f7a0b0;
   --color-kv-ember: #e08294;
-  --color-kv-amber-paper: #a12d47;
+  --color-kv-amber-paper: #96283f;
   --color-kv-ember-paper: #7e1f34;
   --color-kv-accent-fill: #f598a9;
   --color-kv-accent-fill-hover: #dd7d90;
@@ -200,15 +200,6 @@ html[data-theme="fajar"] {
     border: 1px solid var(--color-kv-steel);
     border-radius: 6px;
     background-color: var(--color-kv-paper);
-    background-image:
-      linear-gradient(180deg, rgb(255 255 255 / 0.5), rgb(255 255 255 / 0) 96px),
-      repeating-linear-gradient(
-        to bottom,
-        transparent 0,
-        transparent 31px,
-        color-mix(in srgb, var(--color-kv-paper-well) 62%, transparent) 31px,
-        color-mix(in srgb, var(--color-kv-paper-well) 62%, transparent) 32px
-      );
     box-shadow:
       inset 0 1px 0 rgb(255 255 255 / 0.6),
       0 30px 60px -34px color-mix(in srgb, var(--color-kv-veil) 78%, transparent),
@@ -479,6 +470,11 @@ html[data-theme="fajar"] {
     color: var(--color-kv-amber);
   }
 
+  .kv-icon-btn:disabled {
+    cursor: not-allowed;
+    opacity: 0.45;
+  }
+
   .kv-entry {
     position: relative;
     display: flex;
@@ -487,15 +483,6 @@ html[data-theme="fajar"] {
     border: 1px solid var(--color-kv-steel);
     border-radius: 5px;
     background-color: var(--color-kv-paper);
-    background-image:
-      linear-gradient(180deg, rgb(255 255 255 / 0.45), rgb(255 255 255 / 0) 48px),
-      repeating-linear-gradient(
-        to bottom,
-        transparent 0,
-        transparent 31px,
-        color-mix(in srgb, var(--color-kv-paper-well) 55%, transparent) 31px,
-        color-mix(in srgb, var(--color-kv-paper-well) 55%, transparent) 32px
-      );
     box-shadow:
       inset 0 1px 0 rgb(255 255 255 / 0.55),
       0 16px 30px -24px color-mix(in srgb, var(--color-kv-veil) 72%, transparent);
@@ -539,8 +526,8 @@ html[data-theme="fajar"] {
     border-right: 1px solid var(--color-kv-line);
     background-color: color-mix(in srgb, var(--color-kv-paper-well) 65%, transparent);
     font-family: var(--font-mono);
-    font-size: 0.6875rem;
-    letter-spacing: 0.08em;
+    font-size: 0.75rem;
+    letter-spacing: 0.06em;
     color: var(--color-kv-fog);
     transition: color 140ms ease-out;
   }

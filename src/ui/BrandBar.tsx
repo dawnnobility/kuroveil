@@ -33,21 +33,21 @@ export function BrandBar({
   return (
     <>
       <header
-        className={`flex items-center justify-between gap-3 border-b border-kv-line pb-3.5 ${className}`}
+        className={`flex items-center justify-between gap-2 border-b border-kv-line pb-3.5 sm:gap-3 ${className}`}
       >
         <div className="flex min-w-0 items-center gap-2.5">
           <BrandMark className="size-8 shrink-0" />
           <span className="flex min-w-0 flex-col">
-            <span className="font-display text-xl font-semibold leading-none tracking-[-0.01em] text-kv-aluminium">
+            <span className="truncate font-display text-xl font-semibold leading-none tracking-[-0.01em] text-kv-aluminium">
               Kuroveil
             </span>
-            <span className="mt-1 hidden font-mono text-[0.625rem] uppercase tracking-[0.22em] text-kv-fog sm:block">
+            <span className="mt-1 hidden font-mono text-xs uppercase tracking-[0.18em] text-kv-fog sm:block">
               {t.common.tagline}
             </span>
           </span>
         </div>
         <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-kv-steel bg-kv-graphite/80 px-2 py-1 font-mono text-[0.6875rem] uppercase tracking-[0.12em] text-kv-fog sm:gap-2 sm:px-2.5 sm:text-xs">
+          <span className="hidden min-[380px]:inline-flex items-center gap-1.5 rounded-full border border-kv-steel bg-kv-graphite/80 px-2.5 py-1 font-mono text-xs uppercase tracking-[0.12em] text-kv-fog sm:gap-2">
             <span
               aria-hidden="true"
               className={`size-1.5 rounded-full ${DOT[tone]}`}

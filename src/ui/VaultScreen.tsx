@@ -483,7 +483,7 @@ export function VaultScreen() {
               onClick={() => handleFilterChange("all")}
               className={`inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-[3px] border px-3.5 py-2 text-sm font-medium transition-colors duration-150 ${
                 entryFilter === "all"
-                  ? "border-kv-amber/60 bg-kv-amber/15 text-kv-amber"
+                  ? "border-kv-amber bg-kv-obsidian text-kv-amber"
                   : "border-kv-edge text-kv-fog hover:bg-kv-graphite hover:text-kv-aluminium"
               }`}
             >
@@ -496,7 +496,7 @@ export function VaultScreen() {
               onClick={() => handleFilterChange("favorite")}
               className={`inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-[3px] border px-3.5 py-2 text-sm font-medium transition-colors duration-150 ${
                 entryFilter === "favorite"
-                  ? "border-kv-amber/60 bg-kv-amber/15 text-kv-amber"
+                  ? "border-kv-amber bg-kv-obsidian text-kv-amber"
                   : "border-kv-edge text-kv-fog hover:bg-kv-graphite hover:text-kv-aluminium"
               }`}
             >
@@ -520,7 +520,7 @@ export function VaultScreen() {
                   onClick={() => handleFilterChange({ tag })}
                   className={`inline-flex min-h-11 shrink-0 items-center justify-center rounded-[3px] border px-3.5 py-2 text-sm font-medium transition-colors duration-150 ${
                     active
-                      ? "border-kv-amber/60 bg-kv-amber/15 text-kv-amber"
+                      ? "border-kv-amber bg-kv-obsidian text-kv-amber"
                       : "border-kv-edge text-kv-fog hover:bg-kv-graphite hover:text-kv-aluminium"
                   }`}
                 >

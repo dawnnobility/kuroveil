@@ -48,7 +48,7 @@ export function LaunchSplash({ ready, reducedMotion }: LaunchSplashProps) {
         <p className="font-display text-[1.75rem] font-semibold leading-none tracking-[-0.01em] text-kv-aluminium">
           Kuroveil
         </p>
-        <p className="font-mono text-[0.625rem] uppercase tracking-[0.22em] text-kv-fog">
+        <p className="font-mono text-xs uppercase tracking-[0.18em] text-kv-fog">
           {t.common.tagline}
         </p>
       </div>

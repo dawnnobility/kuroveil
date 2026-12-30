@@ -108,12 +108,12 @@ export function EntryCard({ entry, index, onOpen }: EntryCardProps) {
               className="size-3.5 shrink-0 fill-current text-kv-amber"
             />
           )}
-          <span className="truncate text-[15px] font-semibold leading-5 text-kv-aluminium">
+          <span className="truncate text-base font-semibold leading-5 text-kv-aluminium">
             {entry.title}
           </span>
           <span
             data-testid="lencana-jenis"
-            className="shrink-0 rounded-[2px] border border-kv-line px-1.5 py-0.5 font-mono text-[10px] uppercase leading-none tracking-[0.12em] text-kv-fog"
+            className="shrink-0 rounded-[2px] border border-kv-line px-1.5 py-0.5 font-mono text-xs uppercase leading-none tracking-[0.1em] text-kv-fog"
           >
             {t.kinds[entry.kind]}
           </span>
@@ -122,7 +122,7 @@ export function EntryCard({ entry, index, onOpen }: EntryCardProps) {
               role="img"
               aria-label={t.entryCard.hasNotes}
               strokeWidth={1.75}
-              className="size-4 shrink-0 text-kv-amber/80"
+              className="size-4 shrink-0 text-kv-amber"
             />
           )}
           {entry.hasTotp && (
@@ -130,7 +130,7 @@ export function EntryCard({ entry, index, onOpen }: EntryCardProps) {
               role="img"
               aria-label={t.entryCard.hasTotp}
               strokeWidth={1.75}
-              className="size-4 shrink-0 text-kv-amber/80"
+              className="size-4 shrink-0 text-kv-amber"
             />
           )}
         </span>
@@ -142,7 +142,7 @@ export function EntryCard({ entry, index, onOpen }: EntryCardProps) {
               </span>
             )}
             {hasUrl && (
-              <span className="flex min-w-0 items-center gap-1 font-mono text-xs leading-4 text-kv-fog/80">
+              <span className="flex min-w-0 items-center gap-1 font-mono text-xs leading-4 text-kv-fog">
                 <Link2
                   aria-hidden="true"
                   strokeWidth={1.75}
@@ -158,7 +158,7 @@ export function EntryCard({ entry, index, onOpen }: EntryCardProps) {
             {tags.map((tag, tagIndex) => (
               <span
                 key={`${tagKey(tag)}-${tagIndex}`}
-                className="rounded-[2px] border border-kv-line bg-kv-obsidian px-1.5 py-0.5 font-mono text-[10px] leading-4 text-kv-fog"
+                className="rounded-[2px] border border-kv-line bg-kv-obsidian px-1.5 py-0.5 font-mono text-xs leading-4 text-kv-fog"
               >
                 {tag}
               </span>

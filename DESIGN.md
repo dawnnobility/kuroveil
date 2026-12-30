@@ -4,8 +4,8 @@ surface: adaptive
 theme: dual (malam default, fajar opsional)
 color-strategy: restrained
 world: "Selubung Malam"
-version: 3
-updated: 2026-12-29
+version: 4
+updated: 2026-12-30
 ---
 
 # DESIGN — Kuroveil
@@ -16,12 +16,12 @@ Sumber kebenaran visual proyek ini. Semua layar, komponen, dan perubahan berikut
 
 - **Produk:** password manager lokal-first untuk orang yang menyimpan kata sandi di perangkat sendiri; Android lewat Tauri, web menyusul.
 - **Karakter:** tenang, berwibawa, seperti buku besar rahasia yang disimpan di balik tirai beludru.
-- **Dunia:** berkas rahasia di atas meja beludru hijau tua. Lembar kertas krem bergaris, panel bertepi emas, stempel lilin, dan pita aksen yang bisa diganti pemilik brankas. Kuroveil berarti tirai hitam: nama dan fungsinya bertemu di selubung yang menutupi rahasia sampai pemiliknya membuka.
+- **Dunia:** berkas rahasia di atas meja beludru hijau tua. Lembar kertas krem polos, panel bertepi emas, stempel lilin, dan pita aksen yang bisa diganti pemilik brankas. Kuroveil berarti tirai hitam: nama dan fungsinya bertemu di selubung yang menutupi rahasia sampai pemiliknya membuka.
 - **Momen:** kertas rahasia terungkap dari balik beludru saat brankas dibuka; cap verifikasi muncul di samping kata sandi yang baru ditampilkan; panel Pengaturan terasa seperti membuka laci alat tulis.
-- **Tanda tangan:** kertas krem bergaris halus, garis kunci emas di tepi atas panel, kurung sudut tipis, segel `K` di BrandMark, dan display Fraunces dengan aksen miring.
+- **Tanda tangan:** kertas krem polos tanpa garis latar, garis kunci emas di tepi atas panel, kurung sudut tipis, segel `K` di BrandMark, dan display Fraunces dengan aksen miring.
 - **Anti-contoh:** dasbor password manager gelap yang datar, gradient ungu-biru, kaca buram bertumpuk, kartu neon dengan glow, atau emoji sebagai ikon.
 
-**Thesis:** buku besar rahasia di atas beludru — kertas krem bergaris dan tinta gelap di atas beludru hijau tua, dengan satu aksen permata yang bisa dipilih; menolak dasbor password manager generik dan glassmorphism ungu-biru.
+**Thesis:** buku besar rahasia di atas beludru — kertas krem polos dan tinta gelap di atas beludru hijau tua, dengan satu aksen permata yang bisa dipilih; menolak dasbor password manager generik dan glassmorphism ungu-biru.
 
 ## 1b. Direktif direktur
 
@@ -31,7 +31,7 @@ Sumber kebenaran visual proyek ini. Semua layar, komponen, dan perubahan berikut
 - **Ritme section & bidang:** BrandBar tipis (segel + merek + status + tombol pengaturan) → rel/lembar → daftar kartu kertas atau keadaan kosong → overlay. Latar halaman polos sesuai tema: beludru hijau gelap di Malam, linen hangat di Fajar, tanpa pola, garis, atau gradien.
 - **Alur CTA & form:** aksi utama mengisi warna aksen dengan tinta gelap; sekunder bergaris; salin nama pengguna dan URL langsung tanpa verifikasi; reveal/salin kata sandi lewat verifikasi; detail menjadi laci kanan di desktop dan sheet bawah di ponsel; formulir, verifikasi, dan pengaturan menjadi dialog/sheet.
 - **Gerak:** naik halus `cubic-bezier(0.22, 1, 0.36, 1)`; dialog/sheet masuk 220–260 ms; kartu 220 ms berurutan; hover/press 100–150 ms; toast 180 ms. Reduced motion dihormati lewat preferensi sistem atau pilihan `Dikurangi` di Pengaturan.
-- **Risiko kreatif:** seluruh UI duduk di atas bidang polos yang tenang dan kertas krem yang benar-benar bergaris, bukan sekadar kartu gelap. Layak karena nama Kuroveil adalah tirai dan produk ini menyimpan lembar rahasia; latar polos membiarkan kertas dan segel menjadi bintang.
+- **Risiko kreatif:** seluruh UI duduk di atas beludru polos yang tenang dengan lembar kertas krem polos, bukan sekadar kartu gelap. Layak karena nama Kuroveil adalah tirai dan produk ini menyimpan lembar rahasia; latar polos membiarkan kertas dan segel menjadi bintang.
 - **Alasan memilih:** arah ini menyatukan nama, fungsi, dan suasana; kontras kertas di atas beludru membuat daftar entri mudah dipindai untuk tugas Operate.
 
 ## 2. Warna
@@ -68,7 +68,7 @@ Teks di atas isi aksen memakai `--color-kv-on-accent #10130F` (tema malam) atau 
 
 Warna yang bekerja: aksen hanya untuk aksi utama, status terbuka, fokus, nilai yang baru terungkap, dan pilihan aktif; alert untuk hapus dan galat; fog untuk metadata. Tidak ada gradient teks.
 
-Material & dekorasi: `.kv-panel` bergaris horizontal 32 px dengan kilau atas 1 px dan bayangan lembut; `.kv-keyline` garis aksen di tepi atas; `.kv-brackets` kurung sudut; `.kv-scrim` tirai gelap untuk overlay. Latar halaman `html`/`body` polos: `#0C1714` di Malam, `#E6DBC5` di Fajar; tidak ada lapisan beludru, garis latar, cahaya sudut, atau gradien.
+Material & dekorasi: `.kv-panel` dan `.kv-entry` adalah kertas krem polos (`#F7F0E0`) tanpa garis latar, pola, atau gradien, dengan kilau atas 1 px, border steel, dan bayangan lembut; `.kv-keyline` garis aksen di tepi atas; `.kv-brackets` kurung sudut; `.kv-scrim` tirai gelap untuk overlay. Latar halaman `html`/`body` polos: `#0C1714` di Malam, `#E6DBC5` di Fajar; tidak ada lapisan beludru, garis latar, cahaya sudut, atau gradien.
 
 ## 3. Tipografi
 
@@ -81,9 +81,10 @@ Material & dekorasi: `.kv-panel` bergaris horizontal 32 px dengan kilau atas 1 p
 | Label field | Instrument Sans Variable | lokal, OFL | 600 | 14px | 1,4 | 0 |
 | Label teknis/eyebrow | JetBrains Mono Variable | lokal, OFL | 500 | 12px | 1,4 | 0,18em, uppercase |
 | Data/rahasia/username/URL | JetBrains Mono Variable | lokal, OFL | 400/500 | 13–14px | 1,55 | 0 |
+| Lencana jenis, tag, indeks kartu | JetBrains Mono Variable | lokal, OFL | 400 | 12px | 1,4–1,6 | 0,06–0,1em |
 
 - Fraunces hanya subset Latin yang dibundel (`@font-face` manual di `src/index.css` dari `@fontsource-variable/fraunces`, normal dan italic) agar muatan tetap ringan; Instrument Sans dan JetBrains Mono lewat `@fontsource-variable`.
-- Body minimum 16 px; teks informatif minimum 12 px (label indeks kartu 11 px hanya dekoratif mendampingi teks lain). Tidak ada teks informatif penting di bawah 12 px.
+- Body minimum 16 px; teks informatif minimum 12 px, termasuk lencana jenis, tag, indeks kartu, status, dan subjudul merek. Tidak ada teks informatif di bawah 12 px.
 - **Rentang suara:** Fraunces hanya untuk judul, merek, dan penekanan; Instrument Sans untuk kerja; JetBrains Mono untuk label teknis, indeks kartu, username, URL, dan rahasia. Kontras peran terlihat dari serif vs sans vs mono.
 - Display tidak memakai tracking lebih rapat dari -0,02em; italic hanya untuk penekanan aksen, bukan seluruh judul.
 
@@ -92,26 +93,26 @@ Material & dekorasi: `.kv-panel` bergaris horizontal 32 px dengan kilau atas 1 p
 - Skala spasi: 4, 8, 12, 16, 20, 24, 32, 48, 64.
 - Density: nyaman. Padding halaman 16 px di ponsel, 28–32 px di desktop; padding panel 20–24 px; gap kartu 12 px.
 - Radius & bentuk: kontrol 4 px, panel 6 px, kartu entri 5 px, pil status penuh, tombol ikon bulat penuh. Sudut tegas tetap terasa di garis dan kurung.
-- Elevasi & material: `.kv-panel` dan `.kv-entry` memakai lembar kertas bergaris, kilau atas, border steel, dan bayangan beludru lembut. `.kv-inset` adalah sumur kertas untuk nilai rahasia dan panel generator. Latar halaman polos sesuai tema (lihat §2).
+- Elevasi & material: `.kv-panel` dan `.kv-entry` memakai lembar kertas polos tanpa garis latar atau gradien, kilau atas tipis, border steel, dan bayangan beludru lembut. `.kv-inset` adalah sumur kertas untuk nilai rahasia dan panel generator. Latar halaman polos sesuai tema (lihat §2).
 - Fokus: outline aksen 2 px, offset 2 px, di semua kontrol; pilihan tunggal memakai `:has(input:focus-visible)` agar seluruh kartu pilihan menandai fokus.
 - Motion: lihat §6.
 
 ## 5. Komponen & state
 
-- **BrandBar:** segel `K` (BrandMark: kotak beludru gelap dengan dua lengkung emas dan lubang kunci krem) + kata merek Fraunces + subjudul mono "Brankas rahasia"; di kanan pil status (titik + TERBUKA/TERKUNCI/…) dan tombol ikon Pengaturan 44 px. Hadir di semua fase: buat, kunci, brankas.
+- **BrandBar:** segel `K` (BrandMark: kotak beludru gelap dengan dua lengkung emas dan lubang kunci krem) + kata merek Fraunces + subjudul mono "Brankas rahasia"; di kanan pil status (titik + TERBUKA/TERKUNCI/…) dan tombol ikon Buku periksa + Pengaturan 44 px. Di bawah 380 px pil status disembunyikan agar merek tidak bertabrakan dengan tombol. Hadir di semua fase: buat, kunci, brankas.
 - **BrandMark sebagai ikon aplikasi:** segel yang sama dipakai untuk launcher Android (adaptif: latar `#0C1714`, foreground BrandMark 72% di safe zone, monochrome putih untuk ikon bertema), ikon Tauri desktop/mobile, dan favicon. Semua dihasilkan dari satu sumber gambar agar tidak melenceng dari segel di dalam aplikasi.
 - **Splash peluncuran:** jendela native memakai `#0C1714` dengan segel BrandMark di tengah, lalu lapisan `LaunchSplash` in-app menutupi muatan sebelum aplikasi siap. Segel digambar ulang: bingkai memudar, dua lengkung emas tergambar dari atas ke bawah (720 ms, lengkung kanan mulai 140 ms), lalu lubang kunci muncul (440 ms, mulai 520 ms) dan kata merek + "BRANKAS RAHASIA" naik halus. Setelah siap, splash bertahan minimal 1 detik lalu memudar 320 ms. Latar mengikuti tema aktif; di Fajar splash memakai linen hangat.
 - **Button:** `.kv-btn` tinggi minimum 44 px; `.kv-btn-primary` mengisi warna aksen dengan tinta gelap; `.kv-btn-secondary` bergaris edge dengan teks aksen; `.kv-btn-quiet` netral; `.kv-btn-danger` bergaris alert; `.kv-btn-solid-danger` mengisi alert untuk konfirmasi hapus (teks kertas). `.kv-icon-btn` bulat 44 px. Press turun 1 px (kecuali reduced motion), hover 140 ms. Ikon selalu `aria-hidden`, teks tombol tetap.
 - **Input:** `.kv-input` tinggi minimum 44 px, border field, fokus aksen dengan halo tipis, `aria-invalid` memakai border alert. Placeholder tidak dipakai untuk data palsu. Field URL memakai ikon tautan; checkbox favorit memakai kelas `.kv-option` dengan bintang.
-- **Pilihan tunggal:** `.kv-option` kartu pilihan dengan `.kv-radio-dot` (tema, aksen, gerakan, status bawaan). `data-selected="true"` mengisi border dan titik aksen. Segmented control dua segmen (Kata sandi / Frasa sandi) memakai `aria-pressed`.
-- **Card:** kartu entri `.kv-entry`: indeks serial mono di kolom kiri bergaris, judul (Fraunces), nama pengguna dan domain URL mono, ikon catatan, bintang favorit (`role="img" aria-label="Favorit"`), tombol salin nama pengguna dan salin URL 44 px (hanya bila URL ada). Border steel; hover border edge dan garis aksen kiri; bukan kartu bersarang.
+- **Pilihan tunggal:** `.kv-option` kartu pilihan dengan `.kv-radio-dot` (tema, aksen, gerakan, status bawaan). `data-selected="true"` mengisi border dan titik aksen. Segmented control dua segmen (Kata sandi / Frasa sandi) memakai `aria-pressed`. Tab aktif generator/pengaturan bawaan dan chip saringan aktif memakai border dan teks aksen dengan latar `bg-kv-obsidian`, bukan latar aksen transparan, agar teks aksen tetap lolos AA di tema Fajar.
+- **Card:** kartu entri `.kv-entry`: indeks serial mono 12 px di kolom kiri bergaris, judul entri 16 px semibold, nama pengguna dan domain URL mono 12 px dengan tinta sekunder penuh, lencana jenis dan tag 12 px, ikon catatan, bintang favorit (`role="img" aria-label="Favorit"`), tombol salin nama pengguna dan salin URL 44 px (hanya bila URL ada). Border steel; hover border edge dan garis aksen kiri; bukan kartu bersarang.
 - **Detail:** laci kanan di desktop, sheet bawah di ponsel. Menampilkan nama pengguna + tombol salin, URL (`nilai-url`) + tombol salin URL, lencana favorit (`lencana-favorit`), kata sandi dan catatan tersembunyi dengan tombol Tampilkan/Salin yang diikat verifikasi.
-- **Formulir entri:** dialog di desktop; field Judul, Nama pengguna, Kata sandi (meter kekuatan 4 ruas + label Lemah/Cukup/Kuat/Sangat kuat, `aria-live="polite"`), URL (opsional), favorit, Catatan. Generator bawaan mengikuti prefs.
+- **Formulir entri:** dialog di desktop dengan tombol tutup ikon 44 px di kanan atas header dan Batal di bawah; field Judul, Nama pengguna, Kata sandi (meter kekuatan 4 ruas + label Lemah/Cukup/Kuat/Sangat kuat, `aria-live="polite"`), URL (opsional), favorit, Catatan, tag, dan 2FA. Chip tag, tombol hapus tag, dan saran tag setinggi 44 px. Generator bawaan mengikuti prefs.
 - **Pengaturan:** dialog/sheet "RUANG KENDALI" berisi tema (kartu pratinjau Malam/Fajar), aksen (Emas/Zamrud/Nilam/Delima), gerakan (Ikuti sistem/Penuh/Dikurangi), bahasa (Indonesia/English), dan bawaan generator (mode, panjang/jumlah kata, opsi karakter, preset). Tersimpan di `localStorage` (`kuroveil-prefs`). Pilihan bahasa mengganti seluruh teks UI dan pesan galat yang dikenal; atribut `<html lang>` ikut diperbarui.
 - **Navigation:** satu baris BrandBar; tidak ada rail navigasi multi-halaman karena aplikasi satu layar per fase. Tombol back Android menutup overlay teratas lebih dulu (pengaturan, detail, formulir, verifikasi, konfirmasi) dan mengabaikannya saat aksi overlay sedang sibuk; tanpa overlay, back kembali ke perilaku keluar bawaan sistem.
 - **List:** daftar kartu grid 1 kolom di ponsel, 2 kolom di layar lebar; keadaan kosong berupa panel putus-putus dengan ikon dan teks yang sudah ditentukan.
 - **Feedback:** toast kertas dengan ikon centang dan garis aksen; status memuat dengan spinner; galat inline alert dengan ikon; sukses diumumkan lewat `role="status"`.
-- **Signature moves:** bidang polos di belakang seluruh aplikasi; kertas bergaris di setiap panel dan kartu; segel `K` di BrandBar, favicon, ikon aplikasi, dan splash; kurung sudut pada overlay.
+- **Signature moves:** bidang polos di belakang seluruh aplikasi; kertas polos di setiap panel dan kartu; segel `K` di BrandBar, favicon, ikon aplikasi, dan splash; kurung sudut pada overlay.
 
 ## 6. Motion
 
@@ -131,13 +132,14 @@ Material & dekorasi: `.kv-panel` bergaris horizontal 32 px dengan kilau atas 1 p
 ## 8. Do / Don't
 
 **Do**
-- Pertahankan tanah polos sesuai tema (beludru hijau gelap di Malam, linen hangat di Fajar), kertas krem bergaris, dan satu aksen permata yang bisa dipilih pemilik.
+- Pertahankan tanah polos sesuai tema (beludru hijau gelap di Malam, linen hangat di Fajar), kertas krem polos, dan satu aksen permata yang bisa dipilih pemilik.
 - Pertahankan Fraunces untuk display, Instrument Sans untuk UI, JetBrains Mono untuk data.
 - Jaga kontras AA di kedua tema dan keempat aksen; uji elemen kertas dan elemen beludru.
 - Jaga target sentuh 44 px, fokus terlihat, dan reduced motion di kedua jalur (sistem dan preferensi aplikasi).
 - Pakai ikon lucide satu set dengan peran yang konsisten.
 
 **Don't**
+- Garis latar, garis buku, pola, atau gradien pada kertas; kertas harus tetap polos.
 - Gradient teks, kaca buram berlapis, ungu-biru neon, emoji sebagai ikon, atau glow berlebih.
 - Kartu bersarang tanpa fungsi, trio kartu ikon seragam, atau loop dekoratif.
 - Menyebut proses atau alat bantu di kode atau DOM.
@@ -151,4 +153,4 @@ Material & dekorasi: `.kv-panel` bergaris horizontal 32 px dengan kilau atas 1 p
 - [x] Reduced motion bermakna (sistem dan pilihan aplikasi)
 - [x] Semua state: hover, fokus, aktif, nonaktif, memuat, galat, kosong, terverifikasi, pengaturan di semua fase
 - [x] Tidak ada error konsol atau permintaan gagal
-- [ ] Catatan sisa: uji perangkat Android fisik belum dilakukan untuk perubahan UI ini, termasuk inset top bar, splash peluncuran, dan ikon launcher.
+- [ ] Catatan sisa: perubahan audit UI ini belum diuji di perangkat Android sampai build rilis berikutnya dipasang dan diperiksa.

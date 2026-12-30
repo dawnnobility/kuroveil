@@ -162,7 +162,7 @@ export function GeneratorPanel({ onUse }: GeneratorPanelProps) {
   const tabClass = (active: boolean) =>
     `inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-[3px] border px-3 py-2 text-sm font-medium transition-colors duration-150 ${
       active
-        ? "border-kv-amber/60 bg-kv-amber/15 text-kv-amber"
+        ? "border-kv-amber bg-kv-obsidian text-kv-amber"
         : "border-transparent text-kv-fog hover:bg-kv-graphite hover:text-kv-aluminium"
     }`;
 

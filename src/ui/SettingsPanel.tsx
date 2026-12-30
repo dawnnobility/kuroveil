@@ -349,7 +349,7 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
   const tabClass = (active: boolean) =>
     `inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-[3px] border px-3 py-2 text-sm font-medium transition-colors duration-150 ${
       active
-        ? "border-kv-amber/60 bg-kv-amber/15 text-kv-amber"
+        ? "border-kv-amber bg-kv-obsidian text-kv-amber"
         : "border-transparent text-kv-fog hover:bg-kv-graphite hover:text-kv-aluminium"
     }`;
 
@@ -445,20 +445,18 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
                       className={`${preview} block h-12 w-full rounded-[3px] border border-kv-line`}
                     />
                     <span className="flex items-center justify-between gap-2">
-                      <span className="flex min-w-0 flex-col gap-0.5">
-                        <span className="flex items-center gap-1.5 text-sm font-semibold text-kv-aluminium">
-                          <Icon
-                            aria-hidden="true"
-                            strokeWidth={1.75}
-                            className="size-3.5 text-kv-amber"
-                          />
-                          {label}
-                        </span>
-                        <span className="text-xs font-normal text-kv-fog">
-                          {hint}
-                        </span>
+                      <span className="flex min-w-0 items-center gap-1.5 text-sm font-semibold text-kv-aluminium">
+                        <Icon
+                          aria-hidden="true"
+                          strokeWidth={1.75}
+                          className="size-3.5 shrink-0 text-kv-amber"
+                        />
+                        {label}
                       </span>
                       <span className="kv-radio-dot" aria-hidden="true" />
+                    </span>
+                    <span className="text-xs font-normal text-kv-fog">
+                      {hint}
                     </span>
                   </label>
                 );

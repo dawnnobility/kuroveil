@@ -898,21 +898,33 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
           >
             <span className="kv-keyline" />
             <div className="flex min-h-0 flex-col gap-4 overflow-y-auto p-5 sm:p-6">
-            <div className="flex items-start gap-3">
-              <span className="kv-icon-badge" aria-hidden="true">
-                <SquarePen className="size-5" strokeWidth={1.75} />
-              </span>
-              <div className="flex min-w-0 flex-col gap-1">
-                <p className="kv-eyebrow">
-                  {entry ? t.entryForm.eyebrowEdit : t.entryForm.eyebrowNew}
-                </p>
-                <h2
-                  id={dialogTitleId}
-                  className="font-display text-2xl leading-tight text-kv-aluminium"
-                >
-                  {entry ? t.entryForm.titleEdit : t.entryForm.titleNew}
-                </h2>
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex min-w-0 items-start gap-3">
+                <span className="kv-icon-badge" aria-hidden="true">
+                  <SquarePen className="size-5" strokeWidth={1.75} />
+                </span>
+                <div className="flex min-w-0 flex-col gap-1">
+                  <p className="kv-eyebrow">
+                    {entry ? t.entryForm.eyebrowEdit : t.entryForm.eyebrowNew}
+                  </p>
+                  <h2
+                    id={dialogTitleId}
+                    className="font-display text-2xl leading-tight text-kv-aluminium"
+                  >
+                    {entry ? t.entryForm.titleEdit : t.entryForm.titleNew}
+                  </h2>
+                </div>
               </div>
+              <button
+                type="button"
+                data-testid="tombol-tutup-entri"
+                aria-label={t.common.close}
+                onClick={handleClose}
+                disabled={saving}
+                className="kv-icon-btn"
+              >
+                <X aria-hidden="true" className="size-4" />
+              </button>
             </div>
 
             {loading ? (
@@ -1019,7 +1031,7 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
                             data-testid={`tombol-jenis-${option}`}
                             aria-pressed={selected}
                             onClick={() => selectKind(option)}
-                            className={`kv-btn min-h-11 min-w-0 px-2 ${
+                            className={`kv-btn min-h-11 min-w-0 flex-col gap-0.5 px-1.5 py-1.5 min-[375px]:flex-row min-[375px]:gap-2 min-[375px]:px-2 min-[375px]:py-2 ${
                               selected ? "kv-btn-secondary" : "kv-btn-quiet"
                             }`}
                           >
@@ -1604,7 +1616,7 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
                         <li
                           key={tag}
                           data-testid={`chip-tag-${tag}`}
-                          className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-kv-steel bg-kv-obsidian/70 py-1 pr-1 pl-3 text-sm text-kv-aluminium"
+                          className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-kv-steel bg-kv-obsidian/70 pr-1 pl-3 text-sm text-kv-aluminium"
                         >
                           <span>{tag}</span>
                           <button
@@ -1612,7 +1624,7 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
                             data-testid={`hapus-tag-${tag}`}
                             aria-label={t.tags.removeAria(tag)}
                             onClick={() => removeTag(tag)}
-                            className="inline-flex size-7 items-center justify-center rounded-full text-kv-fog transition-colors hover:text-kv-alert"
+                            className="inline-flex size-11 items-center justify-center rounded-full text-kv-fog transition-colors hover:text-kv-alert"
                           >
                             <X aria-hidden="true" className="size-3.5" />
                           </button>
@@ -1631,7 +1643,7 @@ export function EntryForm({ entry, onClose, onSaved }: EntryFormProps) {
                           type="button"
                           data-testid={`saran-tag-${tag}`}
                           onClick={() => addTag(tag)}
-                          className="inline-flex min-h-8 items-center rounded-full border border-kv-steel px-2.5 text-xs text-kv-fog transition-colors hover:border-kv-amber/60 hover:text-kv-aluminium"
+                          className="inline-flex min-h-11 items-center rounded-full border border-kv-steel px-3 text-sm text-kv-fog transition-colors hover:border-kv-amber/60 hover:text-kv-aluminium"
                         >
                           + {tag}
                         </button>

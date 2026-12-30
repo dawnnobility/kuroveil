@@ -346,19 +346,24 @@ describe("EntryForm mode tambah", () => {
     expect(screen.queryByTestId("lembar-verifikasi")).not.toBeInTheDocument();
   });
 
-  it("Batal memanggil onClose dan Escape menutup saat tidak sibuk", async () => {
+  it("tombol Tutup, Batal, dan Escape menutup form saat tidak sibuk", async () => {
     const user = userEvent.setup();
     const onClose = vi.fn();
     const { rerender } = render(
       <EntryForm entry={null} onClose={onClose} onSaved={vi.fn()} />,
     );
 
-    await user.click(screen.getByRole("button", { name: "Batal" }));
+    const closeButton = screen.getByTestId("tombol-tutup-entri");
+    expect(closeButton).toHaveAccessibleName("Tutup");
+    await user.click(closeButton);
     expect(onClose).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole("button", { name: "Batal" }));
+    expect(onClose).toHaveBeenCalledTimes(2);
 
     rerender(<EntryForm entry={null} onClose={onClose} onSaved={vi.fn()} />);
     fireEvent.keyDown(window, { key: "Escape" });
-    expect(onClose).toHaveBeenCalledTimes(2);
+    expect(onClose).toHaveBeenCalledTimes(3);
   });
 
   it("Escape tidak menutup form saat VerifySheet terbuka", async () => {
