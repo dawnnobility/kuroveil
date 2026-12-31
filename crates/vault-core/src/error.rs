@@ -20,6 +20,8 @@ pub enum VaultError {
     InvalidMasterPassword,
     #[error("Parameter kunci tidak didukung.")]
     UnsupportedKdf,
+    #[error("Versi skema brankas tidak didukung.")]
+    UnsupportedSchema,
     #[error("Gagal menyimpan brankas.")]
     StorageFailed,
     #[error("Berkas cadangan tidak valid.")]
@@ -42,6 +44,7 @@ impl VaultError {
             Self::InvalidEntry(_) => "INVALID_ENTRY",
             Self::InvalidMasterPassword => "INVALID_MASTER_PASSWORD",
             Self::UnsupportedKdf => "UNSUPPORTED_KDF",
+            Self::UnsupportedSchema => "UNSUPPORTED_SCHEMA",
             Self::StorageFailed => "STORAGE_FAILED",
             Self::InvalidBackup => "INVALID_BACKUP",
             Self::TooManyAttempts(_) => "TOO_MANY_ATTEMPTS",
@@ -56,7 +59,7 @@ mod tests {
 
     #[test]
     fn kode_dan_pesan_galat_sesuai_kontrak() {
-        let cases: [(VaultError, &str, &str); 12] = [
+        let cases: [(VaultError, &str, &str); 13] = [
             (
                 VaultError::InvalidCredentials,
                 "INVALID_CREDENTIALS",
@@ -92,6 +95,11 @@ mod tests {
                 VaultError::UnsupportedKdf,
                 "UNSUPPORTED_KDF",
                 "Parameter kunci tidak didukung.",
+            ),
+            (
+                VaultError::UnsupportedSchema,
+                "UNSUPPORTED_SCHEMA",
+                "Versi skema brankas tidak didukung.",
             ),
             (
                 VaultError::StorageFailed,

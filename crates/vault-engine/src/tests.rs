@@ -1626,13 +1626,13 @@ fn verifikasi_cadangan_menghitung_isi_dan_mencatat_gagal_sandi() {
         checked,
         BackupCheck {
             entries: 1,
-            schema: 3,
+            schema: 4,
             same_vault: true,
         }
     );
     assert_eq!(
         serde_json::to_value(&checked).unwrap(),
-        json!({"entries": 1, "schema": 3, "sameVault": true})
+        json!({"entries": 1, "schema": 4, "sameVault": true})
     );
     assert_eq!(judul(&mut engine), entries_before);
     assert_eq!(
@@ -1648,7 +1648,7 @@ fn verifikasi_cadangan_menghitung_isi_dan_mencatat_gagal_sandi() {
         cek_cadangan(&mut engine, &mut throttle, &other, NEW_MASTER).unwrap(),
         BackupCheck {
             entries: 1,
-            schema: 3,
+            schema: 4,
             same_vault: false,
         }
     );
@@ -1698,7 +1698,7 @@ fn restore_merge_tanpa_perubahan_menghasilkan_unchanged_dan_menutup_sewa_klip() 
         cek_cadangan(&mut engine, &mut throttle, &own, MASTER).unwrap(),
         BackupCheck {
             entries: 1,
-            schema: 3,
+            schema: 4,
             same_vault: true,
         }
     );
@@ -1711,7 +1711,7 @@ fn restore_merge_tanpa_perubahan_menghasilkan_unchanged_dan_menutup_sewa_klip() 
     let backup = backup_dari_vault(
         NEW_MASTER,
         Vault {
-            schema: 3,
+            schema: 4,
             entries: vec![backup_entry(
                 &local,
                 "Lokal",
@@ -1720,6 +1720,8 @@ fn restore_merge_tanpa_perubahan_menghasilkan_unchanged_dan_menutup_sewa_klip() 
                 Some(0),
             )],
             settings: VaultSettings::default(),
+            tombstones: Vec::new(),
+            sync: None,
         },
     );
 
@@ -1768,7 +1770,7 @@ fn restore_merge_terkunci_sandi_salah_abort_dan_throttle() {
     let backup = backup_dari_vault(
         NEW_MASTER,
         Vault {
-            schema: 3,
+            schema: 4,
             entries: vec![backup_entry(
                 "entri-baru",
                 "Tambahan",
@@ -1777,6 +1779,8 @@ fn restore_merge_terkunci_sandi_salah_abort_dan_throttle() {
                 Some(1_000),
             )],
             settings: VaultSettings::default(),
+            tombstones: Vec::new(),
+            sync: None,
         },
     );
     engine.lock().unwrap();
@@ -1896,7 +1900,7 @@ fn restore_merge_menambah_memperbarui_dan_mempertahankan_header() {
     let backup = backup_dari_vault(
         NEW_MASTER,
         Vault {
-            schema: 3,
+            schema: 4,
             entries: vec![
                 backup_entry(&update, "Update", "budi", "dari-cadangan", Some(20_000)),
                 backup_entry(&tetap, "Tetap", "budi", "cadangan-kalah", Some(10_000)),
@@ -1909,6 +1913,8 @@ fn restore_merge_menambah_memperbarui_dan_mempertahankan_header() {
                 ),
             ],
             settings: VaultSettings::default(),
+            tombstones: Vec::new(),
+            sync: None,
         },
     );
 

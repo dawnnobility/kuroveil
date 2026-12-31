@@ -1,4 +1,5 @@
 use serde::Serialize;
+use vault_core::sync::SyncError;
 use vault_core::{ImportError, VaultError};
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -102,6 +103,73 @@ impl CommandError {
             "Tidak bisa membuka pengaturan isi otomatis.",
         )
     }
+
+    pub fn sync_code_invalid() -> Self {
+        Self::fixed("SYNC_CODE_INVALID", "Kode Penghubung tidak valid.")
+    }
+
+    pub fn sync_unauthorized() -> Self {
+        Self::fixed(
+            "SYNC_UNAUTHORIZED",
+            "Kode Penghubung sudah tidak berlaku di cloud.",
+        )
+    }
+
+    pub fn sync_offline() -> Self {
+        Self::fixed(
+            "SYNC_OFFLINE",
+            "Tidak bisa terhubung ke cloud. Periksa koneksi internet.",
+        )
+    }
+
+    pub fn sync_rejected() -> Self {
+        Self::fixed("SYNC_REJECTED", "Cloud menolak permintaan sinkronisasi.")
+    }
+
+    pub fn sync_busy() -> Self {
+        Self::fixed("SYNC_BUSY", "Sinkronisasi sedang berjalan.")
+    }
+
+    pub fn sync_conflict() -> Self {
+        Self::fixed(
+            "SYNC_CONFLICT",
+            "Sinkronisasi tetap bentrok setelah beberapa percobaan.",
+        )
+    }
+
+    pub fn sync_cloud_unreadable() -> Self {
+        Self::fixed(
+            "SYNC_CLOUD_UNREADABLE",
+            "Brankas di cloud tidak bisa dibuka dengan kunci ini.",
+        )
+    }
+
+    pub fn sync_cloud_mismatch() -> Self {
+        Self::fixed(
+            "SYNC_CLOUD_MISMATCH",
+            "Brankas di cloud berasal dari brankas lain.",
+        )
+    }
+
+    pub fn sync_active() -> Self {
+        Self::fixed(
+            "SYNC_ACTIVE",
+            "Matikan sinkronisasi sebelum mengganti isi brankas.",
+        )
+    }
+
+    pub fn master_password_conflict() -> Self {
+        Self::fixed(
+            "MASTER_PASSWORD_CONFLICT",
+            "Kata sandi induk berubah di dua perangkat. Pilih yang dipertahankan.",
+        )
+    }
+
+    pub fn from_sync(error: SyncError) -> Self {
+        match error {
+            SyncError::CodeInvalid | SyncError::KeyInvalid => Self::sync_code_invalid(),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -111,7 +179,7 @@ mod tests {
 
     #[test]
     fn from_vault_memetakan_semua_varian_ke_kode_dan_pesan() {
-        let cases: [(VaultError, &str, &str); 12] = [
+        let cases: [(VaultError, &str, &str); 13] = [
             (
                 VaultError::InvalidCredentials,
                 "INVALID_CREDENTIALS",
@@ -147,6 +215,11 @@ mod tests {
                 VaultError::UnsupportedKdf,
                 "UNSUPPORTED_KDF",
                 "Parameter kunci tidak didukung.",
+            ),
+            (
+                VaultError::UnsupportedSchema,
+                "UNSUPPORTED_SCHEMA",
+                "Versi skema brankas tidak didukung.",
             ),
             (
                 VaultError::StorageFailed,
@@ -310,6 +383,76 @@ mod tests {
                 serde_json::to_value(&error).unwrap(),
                 serde_json::json!({"code": code, "message": message})
             );
+        }
+    }
+
+    #[test]
+    fn helper_kode_sync_dan_from_sync_memakai_pesan_tabel_desain() {
+        let cases = [
+            (
+                CommandError::sync_code_invalid(),
+                "SYNC_CODE_INVALID",
+                "Kode Penghubung tidak valid.",
+            ),
+            (
+                CommandError::sync_unauthorized(),
+                "SYNC_UNAUTHORIZED",
+                "Kode Penghubung sudah tidak berlaku di cloud.",
+            ),
+            (
+                CommandError::sync_offline(),
+                "SYNC_OFFLINE",
+                "Tidak bisa terhubung ke cloud. Periksa koneksi internet.",
+            ),
+            (
+                CommandError::sync_rejected(),
+                "SYNC_REJECTED",
+                "Cloud menolak permintaan sinkronisasi.",
+            ),
+            (
+                CommandError::sync_busy(),
+                "SYNC_BUSY",
+                "Sinkronisasi sedang berjalan.",
+            ),
+            (
+                CommandError::sync_conflict(),
+                "SYNC_CONFLICT",
+                "Sinkronisasi tetap bentrok setelah beberapa percobaan.",
+            ),
+            (
+                CommandError::sync_cloud_unreadable(),
+                "SYNC_CLOUD_UNREADABLE",
+                "Brankas di cloud tidak bisa dibuka dengan kunci ini.",
+            ),
+            (
+                CommandError::sync_cloud_mismatch(),
+                "SYNC_CLOUD_MISMATCH",
+                "Brankas di cloud berasal dari brankas lain.",
+            ),
+            (
+                CommandError::sync_active(),
+                "SYNC_ACTIVE",
+                "Matikan sinkronisasi sebelum mengganti isi brankas.",
+            ),
+            (
+                CommandError::master_password_conflict(),
+                "MASTER_PASSWORD_CONFLICT",
+                "Kata sandi induk berubah di dua perangkat. Pilih yang dipertahankan.",
+            ),
+        ];
+        for (error, code, message) in cases {
+            assert_eq!(error.code, code);
+            assert_eq!(error.message, message);
+            assert_eq!(error.retry_after_seconds, None);
+            assert_eq!(
+                serde_json::to_value(&error).unwrap(),
+                serde_json::json!({"code": code, "message": message})
+            );
+        }
+
+        use vault_core::sync::SyncError;
+        for error in [SyncError::CodeInvalid, SyncError::KeyInvalid] {
+            assert_eq!(CommandError::from_sync(error), CommandError::sync_code_invalid());
         }
     }
 

@@ -299,7 +299,7 @@ fn export_backup_menyaring_nama_dan_impor_lewat_base64() {
     assert_eq!(verify["ok"], true, "verify: {verify}");
     assert_eq!(
         verify["value"],
-        json!({ "entries": 1, "schema": 3, "sameVault": true })
+        json!({ "entries": 1, "schema": 4, "sameVault": true })
     );
 
     let rusak = sesi.call("import_preview", json!({ "bytesBase64": "bukan base64!!" }));

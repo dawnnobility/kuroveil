@@ -1,7 +1,8 @@
 use std::cmp::Reverse;
+use std::fmt;
 
 use serde::{Deserialize, Serialize};
-use zeroize::{Zeroize, ZeroizeOnDrop};
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use crate::constants::{
     BACKGROUND_GRACE_CHOICES_MS, BACKGROUND_GRACE_MS, IDLE_LOCK_CHOICES_MS, IDLE_LOCK_MS,
@@ -117,11 +118,44 @@ pub struct Entry {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Tombstone {
+    pub id: String,
+    pub deleted_at: u64,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SyncConfig {
+    pub room_id: String,
+    pub key: Zeroizing<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_key: Option<Zeroizing<String>>,
+}
+
+impl fmt::Debug for SyncConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SyncConfig")
+            .field("room_id", &self.room_id)
+            .field("key", &"<disamarkan>")
+            .field(
+                "pending_key",
+                &self.pending_key.as_ref().map(|_| "<disamarkan>"),
+            )
+            .finish()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Vault {
     pub schema: u32,
     pub entries: Vec<Entry>,
     #[serde(default)]
     pub settings: VaultSettings,
+    #[serde(default)]
+    pub tombstones: Vec<Tombstone>,
+    #[serde(default)]
+    pub sync: Option<SyncConfig>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -234,7 +268,40 @@ impl Vault {
             schema: SCHEMA_VERSION,
             entries: Vec::new(),
             settings: VaultSettings::default(),
+            tombstones: Vec::new(),
+            sync: None,
         }
+    }
+
+    pub fn migrate(mut self) -> Result<Self, VaultError> {
+        if self.schema == 0 || self.schema > SCHEMA_VERSION {
+            return Err(VaultError::UnsupportedSchema);
+        }
+        if self.schema < SCHEMA_VERSION {
+            self.schema = SCHEMA_VERSION;
+        }
+        Ok(self)
+    }
+
+    pub fn validate(&self) -> Result<(), VaultError> {
+        if self.schema == 0 || self.schema > SCHEMA_VERSION {
+            return Err(VaultError::UnsupportedSchema);
+        }
+        if self
+            .tombstones
+            .iter()
+            .any(|tombstone| tombstone.id.is_empty() || tombstone.deleted_at == 0)
+        {
+            return Err(VaultError::InvalidEntry(
+                "Penanda hapus tidak valid.".to_string(),
+            ));
+        }
+        if let Some(sync) = &self.sync {
+            crate::sync::validate_sync_config(sync).map_err(|_| {
+                VaultError::InvalidEntry("Konfigurasi sinkronisasi tidak valid.".to_string())
+            })?;
+        }
+        Ok(())
     }
 
     pub fn entry(&self, id: &str) -> Option<&Entry> {
@@ -417,12 +484,23 @@ impl Vault {
         Ok(entry.meta())
     }
 
-    pub fn remove(&mut self, id: &str) -> Result<(), VaultError> {
+    pub fn remove(&mut self, id: &str, now_ms: u64) -> Result<(), VaultError> {
         let index = self
             .entries
             .iter()
             .position(|entry| entry.id == id)
             .ok_or(VaultError::EntryNotFound)?;
+        match self
+            .tombstones
+            .iter_mut()
+            .find(|tombstone| tombstone.id == id)
+        {
+            Some(tombstone) => tombstone.deleted_at = tombstone.deleted_at.max(now_ms),
+            None => self.tombstones.push(Tombstone {
+                id: id.to_string(),
+                deleted_at: now_ms,
+            }),
+        }
         self.entries.remove(index);
         Ok(())
     }
@@ -435,7 +513,7 @@ mod tests {
 
     use super::{
         CardFields, Entry, EntryFilter, EntryInput, EntryKind, EntryMeta, EntrySort, SecretField,
-        TotpChange, TotpInput, Vault, VaultSettings,
+        SyncConfig, Tombstone, TotpChange, TotpInput, Vault, VaultSettings,
     };
     use crate::constants::{
         NOTES_MAX_CHARS, PASSWORD_MAX_CHARS, SCHEMA_VERSION, TITLE_MAX_CHARS, URL_MAX_CHARS,
@@ -532,9 +610,11 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&vault).unwrap(),
             json!({
-                "schema": 3,
+                "schema": 4,
                 "entries": [],
-                "settings": {"idleLockMs": 120000, "backgroundGraceMs": 30000}
+                "settings": {"idleLockMs": 120000, "backgroundGraceMs": 30000},
+                "tombstones": [],
+                "sync": null
             })
         );
     }
@@ -885,12 +965,22 @@ mod tests {
             .upsert(input(None, "Dua", "", "rahasia", ""), 0, &mut id_rng(2))
             .unwrap();
 
-        assert_eq!(vault.remove(&a.id), Ok(()));
+        assert_eq!(vault.remove(&a.id, 1_000), Ok(()));
         assert!(vault.entry(&a.id).is_none());
         assert!(vault.entry(&b.id).is_some());
-        assert_eq!(vault.remove(&a.id), Err(VaultError::EntryNotFound));
-        assert_eq!(vault.remove("tidak-ada"), Err(VaultError::EntryNotFound));
+        assert_eq!(vault.remove(&a.id, 2_000), Err(VaultError::EntryNotFound));
+        assert_eq!(
+            vault.remove("tidak-ada", 2_000),
+            Err(VaultError::EntryNotFound)
+        );
         assert_eq!(vault.entries.len(), 1);
+        assert_eq!(
+            vault.tombstones,
+            vec![Tombstone {
+                id: a.id.clone(),
+                deleted_at: 1_000,
+            }]
+        );
     }
 
     #[test]
@@ -905,6 +995,8 @@ mod tests {
                 entry("e", "Alpha", "Budi", "p", ""),
             ],
             settings: VaultSettings::default(),
+            tombstones: Vec::new(),
+            sync: None,
         };
         let metas = vault.sorted_meta();
         let ids: Vec<&str> = metas.iter().map(|m| m.id.as_str()).collect();
@@ -998,12 +1090,16 @@ mod tests {
             schema: SCHEMA_VERSION,
             entries: vec![entry("a", "Bank", "budi", "rahasia", "catatan")],
             settings: VaultSettings::default(),
+            tombstones: Vec::new(),
+            sync: None,
         };
         let value = serde_json::to_value(&vault).unwrap();
-        assert_eq!(value.as_object().unwrap().len(), 3);
+        assert_eq!(value.as_object().unwrap().len(), 5);
         assert!(value.get("schema").is_some());
         assert!(value.get("entries").is_some());
         assert!(value.get("settings").is_some());
+        assert_eq!(value["tombstones"], json!([]));
+        assert_eq!(value["sync"], json!(null));
         let entry_value = &value["entries"][0];
         let mut keys: Vec<&str> = entry_value
             .as_object()
@@ -1196,6 +1292,8 @@ mod tests {
                 entry_lengkap("d", "alpha", "budi", "p", "", "", false),
             ],
             settings: VaultSettings::default(),
+            tombstones: Vec::new(),
+            sync: None,
         };
         let metas = vault.sorted_meta();
         let ids: Vec<&str> = metas.iter().map(|m| m.id.as_str()).collect();
@@ -1211,6 +1309,8 @@ mod tests {
         fn assert_zeroize<T: Zeroize + ZeroizeOnDrop>() {}
         assert_zeroize::<Entry>();
         assert_zeroize::<Vault>();
+        assert_zeroize::<Tombstone>();
+        assert_zeroize::<SyncConfig>();
 
         let mut ent = entry_lengkap(
             "a",
@@ -1234,9 +1334,22 @@ mod tests {
             schema: SCHEMA_VERSION,
             entries: vec![entry("a", "Bank", "budi", "rahasia", "catatan")],
             settings: VaultSettings::default(),
+            tombstones: vec![Tombstone {
+                id: "a".to_string(),
+                deleted_at: 1_000,
+            }],
+            sync: Some(SyncConfig {
+                room_id: "0123456789abcdef0123456789abcdef".to_string(),
+                key: zeroize::Zeroizing::new(
+                    "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8".to_string(),
+                ),
+                pending_key: None,
+            }),
         };
         vault.zeroize();
         assert!(vault.entries.is_empty());
+        assert!(vault.tombstones.is_empty());
+        assert!(vault.sync.is_none());
         assert_eq!(vault.schema, 0);
     }
 
@@ -1322,6 +1435,8 @@ mod tests {
             schema: SCHEMA_VERSION,
             entries: vec![a, b, c],
             settings: VaultSettings::default(),
+            tombstones: Vec::new(),
+            sync: None,
         };
         let ids = |metas: Vec<EntryMeta>| -> Vec<String> {
             metas.into_iter().map(|meta| meta.id).collect()
@@ -1385,15 +1500,175 @@ mod tests {
     }
 
     #[test]
-    fn skema_tiga_dan_konstanta_baru_tersedia() {
-        assert_eq!(SCHEMA_VERSION, 3);
-        assert_eq!(Vault::empty().schema, 3);
+    fn skema_empat_dan_konstanta_sync_tersedia() {
+        assert_eq!(SCHEMA_VERSION, 4);
+        assert_eq!(Vault::empty().schema, 4);
         assert_eq!(crate::constants::TAG_MAX_COUNT, 10);
         assert_eq!(crate::constants::TAG_MAX_CHARS, 24);
         assert_eq!(crate::constants::PASSWORD_HISTORY_MAX_ITEMS, 5);
         assert_eq!(crate::constants::IMPORT_MAX_BYTES, 4 * 1024 * 1024);
         assert_eq!(crate::constants::IMPORT_MAX_ROWS, 2_000);
         assert_eq!(crate::constants::OTPAUTH_MAX_CHARS, 4_096);
+        assert_eq!(crate::constants::SYNC_MAX_BYTES, 4 * 1024 * 1024);
+        assert_eq!(crate::constants::ROOM_ID_HEX_LEN, 32);
+        assert_eq!(crate::constants::SYNC_KEY_LEN, 32);
+        assert_eq!(crate::constants::CONNECT_CODE_PREFIX, "KV1");
+        assert_eq!(crate::constants::SYNC_AUTH_DOMAIN, "kuroveil/v1/sync-auth");
+        assert!(!crate::constants::WRAP_HASH_DOMAIN.is_empty());
+    }
+
+    #[test]
+    fn vault_skema_lama_dimigrasi_ke_empat_tanpa_tombstone_dan_sync() {
+        for schema in [1u32, 2, 3] {
+            let vault: Vault = serde_json::from_str(&format!(
+                r#"{{"schema":{schema},"entries":[{{"id":"a","title":"Bank","username":"budi","password":"rahasia","notes":""}}],"settings":{{"idleLockMs":60000,"backgroundGraceMs":30000}}}}"#
+            ))
+            .unwrap();
+            assert_eq!(vault.schema, schema);
+            assert!(vault.tombstones.is_empty());
+            assert!(vault.sync.is_none());
+            let migrated = vault.migrate().unwrap();
+            assert_eq!(migrated.schema, 4);
+            assert_eq!(migrated.schema, SCHEMA_VERSION);
+            assert!(migrated.tombstones.is_empty());
+            assert!(migrated.sync.is_none());
+            assert_eq!(migrated.entries.len(), 1);
+            assert_eq!(migrated.entries[0].title, "Bank");
+            assert_eq!(migrated.settings.idle_lock_ms, 60_000);
+        }
+
+        let mut future = Vault::empty();
+        future.schema = SCHEMA_VERSION + 1;
+        assert_eq!(future.migrate(), Err(VaultError::UnsupportedSchema));
+    }
+
+    #[test]
+    fn remove_memindahkan_entri_ke_tombstone_dan_menyimpan_waktu_terbesar() {
+        let mut vault = Vault::empty();
+        let mut awal = entry("a", "Satu", "", "rahasia", "");
+        awal.updated_at = Some(1_000);
+        vault.entries.push(awal);
+        assert_eq!(vault.remove("a", 1_500), Ok(()));
+        assert!(vault.entries.is_empty());
+        assert_eq!(
+            vault.tombstones,
+            vec![Tombstone {
+                id: "a".to_string(),
+                deleted_at: 1_500,
+            }]
+        );
+
+        let mut kembali = entry("a", "Bank", "budi", "rahasia", "");
+        kembali.updated_at = Some(2_000);
+        vault.entries.push(kembali);
+        assert_eq!(vault.remove("a", 1_000), Ok(()));
+        assert!(vault.entries.is_empty());
+        assert_eq!(
+            vault.tombstones,
+            vec![Tombstone {
+                id: "a".to_string(),
+                deleted_at: 1_500,
+            }]
+        );
+
+        let value = serde_json::to_value(&vault.tombstones[0]).unwrap();
+        assert_eq!(value, json!({"id": "a", "deletedAt": 1_500}));
+        let back: Tombstone = serde_json::from_value(value).unwrap();
+        assert_eq!(back, vault.tombstones[0]);
+
+        let value_vault = serde_json::to_value(&vault).unwrap();
+        assert_eq!(
+            value_vault["tombstones"],
+            json!([{"id": "a", "deletedAt": 1_500}])
+        );
+        assert_eq!(value_vault["sync"], json!(null));
+    }
+
+    #[test]
+    fn sync_config_bisa_dideserialisasi_dan_pending_key_opsional() {
+        let room = "0123456789abcdef0123456789abcdef";
+        let key = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
+        let pending = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE";
+
+        let config: SyncConfig =
+            serde_json::from_str(&format!(r#"{{"roomId":"{room}","key":"{key}"}}"#)).unwrap();
+        assert_eq!(config.room_id, room);
+        assert_eq!(config.key.as_str(), key);
+        assert!(config.pending_key.is_none());
+        assert!(crate::sync::validate_sync_config(&config).is_ok());
+
+        let with_pending: SyncConfig = serde_json::from_str(&format!(
+            r#"{{"roomId":"{room}","key":"{key}","pendingKey":"{pending}"}}"#
+        ))
+        .unwrap();
+        assert_eq!(
+            with_pending.pending_key.as_deref().map(String::as_str),
+            Some(pending)
+        );
+        assert!(crate::sync::validate_sync_config(&with_pending).is_ok());
+        assert_eq!(
+            serde_json::to_value(&with_pending).unwrap(),
+            json!({"roomId": room, "key": key, "pendingKey": pending})
+        );
+
+        let printed = format!("{with_pending:?}");
+        assert!(!printed.contains(key));
+        assert!(!printed.contains(pending));
+        assert!(printed.contains("<disamarkan>"));
+
+        for bad in [
+            json!({"roomId": "0123456789abcdef0123456789abcde", "key": key}),
+            json!({"roomId": "0123456789ABCDEF0123456789abcdef", "key": key}),
+            json!({"roomId": room, "key": "AAAA"}),
+            json!({"roomId": room, "key": format!("{key}=")}),
+            json!({"roomId": room, "key": key, "pendingKey": "AAAA"}),
+        ] {
+            let config: SyncConfig = serde_json::from_value(bad).unwrap();
+            assert!(crate::sync::validate_sync_config(&config).is_err());
+        }
+
+        let mut config = config;
+        config.zeroize();
+        assert!(config.room_id.is_empty());
+        assert!(config.key.is_empty());
+    }
+
+    #[test]
+    fn vault_validate_menolak_tombstone_dan_sync_tidak_valid() {
+        let mut vault = Vault::empty();
+        vault.tombstones.push(Tombstone {
+            id: String::new(),
+            deleted_at: 1,
+        });
+        assert!(vault.validate().is_err());
+        vault.tombstones.clear();
+        vault.tombstones.push(Tombstone {
+            id: "a".to_string(),
+            deleted_at: 0,
+        });
+        assert!(vault.validate().is_err());
+        vault.tombstones.clear();
+
+        vault.sync = Some(SyncConfig {
+            room_id: "pendek".to_string(),
+            key: zeroize::Zeroizing::new("AAAA".to_string()),
+            pending_key: None,
+        });
+        assert!(vault.validate().is_err());
+
+        let mut valid = Vault::empty();
+        valid.tombstones.push(Tombstone {
+            id: "a".to_string(),
+            deleted_at: 10,
+        });
+        valid.sync = Some(SyncConfig {
+            room_id: "0123456789abcdef0123456789abcdef".to_string(),
+            key: zeroize::Zeroizing::new(
+                "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8".to_string(),
+            ),
+            pending_key: None,
+        });
+        assert_eq!(valid.validate(), Ok(()));
     }
 
     #[test]

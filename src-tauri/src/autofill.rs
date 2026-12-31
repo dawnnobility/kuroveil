@@ -339,6 +339,8 @@ mod tests {
             schema: SCHEMA_VERSION,
             entries,
             settings: VaultSettings::default(),
+            tombstones: Vec::new(),
+            sync: None,
         };
         let sealed = base.seal_payload(&dek, &vault, &mut OsRandom).unwrap();
         let json = sealed.to_json().unwrap();

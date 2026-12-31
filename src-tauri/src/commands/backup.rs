@@ -393,7 +393,7 @@ mod tests {
             check,
             BackupCheck {
                 entries: 0,
-                schema: 3,
+                schema: 4,
                 same_vault: true,
             }
         );

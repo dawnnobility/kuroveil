@@ -474,7 +474,7 @@ impl Session {
             .as_ref()
             .ok_or(VaultError::Locked)?
             .clone();
-        staged.remove(id)?;
+        staged.remove(id, now_ms)?;
         self.touch_activity(now_ms);
         Ok(staged)
     }
@@ -763,6 +763,8 @@ mod tests {
             schema: SCHEMA_VERSION,
             entries: sample_entries(),
             settings: VaultSettings::default(),
+            tombstones: Vec::new(),
+            sync: None,
         };
         base.seal_payload(&dek, &vault, &mut FakeRng::new([0x5au8; NONCE_LEN]))
             .unwrap()
@@ -1672,6 +1674,8 @@ mod tests {
             schema: SCHEMA_VERSION,
             entries,
             settings: VaultSettings::default(),
+            tombstones: Vec::new(),
+            sync: None,
         };
         let sealed = base
             .seal_payload(&dek, &vault, &mut FakeRng::new([0x5au8; NONCE_LEN]))
@@ -2102,6 +2106,8 @@ mod tests {
             schema: SCHEMA_VERSION,
             entries: vec![backup_a, backup_new, backup_b, backup_c],
             settings: VaultSettings::default(),
+            tombstones: Vec::new(),
+            sync: None,
         };
 
         let (merged, merge) = session.merged_vault(&backup, 50_000).unwrap();
@@ -2140,6 +2146,8 @@ mod tests {
                 entry_dari("cartu", EntryKind::Card, "Kartu", "", "", "catatan", ""),
             ],
             settings: VaultSettings::default(),
+            tombstones: Vec::new(),
+            sync: None,
         };
         let sealed = session
             .seal_staged(&merged, 3_000, &mut FakeRng::new([0x33u8; NONCE_LEN]))

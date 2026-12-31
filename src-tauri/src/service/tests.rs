@@ -2909,7 +2909,7 @@
             checked,
             BackupCheck {
                 entries: 1,
-                schema: 3,
+                schema: 4,
                 same_vault: true,
             }
         );
@@ -2924,7 +2924,7 @@
             h.service.verify_backup(&other, NEW_MASTER).unwrap(),
             BackupCheck {
                 entries: 1,
-                schema: 3,
+                schema: 4,
                 same_vault: false,
             }
         );
@@ -3196,7 +3196,7 @@
         let backup = backup_dari_vault(
             NEW_MASTER,
             Vault {
-                schema: 3,
+                schema: 4,
                 entries: vec![
                     backup_entry(
                         &update.id,
@@ -3221,6 +3221,8 @@
                     ),
                 ],
                 settings: VaultSettings::default(),
+                tombstones: Vec::new(),
+                sync: None,
             },
         );
 
@@ -3303,7 +3305,7 @@
         let backup = backup_dari_vault(
             NEW_MASTER,
             Vault {
-                schema: 3,
+                schema: 4,
                 entries: vec![backup_entry(
                     &local.id,
                     "Lokal",
@@ -3312,6 +3314,8 @@
                     Some(0),
                 )],
                 settings: VaultSettings::default(),
+                tombstones: Vec::new(),
+                sync: None,
             },
         );
         let primary_before = fs::read(h.dir.join(VAULT_FILE)).unwrap();
@@ -3412,7 +3416,7 @@
         let backup = backup_dari_vault(
             NEW_MASTER,
             Vault {
-                schema: 3,
+                schema: 4,
                 entries: vec![backup_entry(
                     "entri-baru",
                     "Tambahan",
@@ -3421,6 +3425,8 @@
                     Some(1_000),
                 )],
                 settings: VaultSettings::default(),
+                tombstones: Vec::new(),
+                sync: None,
             },
         );
         let primary_before = fs::read(h.dir.join(VAULT_FILE)).unwrap();

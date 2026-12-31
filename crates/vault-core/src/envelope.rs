@@ -199,23 +199,23 @@ impl Envelope {
         plaintext.zeroize();
         let mut vault = parsed.map_err(|_| VaultError::InvalidCredentials)?;
         let schema = vault.schema;
-        match schema {
-            SCHEMA_VERSION => Ok((vault, schema)),
-            LEGACY_SCHEMA_VERSION | 2 => {
-                for entry in &mut vault.entries {
-                    entry.kind = crate::model::EntryKind::Login;
-                    entry.tags.zeroize();
-                    entry.tags.clear();
-                    if let Some(mut card) = entry.card.take() {
-                        card.zeroize();
-                    }
-                    entry.password_history.clear();
-                }
-                vault.schema = SCHEMA_VERSION;
-                Ok((vault, schema))
-            }
-            _ => Err(VaultError::InvalidCredentials),
+        if !(LEGACY_SCHEMA_VERSION..=SCHEMA_VERSION).contains(&schema) {
+            return Err(VaultError::InvalidCredentials);
         }
+        if schema == LEGACY_SCHEMA_VERSION || schema == 2 {
+            for entry in &mut vault.entries {
+                entry.kind = crate::model::EntryKind::Login;
+                entry.tags.zeroize();
+                entry.tags.clear();
+                if let Some(mut card) = entry.card.take() {
+                    card.zeroize();
+                }
+                entry.password_history.clear();
+            }
+        }
+        let vault = vault.migrate().map_err(|_| VaultError::InvalidCredentials)?;
+        vault.validate().map_err(|_| VaultError::InvalidCredentials)?;
+        Ok((vault, schema))
     }
 }
 
@@ -232,7 +232,7 @@ mod tests {
     use crate::crypto::{seal_bytes, KdfCost, KdfParams};
     use crate::error::VaultError;
     use crate::key::{FakeRng, Key};
-    use crate::model::{EntryInput, Vault};
+    use crate::model::{EntryInput, Tombstone, Vault};
 
     const MASTER: &str = "frasa induk yang benar";
 
@@ -792,7 +792,7 @@ mod tests {
         let (base, dek) = zero_envelope();
         let cases: [&[u8]; 5] = [
             b"bukan json",
-            br#"{"schema":4,"entries":[]}"#,
+            br#"{"schema":5,"entries":[]}"#,
             br#"{"schema":0,"entries":[]}"#,
             br#"{"schema":1,"entries":[],"asing":true}"#,
             br#"{"schema":1,"entries":[{"id":"a","title":"T","username":"u","password":"p","notes":"","hasNotes":false}]}"#,
@@ -817,7 +817,7 @@ mod tests {
             let sealed = seal_bytes(
                 &dek,
                 AAD_PAYLOAD,
-                br#"{"schema":4,"entries":[]}"#,
+                br#"{"schema":5,"entries":[]}"#,
                 &mut FakeRng::new([0x5au8; NONCE_LEN]),
             )
             .unwrap();
@@ -900,7 +900,7 @@ mod tests {
     }
 
     #[test]
-    fn skema_satu_dan_dua_dinormalisasi_dan_skema_asing_ditolak() {
+    fn skema_satu_sampai_tiga_dimigrasi_dan_skema_asing_ditolak() {
         let legacy_one = br#"{
             "schema": 1,
             "entries": [{
@@ -914,7 +914,9 @@ mod tests {
         let (vault_one, key_one, schema_one) = env_one.unlock_with_schema(MASTER).unwrap();
         assert_eq!(schema_one, 1);
         assert_eq!(key_one.expose(), dek_one.expose());
-        assert_eq!(vault_one.schema, 3);
+        assert_eq!(vault_one.schema, 4);
+        assert!(vault_one.tombstones.is_empty());
+        assert!(vault_one.sync.is_none());
         assert_eq!(vault_one.entries.len(), 1);
         let entry = &vault_one.entries[0];
         assert_eq!(entry.id, "a");
@@ -941,7 +943,7 @@ mod tests {
         let (vault_two, key_two, schema_two) = env_two.unlock_with_schema(MASTER).unwrap();
         assert_eq!(schema_two, 2);
         assert_eq!(key_two.expose(), dek_two.expose());
-        assert_eq!(vault_two.schema, 3);
+        assert_eq!(vault_two.schema, 4);
         assert_eq!(vault_two.settings.idle_lock_ms, 60_000);
         let entry_two = &vault_two.entries[0];
         assert_eq!(entry_two.kind, crate::model::EntryKind::Login);
@@ -968,13 +970,68 @@ mod tests {
         let (env_three, _) = envelope_with_payload(modern);
         let (vault_three, _, schema_three) = env_three.unlock_with_schema(MASTER).unwrap();
         assert_eq!(schema_three, 3);
+        assert_eq!(vault_three.schema, 4);
+        assert!(vault_three.tombstones.is_empty());
+        assert!(vault_three.sync.is_none());
         let card_entry = &vault_three.entries[0];
         assert_eq!(card_entry.kind, crate::model::EntryKind::Card);
         assert_eq!(card_entry.card.as_ref().unwrap().holder, "Budi");
         let (_, _, migrated_three) = env_three.unlock_detailed(MASTER).unwrap();
-        assert!(!migrated_three);
+        assert!(migrated_three);
 
-        for bad in [0u32, 4, 99] {
+        let current = br#"{
+            "schema": 4,
+            "entries": [],
+            "tombstones": [{"id": "a", "deletedAt": 1500}],
+            "sync": {
+                "roomId": "0123456789abcdef0123456789abcdef",
+                "key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+            }
+        }"#;
+        let (env_four, dek_four) = envelope_with_payload(current);
+        let (vault_four, key_four, schema_four) = env_four.unlock_with_schema(MASTER).unwrap();
+        assert_eq!(schema_four, 4);
+        assert_eq!(key_four.expose(), dek_four.expose());
+        assert_eq!(vault_four.schema, 4);
+        assert_eq!(
+            vault_four.tombstones,
+            vec![Tombstone {
+                id: "a".to_string(),
+                deleted_at: 1_500,
+            }]
+        );
+        let sync = vault_four.sync.as_ref().unwrap();
+        assert_eq!(sync.room_id, "0123456789abcdef0123456789abcdef");
+        assert_eq!(
+            sync.key.as_str(),
+            "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        );
+        assert!(sync.pending_key.is_none());
+        let (_, _, migrated_four) = env_four.unlock_detailed(MASTER).unwrap();
+        assert!(!migrated_four);
+
+        let roundtrip = env_four.seal_payload(
+            &dek_four,
+            &vault_four,
+            &mut FakeRng::new([0x5au8; NONCE_LEN]),
+        )
+        .unwrap();
+        assert_eq!(roundtrip.unlock_with_dek(&dek_four).unwrap(), vault_four);
+
+        for bad in [
+            br#"{"schema":4,"entries":[],"tombstones":[{"id":"","deletedAt":1}]}"#.as_slice(),
+            br#"{"schema":4,"entries":[],"tombstones":[{"id":"a","deletedAt":0}]}"#.as_slice(),
+            br#"{"schema":4,"entries":[],"sync":{"roomId":"pendek","key":"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"}}"#.as_slice(),
+            br#"{"schema":4,"entries":[],"sync":{"roomId":"0123456789abcdef0123456789abcdef","key":"AAAA"}}"#.as_slice(),
+        ] {
+            let (env_bad, dek_bad) = envelope_with_payload(bad);
+            assert_eq!(
+                env_bad.unlock_with_dek(&dek_bad).unwrap_err(),
+                VaultError::InvalidCredentials
+            );
+        }
+
+        for bad in [0u32, 5, 99] {
             let payload = format!(r#"{{"schema":{bad},"entries":[]}}"#);
             let (env_bad, _) = envelope_with_payload(payload.as_bytes());
             assert!(matches!(

@@ -160,6 +160,8 @@ mod tests {
             schema: SCHEMA_VERSION,
             entries,
             settings: Default::default(),
+            tombstones: Vec::new(),
+            sync: None,
         }
     }
 
