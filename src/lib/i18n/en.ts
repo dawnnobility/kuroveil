@@ -478,5 +478,7 @@ export const en: Messages = {
       `Backup merged: ${added} added, ${updated} updated, ${unchanged} unchanged.`,
     imported: (imported: number, skippedDuplicates: number) =>
       `${imported} ${imported === 1 ? "entry" : "entries"} imported, ${skippedDuplicates} ${skippedDuplicates === 1 ? "duplicate" : "duplicates"} skipped.`,
+    clipboardClearFailed:
+      "Clipboard couldn't be cleared automatically. Remove the copied secret manually.",
   },
 };

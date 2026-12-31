@@ -68,7 +68,7 @@ describe("createWebApi", () => {
   it("memetakan perintah ke nama RPC dan menambahkan biometricUnlock false", async () => {
     const { client, request } = makeClient({
       vault_status: () => ({ hasVault: true, unlocked: false }),
-      session_check: () => ({ hasVault: true, unlocked: true }),
+      housekeeping: () => ({ hasVault: true, unlocked: true }),
       session_touch: () => ({ hasVault: true, unlocked: true }),
       vault_create: () => ({ hasVault: true, unlocked: true }),
     });
@@ -98,7 +98,7 @@ describe("createWebApi", () => {
 
     expect(request.mock.calls.map(([method]) => method)).toEqual([
       "vault_status",
-      "session_check",
+      "housekeeping",
       "session_touch",
       "vault_create",
     ]);
@@ -170,6 +170,112 @@ describe("createWebApi", () => {
       nativeLanguage: false,
       sync: false,
     });
+  });
+
+  it("checkSession memakai housekeeping agar jatuh tempo klip ditegakkan", async () => {
+    const { client, request } = makeClient({
+      housekeeping: () => ({ hasVault: true, unlocked: true }),
+    });
+    const { clipboard } = makeClipboard();
+    const api = createWebApi(client, clipboard, async () => null);
+
+    await expect(api.checkSession()).resolves.toEqual({
+      hasVault: true,
+      unlocked: true,
+      biometricUnlock: false,
+    });
+    expect(request).toHaveBeenCalledWith("housekeeping");
+    expect(request).not.toHaveBeenCalledWith("session_check");
+  });
+
+  it("respons clipboardClear memanggil handleClearRequest pada jalur call", async () => {
+    const request = vi.fn(async (_method: string) => ({
+      value: { hasVault: true, unlocked: false },
+      clipboardClear: true,
+    }));
+    const handleClearRequest = vi.fn(async () => {});
+    const clipboard: ClipboardPort = {
+      writeText: vi.fn(async () => {}),
+      readText: vi.fn(async () => null),
+      handleClearRequest,
+    };
+    const api = createWebApi({ request }, clipboard, async () => null);
+
+    await expect(api.lock()).resolves.toBeUndefined();
+
+    expect(handleClearRequest).toHaveBeenCalledTimes(1);
+  });
+
+  it("respons clipboardClear saat salin memicu pembersihan sebelum menulis rahasia baru", async () => {
+    const order: string[] = [];
+    const request = vi.fn(async (method: string) => {
+      order.push(`request:${method}`);
+      return {
+        value: method === "entry_copy_secret" ? "rahasia123" : null,
+        clipboardClear: true,
+      };
+    });
+    const writeText = vi.fn(async (text: string) => {
+      order.push(`write:${text}`);
+    });
+    const handleClearRequest = vi.fn(() => {
+      order.push("clear");
+    });
+    const clipboard: ClipboardPort = {
+      writeText,
+      readText: vi.fn(async () => null),
+      handleClearRequest,
+    };
+    const api = createWebApi({ request }, clipboard, async () => null);
+
+    await expect(api.copySecret("entri-1", "password")).resolves.toBeUndefined();
+
+    expect(handleClearRequest).toHaveBeenCalledTimes(2);
+    expect(order).toEqual([
+      "request:entry_copy_secret",
+      "clear",
+      "write:rahasia123",
+      "request:confirm_clipboard_write",
+      "clear",
+    ]);
+  });
+
+  it("kegagalan handleClearRequest tidak mengganggu permintaan", async () => {
+    const request = vi.fn(async () => ({
+      value: { hasVault: true, unlocked: true },
+      clipboardClear: true,
+    }));
+    const rejecting: ClipboardPort = {
+      writeText: vi.fn(async () => {}),
+      readText: vi.fn(async () => null),
+      handleClearRequest: vi.fn(async () => {
+        throw new Error("gagal");
+      }),
+    };
+    const throwing: ClipboardPort = {
+      writeText: vi.fn(async () => {}),
+      readText: vi.fn(async () => null),
+      handleClearRequest: vi.fn(() => {
+        throw new Error("sinkron");
+      }),
+    };
+
+    const apiRejecting = createWebApi({ request }, rejecting, async () => null);
+    await expect(apiRejecting.checkSession()).resolves.toEqual({
+      hasVault: true,
+      unlocked: true,
+      biometricUnlock: false,
+    });
+    await Promise.resolve();
+
+    const apiThrowing = createWebApi({ request }, throwing, async () => null);
+    await expect(apiThrowing.checkSession()).resolves.toEqual({
+      hasVault: true,
+      unlocked: true,
+      biometricUnlock: false,
+    });
+    expect(rejecting.handleClearRequest).toHaveBeenCalledTimes(1);
+    expect(throwing.handleClearRequest).toHaveBeenCalledTimes(1);
   });
 
   it("salin sukses memanggil confirm_clipboard_write setelah writeText", async () => {

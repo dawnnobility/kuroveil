@@ -31,6 +31,7 @@ export interface WorkerClient {
 export interface ClipboardPort {
   writeText(text: string): Promise<void>;
   readText(): Promise<string | null>;
+  handleClearRequest?(): Promise<void> | void;
 }
 
 export type PickFile = (accept: string) => Promise<File | null>;
@@ -253,12 +254,22 @@ export function createWebApi(
   clipboard: ClipboardPort,
   pickFile: PickFile = defaultPickFile,
 ): VaultApi {
+  function handleClipboardClear(reply: WorkerReply): void {
+    if (!reply.clipboardClear) return;
+    try {
+      void Promise.resolve(clipboard.handleClearRequest?.()).catch(() => {});
+    } catch {
+      // Pembersihan papan klip tidak boleh menggagalkan permintaan.
+    }
+  }
+
   async function call<T>(method: string, args?: unknown): Promise<T> {
     try {
       const reply =
         args === undefined
           ? await client.request(method)
           : await client.request(method, args);
+      handleClipboardClear(reply);
       return reply.value as T;
     } catch (error) {
       throw normalizeError(error);
@@ -275,6 +286,7 @@ export function createWebApi(
     } catch (error) {
       throw normalizeError(error);
     }
+    handleClipboardClear(reply);
     if (typeof reply.value !== "string") {
       throw new ApiError("INTERNAL", INTERNAL_MESSAGE);
     }
@@ -307,7 +319,7 @@ export function createWebApi(
     enableBiometricUnlock: unsupported,
     disableBiometricUnlock: unsupported,
     biometricAvailable: async () => false,
-    checkSession: async () => toStatusView(await call("session_check")),
+    checkSession: async () => toStatusView(await call("housekeeping")),
     touchSession: async () => toStatusView(await call("session_touch")),
     verifyBiometric: unsupported,
     verifyMasterPassword: async (entryId, password) => {

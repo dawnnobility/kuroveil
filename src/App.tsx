@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { MotionConfig } from "motion/react";
 import { api, isWebPlatform } from "./lib/api";
+import { CLIPBOARD_CLEAR_FAILED_EVENT } from "./lib/appClipboard";
 import { SESSION_POLL_MS, TOUCH_THROTTLE_MS } from "./lib/constants";
 import { getMessages } from "./lib/i18n";
 import {
@@ -86,6 +87,21 @@ export default function App() {
     if (!tabActive) return;
     void bootstrap();
   }, [bootstrap, tabActive]);
+
+  useEffect(() => {
+    const handleClipboardClearFailed = () => {
+      useVault.getState().showToast(t.toasts.clipboardClearFailed);
+    };
+    window.addEventListener(
+      CLIPBOARD_CLEAR_FAILED_EVENT,
+      handleClipboardClearFailed,
+    );
+    return () =>
+      window.removeEventListener(
+        CLIPBOARD_CLEAR_FAILED_EVENT,
+        handleClipboardClearFailed,
+      );
+  }, [t]);
 
   useEffect(() => {
     if (!capabilities.nativeLanguage) return;

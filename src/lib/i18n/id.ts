@@ -470,6 +470,8 @@ export const id = {
       `Cadangan digabung: ${added} ditambah, ${updated} diperbarui, ${unchanged} tetap.`,
     imported: (imported: number, skippedDuplicates: number) =>
       `${imported} entri diimpor, ${skippedDuplicates} duplikat dilewati.`,
+    clipboardClearFailed:
+      "Papan klip tidak bisa dibersihkan otomatis. Hapus salinan rahasia secara manual.",
   },
 };
 

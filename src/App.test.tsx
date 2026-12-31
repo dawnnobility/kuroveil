@@ -10,6 +10,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
 import { ApiError } from "./lib/api";
+import { CLIPBOARD_CLEAR_FAILED_EVENT } from "./lib/appClipboard";
 import { SESSION_POLL_MS, TOUCH_THROTTLE_MS } from "./lib/constants";
 import { getMessages } from "./lib/i18n";
 import { TAKEOVER_TIMEOUT_MS } from "./lib/tabLock";
@@ -388,6 +389,55 @@ describe("App", () => {
       screen.getByRole("heading", { level: 1, name: "Buka brankas" }),
     ).toBeInTheDocument();
     expect(screen.queryByTestId("toast")).not.toBeInTheDocument();
+    expect(useVault.getState().toast).toBeNull();
+  });
+
+  it("menampilkan toast peringatan saat papan klip gagal dibersihkan dan mengikuti bahasa", async () => {
+    installApiMock({
+      status: async () => ({
+        hasVault: true,
+        unlocked: true,
+        biometricUnlock: false,
+      }),
+    });
+
+    render(<App />);
+    await screen.findByTestId("layar-brankas");
+
+    await act(async () => {
+      window.dispatchEvent(new Event(CLIPBOARD_CLEAR_FAILED_EVENT));
+    });
+    expect(screen.getByTestId("toast")).toHaveTextContent(
+      "Papan klip tidak bisa dibersihkan otomatis. Hapus salinan rahasia secara manual.",
+    );
+
+    await act(async () => {
+      usePrefs.setState({ language: "en" });
+    });
+    await act(async () => {
+      window.dispatchEvent(new Event(CLIPBOARD_CLEAR_FAILED_EVENT));
+    });
+    expect(screen.getByTestId("toast")).toHaveTextContent(
+      "Clipboard couldn't be cleared automatically. Remove the copied secret manually.",
+    );
+  });
+
+  it("melepas listener papan klip saat unmount", async () => {
+    installApiMock({
+      status: async () => ({
+        hasVault: true,
+        unlocked: true,
+        biometricUnlock: false,
+      }),
+    });
+
+    const { unmount } = render(<App />);
+    await screen.findByTestId("layar-brankas");
+    unmount();
+
+    await act(async () => {
+      window.dispatchEvent(new Event(CLIPBOARD_CLEAR_FAILED_EVENT));
+    });
     expect(useVault.getState().toast).toBeNull();
   });
 

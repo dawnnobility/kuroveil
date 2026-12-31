@@ -3,6 +3,8 @@
 
 export const APP_VERSION = "0.1.0";
 export const REVEAL_VISIBLE_MS = 30_000;
+// Cermin vault_core::constants::CLIPBOARD_CLEAR_MS.
+export const CLIPBOARD_TTL_MS = 20_000;
 export const SESSION_POLL_MS = 2_000;
 export const TOUCH_THROTTLE_MS = 5_000;
 export const TOAST_MS = 3_000;

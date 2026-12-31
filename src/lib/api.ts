@@ -1,18 +1,14 @@
 import { isWebPlatform, type VaultApi } from "./apiShared";
-import { createTauriApi } from "./tauriApi";
 import {
-  createWebApi,
-  createWorkerClient,
-  type ClipboardPort,
-} from "./webApi";
+  browserClipboardPort,
+  CLIPBOARD_CLEAR_FAILED_EVENT,
+  createClipboardCoordinator,
+} from "./appClipboard";
+import { createTauriApi } from "./tauriApi";
+import { createWebApi, createWorkerClient } from "./webApi";
 
 export * from "./apiShared";
 export { createTauriApi } from "./tauriApi";
-
-const browserClipboardPort: ClipboardPort = {
-  writeText: (text) => navigator.clipboard.writeText(text),
-  readText: () => navigator.clipboard.readText(),
-};
 
 function createApi(): VaultApi {
   if (!isWebPlatform()) {
@@ -22,7 +18,13 @@ function createApi(): VaultApi {
     new URL("../worker/vault.worker.ts", import.meta.url),
     { type: "module" },
   );
-  return createWebApi(createWorkerClient(worker), browserClipboardPort);
+  const clipboard = createClipboardCoordinator({
+    port: browserClipboardPort,
+    onClearUnavailable: () => {
+      window.dispatchEvent(new Event(CLIPBOARD_CLEAR_FAILED_EVENT));
+    },
+  });
+  return createWebApi(createWorkerClient(worker), clipboard);
 }
 
 export const api: VaultApi = createApi();
