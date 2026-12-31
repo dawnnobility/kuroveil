@@ -2,7 +2,12 @@
 // "kuroveil-vault"; tab berikutnya masuk status blocked dan bisa mengambil
 // alih lewat BroadcastChannel tanpa pernah membuka brankas bersamaan.
 
-export type TabLockState = "checking" | "active" | "blocked" | "unsupported";
+export type TabLockState =
+  | "checking"
+  | "active"
+  | "blocked"
+  | "unsupported"
+  | "superseded";
 
 export const VAULT_LOCK_NAME = "kuroveil-vault";
 export const TAKEOVER_CHANNEL = "kuroveil-vault";
@@ -94,14 +99,14 @@ export function createVaultTabLock(deps: TabLockDeps): TabLockHandle {
     if (state !== "active" || holderRelease === null) return;
     if (takeoverInFlight) return;
     takeoverInFlight = true;
+    setState("superseded");
     void (async () => {
       try {
         await deps.onTakeoverRequest();
       } catch {
         // Tab lama tetap melepas kuncinya walau penguncian gagal.
       }
-      if (closed) return;
-      release();
+      finish();
     })();
   }
 
@@ -186,7 +191,7 @@ export function createVaultTabLock(deps: TabLockDeps): TabLockHandle {
     deps.onTakeoverTimeout?.();
   }
 
-  function release(): void {
+  function finish(): void {
     if (closed) return;
     closed = true;
     clearTakeoverTimer();
@@ -272,5 +277,5 @@ export function createVaultTabLock(deps: TabLockDeps): TabLockHandle {
     });
   }
 
-  return { takeover, release };
+  return { takeover, release: finish };
 }

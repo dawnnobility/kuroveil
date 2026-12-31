@@ -97,6 +97,66 @@ describe("TabBlockedScreen", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
+  it("menampilkan layar diambil alih dengan tombol muat ulang tanpa ambil alih", async () => {
+    const user = userEvent.setup();
+    const onTakeover = vi.fn();
+    const onReload = vi.fn();
+    render(
+      <TabBlockedScreen
+        state="superseded"
+        busy={false}
+        error={id.tabBlocked.timeout}
+        onTakeover={onTakeover}
+        onReload={onReload}
+      />,
+    );
+
+    expect(screen.getByTestId("layar-tab-terblokir")).toHaveAttribute(
+      "data-state",
+      "superseded",
+    );
+    expect(
+      screen.getByRole("heading", {
+        level: 1,
+        name: id.tabBlocked.supersededTitle,
+      }),
+    ).toBeInTheDocument();
+    expect(screen.getByText(id.tabBlocked.supersededBody)).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: id.tabBlocked.takeover }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    const button = screen.getByRole("button", { name: id.tabBlocked.reload });
+    expect(button).toHaveAttribute("data-testid", "tombol-muat-ulang");
+
+    await user.click(button);
+    expect(onReload).toHaveBeenCalledTimes(1);
+    expect(onTakeover).not.toHaveBeenCalled();
+  });
+
+  it("mengikuti bahasa Inggris untuk layar diambil alih", () => {
+    usePrefs.getState().setLanguage("en");
+    render(
+      <TabBlockedScreen
+        state="superseded"
+        busy={false}
+        error={null}
+        onTakeover={vi.fn()}
+        onReload={vi.fn()}
+      />,
+    );
+
+    expect(
+      screen.getByRole("heading", {
+        level: 1,
+        name: en.tabBlocked.supersededTitle,
+      }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: en.tabBlocked.reload }),
+    ).toBeInTheDocument();
+  });
+
   it("mengikuti bahasa Inggris saat preferensi bahasa berubah", () => {
     usePrefs.getState().setLanguage("en");
     render(

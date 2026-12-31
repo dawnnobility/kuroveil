@@ -130,6 +130,58 @@ const WEB_CAPABILITIES = {
   sync: false,
 };
 
+interface FakeChannelHandle {
+  closed: boolean;
+  dispatch(data: unknown): void;
+}
+
+function installFakeBroadcastChannels(): FakeChannelHandle[] {
+  const channels: FakeChannelHandle[] = [];
+  class FakeChannel {
+    closed = false;
+    onmessage: ((event: MessageEvent) => void) | null = null;
+    private listeners = new Set<(event: MessageEvent) => void>();
+
+    constructor(readonly name: string) {
+      channels.push(this);
+    }
+
+    postMessage(): void {}
+
+    addEventListener(
+      type: string,
+      listener: EventListenerOrEventListenerObject,
+    ): void {
+      if (type !== "message") return;
+      if (typeof listener === "function") {
+        this.listeners.add(listener as (event: MessageEvent) => void);
+      }
+    }
+
+    removeEventListener(
+      type: string,
+      listener: EventListenerOrEventListenerObject,
+    ): void {
+      if (type !== "message") return;
+      if (typeof listener === "function") {
+        this.listeners.delete(listener as (event: MessageEvent) => void);
+      }
+    }
+
+    close(): void {
+      this.closed = true;
+    }
+
+    dispatch(data: unknown): void {
+      const event = { data } as MessageEvent;
+      for (const listener of [...this.listeners]) listener(event);
+      this.onmessage?.(event);
+    }
+  }
+  vi.stubGlobal("BroadcastChannel", FakeChannel);
+  return channels;
+}
+
 function enableWebPlatform() {
   vi.stubGlobal("__KUROVEIL_WEB__", true);
   vi.stubGlobal("BroadcastChannel", undefined);
@@ -800,6 +852,45 @@ describe("App", () => {
     expect(
       screen.queryByTestId("layar-tab-terblokir"),
     ).not.toBeInTheDocument();
+  });
+
+  it("web menampilkan layar diambil alih saat tab lain meminta takeover", async () => {
+    vi.stubGlobal("__KUROVEIL_WEB__", true);
+    const channels = installFakeBroadcastChannels();
+    installFakeLocks();
+    const mocks = installApiMock({
+      status: async () => ({
+        hasVault: true,
+        unlocked: true,
+        biometricUnlock: false,
+      }),
+      capabilities: async () => WEB_CAPABILITIES,
+    });
+
+    render(<App />);
+    expect(await screen.findByTestId("layar-brankas")).toBeInTheDocument();
+    expect(channels).toHaveLength(1);
+
+    await act(async () => {
+      channels[0].dispatch({ type: "takeover-request", from: "tab-lain" });
+    });
+
+    expect(mocks.lock).toHaveBeenCalledTimes(1);
+    const layar = await screen.findByTestId("layar-tab-terblokir");
+    expect(layar).toHaveAttribute("data-state", "superseded");
+    expect(
+      screen.getByRole("heading", {
+        level: 1,
+        name: "Tab ini diambil alih tab lain",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Muat ulang halaman" }),
+    ).toHaveAttribute("data-testid", "tombol-muat-ulang");
+    expect(screen.queryByTestId("layar-kunci")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("layar-brankas")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("input-buka")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("tombol-buka")).not.toBeInTheDocument();
   });
 
   it("web tanpa Web Locks menampilkan layar tidak didukung tanpa bootstrap", async () => {

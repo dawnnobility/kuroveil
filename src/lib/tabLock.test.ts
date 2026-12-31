@@ -193,7 +193,7 @@ describe("createVaultTabLock", () => {
 
   it("takeover meminta tab pemegang mengunci lalu tab baru aktif", async () => {
     const locks = new FakeLockManager();
-    const { createChannel } = createChannels();
+    const { registry, createChannel } = createChannels();
     const statesA: TabLockState[] = [];
     const statesB: TabLockState[] = [];
     const events: string[] = [];
@@ -224,26 +224,29 @@ describe("createVaultTabLock", () => {
     tabB.takeover();
     await flush();
     expect(events).toEqual(["kunci-dimulai"]);
+    expect(statesA).toEqual(["active", "superseded"]);
     expect(statesB).toEqual(["blocked"]);
 
     resolveLock();
     await flush(20);
     expect(events).toEqual(["kunci-dimulai", "kunci-selesai"]);
-    expect(statesA).toEqual(["active"]);
+    expect(statesA).toEqual(["active", "superseded"]);
     expect(statesB).toEqual(["blocked", "active"]);
+    expect(registry[0].closed).toBe(true);
     expect(locks.held).toBe(true);
   });
 
   it("callback takeover yang gagal tetap melepas kunci tab lama", async () => {
     const locks = new FakeLockManager();
-    const { createChannel } = createChannels();
+    const { registry, createChannel } = createChannels();
+    const statesA: TabLockState[] = [];
     const statesB: TabLockState[] = [];
 
     createVaultTabLock({
       locks: asLockManager(locks),
       createChannel,
       tabId: "tab-a",
-      onState: () => {},
+      onState: (state) => statesA.push(state),
       onTakeoverRequest: async () => {
         throw new Error("gagal mengunci");
       },
@@ -259,7 +262,45 @@ describe("createVaultTabLock", () => {
     tabB.takeover();
     await flush(20);
 
+    expect(statesA).toEqual(["active", "superseded"]);
+    expect(registry[0].closed).toBe(true);
     expect(statesB).toEqual(["blocked", "active"]);
+  });
+
+  it("tab superseded mengabaikan pesan takeover berikutnya", async () => {
+    const locks = new FakeLockManager();
+    const { registry, createChannel } = createChannels();
+    const statesA: TabLockState[] = [];
+    const onTakeoverRequestA = vi.fn();
+
+    const tabA = createVaultTabLock({
+      locks: asLockManager(locks),
+      createChannel,
+      tabId: "tab-a",
+      onState: (state) => statesA.push(state),
+      onTakeoverRequest: onTakeoverRequestA,
+    });
+    createVaultTabLock({
+      locks: asLockManager(locks),
+      createChannel,
+      tabId: "tab-b",
+      onState: () => {},
+      onTakeoverRequest: () => {},
+    });
+    const tabB = registry[1];
+
+    tabB.postMessage({ type: "takeover-request", from: "tab-b" });
+    await flush(20);
+    expect(statesA).toEqual(["active", "superseded"]);
+    expect(onTakeoverRequestA).toHaveBeenCalledTimes(1);
+    expect(registry[0].closed).toBe(true);
+
+    tabA.takeover();
+    registry[1].postMessage({ type: "takeover-request", from: "tab-c" });
+    await flush(20);
+    expect(onTakeoverRequestA).toHaveBeenCalledTimes(1);
+    expect(statesA).toEqual(["active", "superseded"]);
+    expect(locks.requests).toHaveLength(2);
   });
 
   it("melaporkan unsupported tanpa Web Locks dan tidak membuat kanal", () => {

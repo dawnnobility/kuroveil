@@ -31,6 +31,10 @@ export const id = {
     unsupportedBody:
       "Kuroveil membutuhkan Web Locks agar brankas hanya terbuka di satu tab. Buka lewat browser terbaru atau aplikasi Android.",
     timeout: "Tab lain tidak merespons. Tutup tab lain lalu coba lagi.",
+    supersededTitle: "Tab ini diambil alih tab lain",
+    supersededBody:
+      "Brankas sekarang terbuka di tab lain. Muat ulang halaman ini untuk membukanya di sini.",
+    reload: "Muat ulang halaman",
   },
   security: {
     key: "Kunci",

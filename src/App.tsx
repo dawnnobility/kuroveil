@@ -139,7 +139,7 @@ export default function App() {
   ]);
 
   useEffect(() => {
-    if (phase !== "unlocked") return;
+    if (!tabActive || phase !== "unlocked") return;
 
     lastTouchRef.current = null;
     void loadIdleLockMs();
@@ -171,7 +171,7 @@ export default function App() {
       window.removeEventListener("pointerdown", handleActivity);
       window.removeEventListener("keydown", handleActivity);
     };
-  }, [phase, checkSession, touch, loadIdleLockMs, isWeb]);
+  }, [phase, tabActive, checkSession, touch, loadIdleLockMs, isWeb]);
 
   const handleTakeover = useCallback(() => {
     const handle = tabLockRef.current;
@@ -189,7 +189,12 @@ export default function App() {
     );
   }
 
-  if (isWeb && (tabState === "blocked" || tabState === "unsupported")) {
+  if (
+    isWeb &&
+    (tabState === "blocked" ||
+      tabState === "unsupported" ||
+      tabState === "superseded")
+  ) {
     return (
       <MotionConfig reducedMotion={reducedMotion ? "always" : "never"}>
         <main className="relative z-10 mx-auto flex min-h-dvh w-full max-w-[1280px] flex-col px-4 sm:px-6 lg:px-10">
@@ -198,6 +203,7 @@ export default function App() {
             busy={takeoverBusy}
             error={takeoverTimedOut ? t.tabBlocked.timeout : null}
             onTakeover={handleTakeover}
+            onReload={() => window.location.reload()}
           />
         </main>
         <Toast />

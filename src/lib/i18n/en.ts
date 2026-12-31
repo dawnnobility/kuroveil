@@ -31,6 +31,10 @@ export const en: Messages = {
     unsupportedBody:
       "Kuroveil needs Web Locks to keep the vault open in only one tab. Open it in a recent browser or the Android app.",
     timeout: "The other tab is not responding. Close the other tab and try again.",
+    supersededTitle: "This tab was taken over by another tab",
+    supersededBody:
+      "The vault is now open in another tab. Reload this page to open it here instead.",
+    reload: "Reload page",
   },
   security: {
     key: "Key",

@@ -5,10 +5,11 @@ import { SecurityStrip } from "./SecurityStrip";
 import { DossierStamp, Fleuron } from "./ornaments";
 
 export interface TabBlockedScreenProps {
-  state: "blocked" | "unsupported";
+  state: "blocked" | "unsupported" | "superseded";
   busy: boolean;
   error: string | null;
   onTakeover(): void;
+  onReload?: () => void;
 }
 
 export function TabBlockedScreen({
@@ -16,9 +17,22 @@ export function TabBlockedScreen({
   busy,
   error,
   onTakeover,
+  onReload,
 }: TabBlockedScreenProps) {
   const { t } = useI18n();
   const blocked = state === "blocked";
+  const superseded = state === "superseded";
+  const sealed = state !== "unsupported";
+  const title = blocked
+    ? t.tabBlocked.title
+    : superseded
+      ? t.tabBlocked.supersededTitle
+      : t.tabBlocked.unsupported;
+  const body = blocked
+    ? t.tabBlocked.body
+    : superseded
+      ? t.tabBlocked.supersededBody
+      : t.tabBlocked.unsupportedBody;
 
   return (
     <section
@@ -32,7 +46,7 @@ export function TabBlockedScreen({
         <div className="flex flex-col gap-5">
           <p className="kv-eyebrow">{t.common.tagline}</p>
           <h1 className="max-w-[16ch] font-display text-[clamp(2.1rem,4.8vw,3.4rem)] leading-[1.06] text-kv-aluminium">
-            {blocked ? t.tabBlocked.title : t.tabBlocked.unsupported}
+            {title}
           </h1>
           <div
             data-testid="segel-tab"
@@ -44,7 +58,7 @@ export function TabBlockedScreen({
               className="size-8 shrink-0 text-kv-amber"
             />
             <p className="font-mono text-xs font-medium uppercase tracking-[0.16em] text-kv-amber">
-              {blocked ? t.ornaments.sealed : t.ornaments.localKey}
+              {sealed ? t.ornaments.sealed : t.ornaments.localKey}
             </p>
           </div>
           <SecurityStrip className="hidden lg:grid lg:max-w-md" />
@@ -54,12 +68,12 @@ export function TabBlockedScreen({
           <div className="flex items-center justify-between gap-3">
             <Fleuron className="h-3 w-11 shrink-0 text-kv-amber" />
             <DossierStamp testId="cap-tab">
-              {blocked ? t.ornaments.sealed : t.ornaments.localKey}
+              {sealed ? t.ornaments.sealed : t.ornaments.localKey}
             </DossierStamp>
           </div>
 
           <div className="flex items-start gap-3">
-            {blocked ? (
+            {sealed ? (
               <LockKeyhole
                 aria-hidden="true"
                 strokeWidth={1.75}
@@ -72,12 +86,10 @@ export function TabBlockedScreen({
                 className="mt-0.5 size-5 shrink-0 text-kv-amber"
               />
             )}
-            <p className="text-sm leading-relaxed text-kv-fog">
-              {blocked ? t.tabBlocked.body : t.tabBlocked.unsupportedBody}
-            </p>
+            <p className="text-sm leading-relaxed text-kv-fog">{body}</p>
           </div>
 
-          {error && (
+          {!superseded && error && (
             <p
               role="alert"
               data-testid="galat-ambil-alih"
@@ -109,6 +121,18 @@ export function TabBlockedScreen({
                 <RefreshCw aria-hidden="true" className="size-4" />
               )}
               {t.tabBlocked.takeover}
+            </button>
+          )}
+
+          {superseded && (
+            <button
+              type="button"
+              data-testid="tombol-muat-ulang"
+              onClick={onReload}
+              className="kv-btn kv-btn-primary w-full px-4"
+            >
+              <RefreshCw aria-hidden="true" className="size-4" />
+              {t.tabBlocked.reload}
             </button>
           )}
         </div>
