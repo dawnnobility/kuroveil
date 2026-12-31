@@ -18,6 +18,8 @@
     "test:worker": "vitest run --config vitest.workers.config.ts",
     "test:e2e": "npm run build:web && playwright test",
     "test:e2e:sync": "npm run build:web && playwright test --config playwright.sync.config.ts",
+    "test:pwa": "playwright test --config playwright.audit.config.ts",
+    "audit:web": "node scripts/laporan-bundel.mjs",
     "tauri": "tauri"
   },
   "dependencies": {
