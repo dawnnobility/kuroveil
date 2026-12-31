@@ -11,25 +11,31 @@ export interface Env {
 
 const encoder = new TextEncoder();
 
+const API_SECURITY_HEADERS = [
+  ["Cache-Control", "no-store"],
+  ["X-Content-Type-Options", "nosniff"],
+  ["Referrer-Policy", "no-referrer"],
+] as const;
+
+function apiResponse(
+  body: BodyInit | null,
+  status: number,
+  extra: HeadersInit = {},
+): Response {
+  const headers = new Headers(extra);
+  for (const [name, value] of API_SECURITY_HEADERS) headers.set(name, value);
+  const tanpaBadan = status === 204 || status === 304;
+  return new Response(tanpaBadan ? null : body, { status, headers });
+}
+
 function jsonError(
   status: number,
   code: string,
   extraHeaders: Record<string, string> = {},
 ): Response {
-  return Response.json(
-    { error: code },
-    { status, headers: { "Cache-Control": "no-store", ...extraHeaders } },
-  );
-}
-
-function withNoStore(response: Response): Response {
-  const headers = new Headers(response.headers);
-  headers.set("Cache-Control", "no-store");
-  const tanpaBadan = response.status === 204 || response.status === 304;
-  return new Response(tanpaBadan ? null : response.body, {
-    status: response.status,
-    statusText: response.statusText,
-    headers,
+  return apiResponse(JSON.stringify({ error: code }), status, {
+    "Content-Type": "application/json",
+    ...extraHeaders,
   });
 }
 
@@ -56,7 +62,7 @@ async function forwardToRoom(
     headers,
     body,
   });
-  return withNoStore(response);
+  return apiResponse(response.body, response.status, response.headers);
 }
 
 type HasilBaca = { ok: true; text: string } | { ok: false; tooLarge: boolean };

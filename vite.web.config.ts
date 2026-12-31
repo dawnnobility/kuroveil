@@ -45,7 +45,7 @@ export default defineConfig({
       },
     }),
   ],
-  build: { outDir: "dist-web", emptyOutDir: true },
+  build: { outDir: "dist-web", emptyOutDir: true, assetsInlineLimit: 0 },
   server: {
     port: 5174,
     strictPort: true,

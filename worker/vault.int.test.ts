@@ -53,6 +53,13 @@ async function harap401(res: Response): Promise<void> {
   expect(await res.text()).toBe(UNAUTHORIZED_BODY);
 }
 
+function harapHeaderApi(res: Response): void {
+  expect(res.headers.get("cache-control")).toBe("no-store");
+  expect(res.headers.get("x-content-type-options")).toBe("nosniff");
+  expect(res.headers.get("referrer-policy")).toBe("no-referrer");
+  expect(res.headers.get("content-security-policy")).toBeNull();
+}
+
 async function buatRuang(roomId: string, authKey: string, envelope: string): Promise<void> {
   const res = await SELF.fetch(urlRuang(roomId), {
     method: "PUT",
@@ -461,6 +468,41 @@ describe("API vault", () => {
     ];
     for (const res of tanpaIzin) {
       await harap401(res);
+    }
+  });
+
+  it("10. semua respons API membawa header keamanan tanpa CSP aset", async () => {
+    const roomId = roomBaru();
+    const kunci = authKeyFor(roomId);
+    const envelope = makeEnvelope({ vaultId: VAULT_ID });
+
+    const dibuat = await simpan(roomId, kunci, envelope, { "if-none-match": "*" });
+    expect(dibuat.status).toBe(201);
+    harapHeaderApi(dibuat);
+
+    const daftar: Array<[string, Response, number]> = [
+      ["200", await ambil(roomId, kunci), 200],
+      ["304", await ambil(roomId, kunci, { "if-none-match": '"1"' }), 304],
+      ["409", await simpan(roomId, kunci, envelope, { "if-none-match": "*" }), 409],
+      ["401", await ambil(roomId, null), 401],
+      ["400", await ambil("tidak-valid", kunci), 400],
+      [
+        "413",
+        await simpan(roomId, kunci, "x".repeat(BATAS_BODY + 1), { "if-none-match": "*" }),
+        413,
+      ],
+      [
+        "204",
+        await SELF.fetch(urlRuang(roomId), {
+          method: "DELETE",
+          headers: headers(kunci, { "if-match": '"1"' }),
+        }),
+        204,
+      ],
+    ];
+    for (const [nama, res, status] of daftar) {
+      expect(res.status, nama).toBe(status);
+      harapHeaderApi(res);
     }
   });
 });

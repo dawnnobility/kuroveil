@@ -9,7 +9,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.worker.json --noEmit",
     "typecheck:worker": "tsc -p tsconfig.worker.json --noEmit",
     "build:wasm": "wasm-pack build crates/vault-wasm --target web --out-dir ../../src/wasm/pkg --out-name vault_wasm --release",
-    "build:web": "npm run build:wasm && vite build --config vite.web.config.ts",
+    "build:web": "npm run build:wasm && vite build --config vite.web.config.ts && node scripts/periksa-web.mjs",
     "preview:web": "vite preview --config vite.web.config.ts --port 4173 --strictPort",
     "dev:api": "wrangler dev --port 8787 --ip 127.0.0.1",
     "dev:web": "concurrently -k -n api,web \"npm run dev:api\" \"vite --config vite.web.config.ts\"",
