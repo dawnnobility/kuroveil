@@ -71,6 +71,7 @@ pub enum RestoreOutcome {
         added: usize,
         updated: usize,
         unchanged: usize,
+        removed: usize,
     },
 }
 

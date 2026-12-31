@@ -3237,6 +3237,7 @@
                 added: 1,
                 updated: 1,
                 unchanged: 1,
+                removed: 0,
             }
         );
         assert_eq!(item_titles(&h), vec!["Tambahan", "Tetap", "Update"]);
@@ -3332,6 +3333,7 @@
                 added: 0,
                 updated: 0,
                 unchanged: 1,
+                removed: 0,
             }
         );
         assert_eq!(fs::read(h.dir.join(VAULT_FILE)).unwrap(), primary_before);
@@ -3374,6 +3376,7 @@
                 added: 0,
                 updated: 0,
                 unchanged: 1,
+                removed: 0,
             }
         );
         assert_eq!(h.clip.clears(), clears_before);
@@ -3503,7 +3506,8 @@
             RestoreOutcome::Merge {
                 added: 1,
                 updated: 0,
-                unchanged: 0,
+                unchanged: 1,
+                removed: 0,
             }
         );
         assert_eq!(item_titles(&h), vec!["Lokal", "Tambahan"]);

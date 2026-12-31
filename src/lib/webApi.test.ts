@@ -839,7 +839,7 @@ describe("createWebApi", () => {
         value:
           mode === "replace"
             ? { mode: "replace", status: { hasVault: true, unlocked: true } }
-            : { mode: "merge", added: 2, updated: 1, unchanged: 3 },
+            : { mode: "merge", added: 2, updated: 1, unchanged: 3, removed: 4 },
         clipboardClear: false,
       };
     });
@@ -861,6 +861,7 @@ describe("createWebApi", () => {
       added: 2,
       updated: 1,
       unchanged: 3,
+      removed: 4,
     });
     expect(request).toHaveBeenLastCalledWith("vault_restore_backup", {
       backupJson: "{}",

@@ -567,10 +567,17 @@ describe("createTauriApi", () => {
       added: 2,
       updated: 1,
       unchanged: 3,
+      removed: 4,
     });
     await expect(
       tauri.restoreBackup("{}", "sandi", "merge"),
-    ).resolves.toEqual({ mode: "merge", added: 2, updated: 1, unchanged: 3 });
+    ).resolves.toEqual({
+      mode: "merge",
+      added: 2,
+      updated: 1,
+      unchanged: 3,
+      removed: 4,
+    });
     expect(fakeInvoke).toHaveBeenLastCalledWith("vault_restore_backup", {
       backupJson: "{}",
       masterPassword: "sandi",

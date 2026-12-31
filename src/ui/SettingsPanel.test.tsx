@@ -514,6 +514,7 @@ describe("SettingsPanel isi otomatis, impor, uji, dan pulihkan cadangan", () => 
       added: 2,
       updated: 1,
       unchanged: 3,
+      removed: 0,
     });
     render(<SettingsPanel onClose={vi.fn()} />);
 
@@ -545,6 +546,7 @@ describe("SettingsPanel isi otomatis, impor, uji, dan pulihkan cadangan", () => 
     expect(summary).toHaveTextContent("2 ditambah");
     expect(summary).toHaveTextContent("1 diperbarui");
     expect(summary).toHaveTextContent("3 tetap");
+    expect(summary).not.toHaveTextContent("dihapus");
     expect(reloadSpy).toHaveBeenCalledTimes(1);
     expect(
       screen.getByTestId("dialog-pulihkan-cadangan"),

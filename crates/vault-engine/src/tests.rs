@@ -13,8 +13,8 @@ use vault_core::crypto::KdfCost;
 use vault_core::envelope::Envelope;
 use vault_core::key::RandomSource;
 use vault_core::model::{
-    CardFields, Entry, EntryFilter, EntryInput, EntryKind, EntrySort, SecretField, TotpChange,
-    TotpInput, Vault, VaultSettings,
+    CardFields, Entry, EntryFilter, EntryInput, EntryKind, EntrySort, SecretField, Tombstone,
+    TotpChange, TotpInput, Vault, VaultSettings,
 };
 use vault_core::throttle::UnlockThrottle;
 
@@ -1737,6 +1737,7 @@ fn restore_merge_tanpa_perubahan_menghasilkan_unchanged_dan_menutup_sewa_klip() 
             added: 0,
             updated: 0,
             unchanged: 1,
+            removed: 0,
         }
     );
     assert!(engine.take_clipboard_clear_request());
@@ -1844,7 +1845,8 @@ fn restore_merge_terkunci_sandi_salah_abort_dan_throttle() {
         RestoreOutcome::Merge {
             added: 1,
             updated: 0,
-            unchanged: 0,
+            unchanged: 1,
+            removed: 0,
         }
     );
     engine.abort_write(write.tx_id);
@@ -1928,6 +1930,7 @@ fn restore_merge_menambah_memperbarui_dan_mempertahankan_header() {
             added: 1,
             updated: 1,
             unchanged: 1,
+            removed: 0,
         }
     );
     assert_eq!(judul(&mut engine), vec!["Tetap", "Update"]);
@@ -1986,6 +1989,61 @@ fn restore_merge_menambah_memperbarui_dan_mempertahankan_header() {
     assert_eq!(
         engine.reveal(&added, SecretField::Password).unwrap(),
         "sandi-tambahan"
+    );
+}
+
+#[test]
+fn restore_merge_tombstone_cadangan_menghapus_entri_lokal_dan_menulis() {
+    let (mut engine, _clock, mut throttle) = siap();
+    let keep = simpan(&mut engine, &mut throttle, "Tetap");
+    let removed_id = simpan(&mut engine, &mut throttle, "Hapus");
+    let backup = backup_dari_vault(
+        NEW_MASTER,
+        Vault {
+            schema: 4,
+            entries: vec![backup_entry(
+                &keep,
+                "Tetap",
+                "budi",
+                "sandi-rahasia",
+                Some(500),
+            )],
+            settings: VaultSettings::default(),
+            tombstones: vec![Tombstone {
+                id: removed_id.clone(),
+                deleted_at: 1_500,
+            }],
+            sync: None,
+        },
+    );
+
+    let write = write_dari(
+        pulihkan(
+            &mut engine,
+            &mut throttle,
+            &backup,
+            NEW_MASTER,
+            RestoreMode::Merge,
+        )
+        .unwrap(),
+    );
+    assert_eq!(
+        write.result,
+        RestoreOutcome::Merge {
+            added: 0,
+            updated: 0,
+            unchanged: 1,
+            removed: 1,
+        }
+    );
+    engine.commit_write(write.tx_id, &mut throttle).unwrap();
+    assert_eq!(judul(&mut engine), vec!["Tetap"]);
+    assert!(
+        engine
+            .list_entries(EntryFilter::All, EntrySort::TitleAsc)
+            .unwrap()
+            .iter()
+            .all(|meta| meta.id != removed_id)
     );
 }
 

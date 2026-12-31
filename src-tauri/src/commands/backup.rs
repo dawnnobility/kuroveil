@@ -416,6 +416,7 @@ mod tests {
                 added: 0,
                 updated: 0,
                 unchanged: 0,
+                removed: 0,
             }
         );
     }

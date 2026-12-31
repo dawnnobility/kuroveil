@@ -27,6 +27,7 @@ interface MergeSummary {
   added: number;
   updated: number;
   unchanged: number;
+  removed: number;
 }
 
 export function RestoreBackupDialog({
@@ -167,6 +168,7 @@ export function RestoreBackupDialog({
         added: outcome.added,
         updated: outcome.updated,
         unchanged: outcome.unchanged,
+        removed: outcome.removed,
       });
       showToast(
         t.toasts.backupMerged(
@@ -245,6 +247,11 @@ export function RestoreBackupDialog({
                 <li className="rounded-[3px] border border-kv-steel bg-kv-obsidian px-2.5 py-1 font-mono text-xs text-kv-aluminium">
                   {t.backup.mergeUnchanged(mergeSummary.unchanged)}
                 </li>
+                {mergeSummary.removed > 0 && (
+                  <li className="rounded-[3px] border border-kv-steel bg-kv-obsidian px-2.5 py-1 font-mono text-xs text-kv-aluminium">
+                    {t.backup.mergeRemoved(mergeSummary.removed)}
+                  </li>
+                )}
               </ul>
               <button
                 ref={mergeCloseRef}

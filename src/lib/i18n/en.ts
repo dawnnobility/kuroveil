@@ -427,6 +427,8 @@ export const en: Messages = {
     mergeAdded: (count: number) => `${count} added`,
     mergeUpdated: (count: number) => `${count} updated`,
     mergeUnchanged: (count: number) => `${count} unchanged`,
+    mergeRemoved: (count: number) =>
+      `${count} ${count === 1 ? "entry" : "entries"} removed to match the backup`,
   },
   import: {
     title: "Import from file",

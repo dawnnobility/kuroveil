@@ -55,10 +55,12 @@ impl VaultService {
                 added,
                 updated,
                 unchanged,
+                removed,
             } => RestoreOutcome::Merge {
                 added,
                 updated,
                 unchanged,
+                removed,
             },
         }
     }

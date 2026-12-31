@@ -169,6 +169,15 @@ describe("i18n", () => {
     expect(id.backup.mergeAdded(2)).toContain("ditambah");
     expect(id.backup.mergeUpdated(1)).toContain("diperbarui");
     expect(id.backup.mergeUnchanged(3)).toContain("tetap");
+    expect(id.backup.mergeRemoved(4)).toBe(
+      "4 entri dihapus mengikuti cadangan",
+    );
+    expect(en.backup.mergeRemoved(1)).toBe(
+      "1 entry removed to match the backup",
+    );
+    expect(en.backup.mergeRemoved(2)).toBe(
+      "2 entries removed to match the backup",
+    );
     expect(id.toasts.backupMerged(2, 1, 3)).toBe(
       "Cadangan digabung: 2 ditambah, 1 diperbarui, 3 tetap.",
     );

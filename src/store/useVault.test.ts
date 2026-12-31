@@ -1756,6 +1756,7 @@ describe("useVault", () => {
           added: 1,
           updated: 2,
           unchanged: 3,
+          removed: 4,
         }),
       });
       useVault.setState({ phase: "unlocked" });
@@ -1771,7 +1772,13 @@ describe("useVault", () => {
       ).resolves.toEqual({ imported: 2, skippedDuplicates: 1 });
       await expect(
         useVault.getState().restoreBackup("{}", "sandi-panjang", "merge"),
-      ).resolves.toEqual({ mode: "merge", added: 1, updated: 2, unchanged: 3 });
+      ).resolves.toEqual({
+        mode: "merge",
+        added: 1,
+        updated: 2,
+        unchanged: 3,
+        removed: 4,
+      });
       expect(mocks.importApply).toHaveBeenCalledWith("token-impor", "sandi-panjang");
       expect(mocks.restoreBackup).toHaveBeenCalledWith("{}", "sandi-panjang", "merge");
     });

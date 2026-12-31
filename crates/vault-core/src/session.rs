@@ -2117,10 +2117,11 @@ mod tests {
                 added: 1,
                 updated: 1,
                 unchanged: 2,
+                removed: 0,
             }
         );
         let ids: Vec<&str> = merged.entries.iter().map(|entry| entry.id.as_str()).collect();
-        assert_eq!(ids, ["b", "a", "c", "baru"]);
+        assert_eq!(ids, ["a", "b", "baru", "c"]);
         assert_eq!(merged.entry("a").unwrap().title, "Bank Baru");
         assert_eq!(merged.entry("b").unwrap().title, "Surel");
         assert_eq!(merged.entry("c").unwrap().title, "alpha");

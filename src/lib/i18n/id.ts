@@ -421,6 +421,8 @@ export const id = {
     mergeAdded: (count: number) => `${count} ditambah`,
     mergeUpdated: (count: number) => `${count} diperbarui`,
     mergeUnchanged: (count: number) => `${count} tetap`,
+    mergeRemoved: (count: number) =>
+      `${count} entri dihapus mengikuti cadangan`,
   },
   import: {
     title: "Impor dari berkas",

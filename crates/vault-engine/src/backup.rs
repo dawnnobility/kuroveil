@@ -166,8 +166,9 @@ impl Engine {
             added: outcome.added,
             updated: outcome.updated,
             unchanged: outcome.unchanged,
+            removed: outcome.removed,
         };
-        if outcome.added + outcome.updated > 0 {
+        if outcome.added + outcome.updated + outcome.removed > 0 {
             let sealed = self
                 .session
                 .seal_staged(&merged, now, &mut *self.rng)

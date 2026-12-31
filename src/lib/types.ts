@@ -120,7 +120,13 @@ export type RestoreMode = "replace" | "merge";
 
 export type RestoreOutcome =
   | { mode: "replace"; status: StatusView }
-  | { mode: "merge"; added: number; updated: number; unchanged: number };
+  | {
+      mode: "merge";
+      added: number;
+      updated: number;
+      unchanged: number;
+      removed: number;
+    };
 
 export interface ImportPreview {
   token: string;

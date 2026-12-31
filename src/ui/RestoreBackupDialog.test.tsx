@@ -127,6 +127,7 @@ describe("RestoreBackupDialog", () => {
       added: 2,
       updated: 1,
       unchanged: 3,
+      removed: 4,
     });
     render(<RestoreBackupDialog allowMerge onClose={onClose} onRestored={onRestored} />);
 
@@ -151,6 +152,7 @@ describe("RestoreBackupDialog", () => {
     expect(summary).toHaveTextContent("2 ditambah");
     expect(summary).toHaveTextContent("1 diperbarui");
     expect(summary).toHaveTextContent("3 tetap");
+    expect(summary).toHaveTextContent("4 entri dihapus mengikuti cadangan");
     expect(useVault.getState().toast?.message).toBe(
       "Cadangan digabung: 2 ditambah, 1 diperbarui, 3 tetap.",
     );
