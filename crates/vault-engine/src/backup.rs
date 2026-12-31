@@ -43,8 +43,35 @@ impl Engine {
         self.session
             .verify_master_password(master_password, now, host.throttle)
             .map_err(CommandError::from_vault)?;
-        self.session
-            .current_envelope_json()
+        let vault = self.session.current_vault().cloned().ok_or_else(|| {
+            CommandError::from_vault(VaultError::Locked)
+        })?;
+        if vault.sync.is_none() {
+            return self
+                .session
+                .current_envelope_json()
+                .map_err(CommandError::from_vault);
+        }
+        let mut backup_vault = vault;
+        backup_vault.sync = None;
+        let envelope = self
+            .session
+            .current_envelope()
+            .cloned()
+            .ok_or_else(|| CommandError::from_vault(VaultError::Locked))?;
+        let dek = self
+            .session
+            .current_dek()
+            .ok_or_else(|| CommandError::from_vault(VaultError::Locked))?;
+        envelope
+            .reseal_payload(
+                &backup_vault,
+                dek,
+                envelope.kdf.clone(),
+                envelope.key_wrap.clone(),
+                &mut *self.rng,
+            )
+            .and_then(|sealed| sealed.to_json())
             .map_err(CommandError::from_vault)
     }
 
@@ -88,7 +115,17 @@ impl Engine {
     ) -> Result<Prepared<RestoreOutcome>, CommandError> {
         self.ensure_no_pending_write()?;
         match mode {
-            RestoreMode::Replace => self.restore_replace(backup_json, master_password, host),
+            RestoreMode::Replace => {
+                let sync_active = host.sync_meta.is_some()
+                    || self
+                        .session
+                        .current_vault()
+                        .is_some_and(|vault| vault.sync.is_some());
+                if sync_active {
+                    return Err(CommandError::sync_active());
+                }
+                self.restore_replace(backup_json, master_password, host)
+            }
             RestoreMode::Merge => self.restore_merge(backup_json, master_password, host),
         }
     }

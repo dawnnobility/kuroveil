@@ -283,6 +283,38 @@ pub(crate) fn put_request(
     }
 }
 
+pub(crate) fn rotate_key_request(
+    room_id: &str,
+    auth_key: &str,
+    new_auth_hash: &str,
+) -> SyncHttpRequest {
+    let mut headers = auth_headers(auth_key);
+    headers.insert("Content-Type".to_string(), "application/json".to_string());
+    SyncHttpRequest {
+        method: SyncHttpMethod::Post,
+        path: format!("/api/v1/vault/{room_id}/rotate-key"),
+        headers,
+        body: Some(
+            serde_json::json!({ "newAuthHash": new_auth_hash }).to_string(),
+        ),
+    }
+}
+
+pub(crate) fn delete_request(
+    room_id: &str,
+    auth_key: &str,
+    revision: u64,
+) -> SyncHttpRequest {
+    let mut headers = auth_headers(auth_key);
+    headers.insert("If-Match".to_string(), revision_header(revision));
+    SyncHttpRequest {
+        method: SyncHttpMethod::Delete,
+        path: vault_path(room_id),
+        headers,
+        body: None,
+    }
+}
+
 pub(crate) fn generate_sync_key(
     rng: &mut dyn RandomSource,
 ) -> Result<Zeroizing<String>, CommandError> {
