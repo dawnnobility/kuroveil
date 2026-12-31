@@ -8,6 +8,15 @@ export interface VaultWorkerRequest {
   args: unknown;
 }
 
+export type SyncWorkerResult =
+  | { kind: "done"; changed?: boolean; value?: unknown }
+  | { kind: "needPassword" }
+  | {
+      kind: "needWrapChoice";
+      localWrapHash: string;
+      cloudWrapHash: string;
+    };
+
 export type VaultWorkerResponse =
   | {
       id: number;

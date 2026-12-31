@@ -147,6 +147,25 @@ export interface AutofillStatus {
   enabled: boolean;
 }
 
+export interface SyncStatusView {
+  active: boolean;
+  revision: number | null;
+  dirty: boolean;
+  lastSyncedAt: number | null;
+  pendingKey: boolean;
+  needsWrapChoice: boolean;
+}
+
+export type SyncFlowResult =
+  | { kind: "done"; changed: boolean; syncStatus: SyncStatusView }
+  | { kind: "needPassword"; syncStatus: SyncStatusView }
+  | {
+      kind: "needWrapChoice";
+      localWrapHash: string;
+      cloudWrapHash: string;
+      syncStatus: SyncStatusView;
+    };
+
 export type ErrorCode =
   | "INVALID_CREDENTIALS"
   | "LOCKED"
@@ -175,6 +194,17 @@ export type ErrorCode =
   | "IMPORT_SESSION_EXPIRED"
   | "SITE_OPEN_FAILED"
   | "AUTOFILL_SETTINGS_FAILED"
+  | "UNSUPPORTED_SCHEMA"
+  | "SYNC_CODE_INVALID"
+  | "SYNC_UNAUTHORIZED"
+  | "SYNC_OFFLINE"
+  | "SYNC_REJECTED"
+  | "SYNC_BUSY"
+  | "SYNC_CONFLICT"
+  | "SYNC_CLOUD_UNREADABLE"
+  | "SYNC_CLOUD_MISMATCH"
+  | "SYNC_ACTIVE"
+  | "MASTER_PASSWORD_CONFLICT"
   | "INTERNAL";
 
 export const PASSWORD_DEFAULTS: PasswordOptions = {

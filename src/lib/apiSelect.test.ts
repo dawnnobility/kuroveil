@@ -34,7 +34,7 @@ describe("pemilihan adapter api", () => {
       biometric: false,
       autofill: false,
       nativeLanguage: false,
-      sync: false,
+      sync: true,
     });
     await expect(api.biometricAvailable()).resolves.toBe(false);
     await expect(api.verifyBiometric("entri-1")).rejects.toMatchObject({

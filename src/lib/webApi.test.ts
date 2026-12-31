@@ -188,7 +188,7 @@ describe("createWebApi", () => {
     }
   });
 
-  it("melaporkan seluruh kapabilitas web nonaktif", async () => {
+  it("melaporkan kapabilitas web dengan sinkronisasi aktif", async () => {
     const { client } = makeClient();
     const { clipboard } = makeClipboard();
     const api = createWebApi(client, clipboard, async () => null);
@@ -197,7 +197,7 @@ describe("createWebApi", () => {
       biometric: false,
       autofill: false,
       nativeLanguage: false,
-      sync: false,
+      sync: true,
     });
   });
 
@@ -1091,6 +1091,155 @@ describe("createWebApi", () => {
     mode = "cancel";
     await expect(api.pickBackup("en")).resolves.toBeNull();
     expect(document.querySelectorAll('input[type="file"]')).toHaveLength(0);
+  });
+
+  it("syncStatus dan syncConnectCode membaca nilai worker", async () => {
+    const status = {
+      active: true,
+      revision: 3,
+      dirty: true,
+      lastSyncedAt: 99,
+      pendingKey: false,
+      needsWrapChoice: false,
+    };
+    const { client, request } = makeClient({
+      sync_status: () => ({ kind: "done", changed: false, value: status }),
+      sync_connect_code: () => ({
+        kind: "done",
+        changed: false,
+        value: "KV1.room.key",
+      }),
+    });
+    const api = createWebApi(client, makeClipboard().clipboard, async () => null);
+
+    await expect(api.syncStatus()).resolves.toEqual(status);
+    await expect(api.syncConnectCode("sandi-induk-panjang")).resolves.toBe(
+      "KV1.room.key",
+    );
+    expect(request).toHaveBeenNthCalledWith(1, "sync_status", {});
+    expect(request).toHaveBeenNthCalledWith(2, "sync_connect_code", {
+      masterPassword: "sandi-induk-panjang",
+    });
+  });
+
+  it("method alur sinkronisasi memakai nama RPC dan argumen yang benar", async () => {
+    const status = {
+      active: true,
+      revision: null,
+      dirty: false,
+      lastSyncedAt: null,
+      pendingKey: false,
+      needsWrapChoice: false,
+    };
+    const handlers: Record<string, Handler> = {
+      sync_status: () => ({ kind: "done", changed: false, value: status }),
+    };
+    for (const method of [
+      "sync_enable",
+      "sync_start",
+      "sync_join_start",
+      "sync_reconnect_start",
+      "sync_rotate_start",
+      "sync_detach_local",
+      "sync_disable_start",
+      "sync_submit",
+      "sync_cancel",
+    ]) {
+      handlers[method] = () => ({ kind: "done", changed: true });
+    }
+    const { client, request } = makeClient(handlers);
+    const api = createWebApi(client, makeClipboard().clipboard, async () => null);
+    const done = { kind: "done", changed: true, syncStatus: status };
+
+    await expect(api.syncEnable("sandi")).resolves.toEqual(done);
+    await expect(api.syncNow()).resolves.toEqual(done);
+    await expect(api.syncJoin("KV1.a.b")).resolves.toEqual(done);
+    await expect(api.syncRotate("sandi")).resolves.toEqual(done);
+    await expect(api.syncReconnect("KV1.a.b", "sandi")).resolves.toEqual(done);
+    await expect(api.syncDetachLocal()).resolves.toEqual(done);
+    await expect(api.syncDisable("sandi")).resolves.toEqual(done);
+    await expect(api.syncSubmitPassword("sandi-baru")).resolves.toEqual(done);
+    await expect(api.syncSubmitWrapChoice("cloud")).resolves.toEqual(done);
+    await expect(api.syncCancel()).resolves.toBeUndefined();
+
+    expect(request).toHaveBeenCalledWith("sync_enable", {
+      masterPassword: "sandi",
+    });
+    expect(request).toHaveBeenCalledWith("sync_start", {});
+    expect(request).toHaveBeenCalledWith("sync_join_start", {
+      code: "KV1.a.b",
+    });
+    expect(request).toHaveBeenCalledWith("sync_rotate_start", {
+      masterPassword: "sandi",
+    });
+    expect(request).toHaveBeenCalledWith("sync_reconnect_start", {
+      code: "KV1.a.b",
+      masterPassword: "sandi",
+    });
+    expect(request).toHaveBeenCalledWith("sync_detach_local", {});
+    expect(request).toHaveBeenCalledWith("sync_disable_start", {
+      masterPassword: "sandi",
+    });
+    expect(request).toHaveBeenCalledWith("sync_submit", {
+      reply: { password: "sandi-baru" },
+    });
+    expect(request).toHaveBeenCalledWith("sync_submit", {
+      reply: { wrapChoice: "cloud" },
+    });
+    expect(request).toHaveBeenCalledWith("sync_cancel", {});
+    expect(
+      request.mock.calls.filter(([method]) => method === "sync_status"),
+    ).toHaveLength(9);
+  });
+
+  it("memetakan needPassword dan needWrapChoice beserta syncStatus segar", async () => {
+    const waitingStatus = {
+      active: false,
+      revision: null,
+      dirty: false,
+      lastSyncedAt: null,
+      pendingKey: false,
+      needsWrapChoice: true,
+    };
+    let flowReply: unknown = { kind: "needPassword" };
+    const { client, request } = makeClient({
+      sync_join_start: () => flowReply,
+      sync_submit: () => ({ kind: "done", changed: true }),
+      sync_status: () => ({ kind: "done", changed: false, value: waitingStatus }),
+    });
+    const api = createWebApi(client, makeClipboard().clipboard, async () => null);
+
+    await expect(api.syncJoin("KV1.a.b")).resolves.toEqual({
+      kind: "needPassword",
+      syncStatus: waitingStatus,
+    });
+    flowReply = {
+      kind: "needWrapChoice",
+      localWrapHash: "hash-lokal",
+      cloudWrapHash: "hash-cloud",
+    };
+    await expect(api.syncJoin("KV1.a.b")).resolves.toEqual({
+      kind: "needWrapChoice",
+      localWrapHash: "hash-lokal",
+      cloudWrapHash: "hash-cloud",
+      syncStatus: waitingStatus,
+    });
+    flowReply = { kind: "done", changed: true };
+    await expect(api.syncSubmitPassword("sandi-induk-panjang")).resolves.toEqual(
+      { kind: "done", changed: true, syncStatus: waitingStatus },
+    );
+    expect(
+      request.mock.calls.filter(([method]) => method === "sync_status"),
+    ).toHaveLength(3);
+  });
+
+  it("menolak balasan sync yang tidak dikenal dengan INTERNAL", async () => {
+    const { client } = makeClient({
+      sync_status: () => ({ kind: "done", value: { active: "ya" } }),
+    });
+    const api = createWebApi(client, makeClipboard().clipboard, async () => null);
+
+    await expect(api.syncStatus()).rejects.toMatchObject({ code: "INTERNAL" });
   });
 });
 

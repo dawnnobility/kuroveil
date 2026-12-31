@@ -18,10 +18,25 @@ fn throttle_awal() -> Value {
 }
 
 fn host_json(has_vault: bool, envelope: Option<&str>, throttle: &Value) -> String {
+    host_json_sync(has_vault, envelope, throttle, None)
+}
+
+fn host_json_sync(
+    has_vault: bool,
+    envelope: Option<&str>,
+    throttle: &Value,
+    sync_meta: Option<&Value>,
+) -> String {
     let candidates: Vec<Value> = envelope
         .map(|envelope_json| vec![json!({ "envelopeJson": envelope_json, "fromBackup": false })])
         .unwrap_or_default();
-    json!({ "hasVault": has_vault, "candidates": candidates, "throttle": throttle }).to_string()
+    json!({
+        "hasVault": has_vault,
+        "candidates": candidates,
+        "throttle": throttle,
+        "syncMeta": sync_meta.cloned().unwrap_or(Value::Null),
+    })
+    .to_string()
 }
 
 fn host_kosong() -> String {
@@ -54,6 +69,7 @@ struct Sesi {
     clock: Arc<NativeTestClock>,
     envelope: Option<String>,
     throttle: Value,
+    sync_meta: Option<Value>,
 }
 
 impl Sesi {
@@ -65,15 +81,40 @@ impl Sesi {
             clock,
             envelope: None,
             throttle: throttle_awal(),
+            sync_meta: None,
         }
     }
 
     fn host(&self) -> String {
-        host_json(
+        host_json_sync(
             self.envelope.is_some(),
             self.envelope.as_deref(),
             &self.throttle,
+            self.sync_meta.as_ref(),
         )
+    }
+
+    fn persist_write(&mut self, response: &Value) {
+        let write = &response["write"];
+        if !write.is_object() {
+            return;
+        }
+        if let Some(envelope) = write["envelopeJson"].as_str() {
+            self.envelope = Some(envelope.to_string());
+        }
+        if let Some(meta) = write.get("syncMeta") {
+            self.sync_meta = if meta.is_null() {
+                None
+            } else {
+                Some(meta.clone())
+            };
+        }
+    }
+
+    fn commit(&mut self, tx_id: u32) -> Value {
+        let response = parse(&self.wasm.commit_write(tx_id, &self.host()));
+        self.serap_throttle(&response);
+        response
     }
 
     fn serap_throttle(&mut self, response: &Value) {
@@ -425,4 +466,254 @@ fn host_json_rusak_atau_throttle_null_tidak_membuat_panik() {
     let status_rusak = parse(&sesi.wasm.call("vault_status", "bukan json", &sesi.host()));
     assert_eq!(status_rusak["ok"], false);
     assert_eq!(status_rusak["error"]["code"], "INTERNAL");
+}
+
+fn aktifkan_sinkron(sesi: &mut Sesi) -> Value {
+    let enabled = sesi.call("sync_enable", json!({ "masterPassword": MASTER }));
+    assert_eq!(enabled["ok"], true, "sync_enable: {enabled}");
+    assert!(
+        enabled.get("sync").is_none(),
+        "write tidak boleh disertai sync: {enabled}"
+    );
+    let write = enabled["write"].clone();
+    assert!(
+        write["envelopeJson"].as_str().is_some_and(|json| json.len() > 10),
+        "envelope tertulis: {enabled}"
+    );
+    assert_eq!(
+        write["syncMeta"],
+        json!({
+            "revision": null,
+            "dirty": true,
+            "lastSyncedAt": null,
+            "baseWrapHash": null,
+        })
+    );
+    sesi.persist_write(&enabled);
+    let tx_id = write["txId"].as_u64().expect("txId enable") as u32;
+    let committed = sesi.commit(tx_id);
+    assert_eq!(committed["ok"], true, "commit enable: {committed}");
+    assert_eq!(committed["sync"]["type"], "http", "PUT awal: {committed}");
+    assert!(committed.get("write").is_none(), "commit tidak disertai write: {committed}");
+    let request = &committed["sync"]["request"];
+    assert_eq!(request["method"], "PUT");
+    assert!(
+        request["path"]
+            .as_str()
+            .is_some_and(|path| path.starts_with("/api/v1/vault/")),
+        "path PUT: {request}"
+    );
+    assert!(
+        request["headers"]["Authorization"]
+            .as_str()
+            .is_some_and(|value| value.starts_with("Bearer ")),
+        "otorisasi PUT: {request}"
+    );
+    assert!(
+        request["body"].as_str().is_some_and(|body| !body.is_empty()),
+        "body PUT: {request}"
+    );
+
+    let resumed = sesi.call(
+        "sync_resume",
+        json!({ "reply": { "http": { "status": 201, "body": "{\"revision\":1}" } } }),
+    );
+    assert_eq!(resumed["ok"], true, "resume 201: {resumed}");
+    assert!(resumed.get("sync").is_none(), "201 menghasilkan write: {resumed}");
+    assert_eq!(resumed["write"]["syncMeta"]["revision"], 1);
+    assert_eq!(resumed["write"]["syncMeta"]["dirty"], false);
+    assert!(resumed["write"]["syncMeta"]["baseWrapHash"].is_string());
+    sesi.persist_write(&resumed);
+    let tx2 = resumed["write"]["txId"].as_u64().expect("txId push") as u32;
+    let finished = sesi.commit(tx2);
+    assert_eq!(finished["ok"], true, "commit push: {finished}");
+    assert_eq!(finished["sync"], json!({ "type": "done", "changed": true }));
+    finished
+}
+
+#[test]
+fn sync_enable_mengembalikan_write_lalu_commit_menghasilkan_request_put() {
+    let mut sesi = Sesi::baru();
+    sesi.buat_dan_commit();
+    let finished = aktifkan_sinkron(&mut sesi);
+    assert_eq!(finished["sync"]["type"], "done");
+}
+
+#[test]
+fn sync_start_tanpa_sync_selesai_done_tanpa_http() {
+    let mut sesi = Sesi::baru();
+    sesi.buat_dan_commit();
+
+    let response = sesi.call("sync_start", json!({}));
+    assert_eq!(response["ok"], true, "sync_start: {response}");
+    assert_eq!(response["sync"], json!({ "type": "done", "changed": false }));
+    assert!(response.get("write").is_none());
+    assert!(response["sync"].get("request").is_none());
+}
+
+#[test]
+fn sync_status_dan_connect_code_membaca_syncmeta_dari_host() {
+    let mut sesi = Sesi::baru();
+    sesi.buat_dan_commit();
+    aktifkan_sinkron(&mut sesi);
+
+    sesi.sync_meta = Some(json!({
+        "revision": 7,
+        "dirty": true,
+        "lastSyncedAt": 1234,
+        "baseWrapHash": null,
+    }));
+    let status = sesi.call("sync_status", json!({}));
+    assert_eq!(status["ok"], true, "sync_status: {status}");
+    assert!(status.get("sync").is_none());
+    assert!(status.get("write").is_none());
+    assert_eq!(
+        status["value"],
+        json!({
+            "active": true,
+            "revision": 7,
+            "dirty": true,
+            "lastSyncedAt": 1234,
+            "pendingKey": false,
+            "needsWrapChoice": false,
+        })
+    );
+
+    sesi.sync_meta = Some(json!({
+        "revision": 1,
+        "dirty": false,
+        "lastSyncedAt": 1_000_000,
+        "baseWrapHash": null,
+    }));
+    let code = sesi.call("sync_connect_code", json!({ "masterPassword": MASTER }));
+    assert_eq!(code["ok"], true, "sync_connect_code: {code}");
+    assert!(code.get("sync").is_none());
+    let formatted = code["value"].as_str().expect("kode penghubung").to_string();
+    let parts: Vec<&str> = formatted.split('.').collect();
+    assert_eq!(parts.len(), 3, "format kode: {formatted}");
+    assert_eq!(parts[0], "KV1");
+    assert_eq!(parts[1].len(), 32);
+    assert!(!parts[2].is_empty());
+
+    let wrong = sesi.call("sync_connect_code", json!({ "masterPassword": SALAH }));
+    assert_eq!(wrong["ok"], false);
+    assert_eq!(wrong["error"]["code"], "INVALID_CREDENTIALS");
+    assert_eq!(wrong["throttle"]["failedAttempts"], 1);
+}
+
+#[test]
+fn sync_join_mengembalikan_ask_password_lalu_meneruskan_dengan_reply_password() {
+    let mut sumber = Sesi::baru();
+    sumber.buat_dan_commit();
+    aktifkan_sinkron(&mut sumber);
+    let code_response = sumber.call("sync_connect_code", json!({ "masterPassword": MASTER }));
+    assert_eq!(code_response["ok"], true, "kode sumber: {code_response}");
+    let code = code_response["value"].as_str().expect("kode").to_string();
+    let cloud_envelope = sumber.envelope.clone().expect("envelope sumber");
+    let room_id = code.split('.').nth(1).expect("room id").to_string();
+
+    let mut tujuan = Sesi::baru();
+    let join = tujuan.call("sync_join_start", json!({ "code": code }));
+    assert_eq!(join["ok"], true, "sync_join_start: {join}");
+    assert_eq!(join["sync"]["type"], "http");
+    let request = &join["sync"]["request"];
+    assert_eq!(request["method"], "GET");
+    assert_eq!(request["path"], format!("/api/v1/vault/{room_id}"));
+    assert!(
+        request["headers"]["Authorization"]
+            .as_str()
+            .is_some_and(|value| value.starts_with("Bearer ")),
+        "otorisasi join: {request}"
+    );
+    assert!(join.get("write").is_none());
+
+    let cloud_body = json!({ "revision": 1, "envelope": cloud_envelope }).to_string();
+    let fetched = tujuan.call(
+        "sync_resume",
+        json!({ "reply": { "http": { "status": 200, "body": cloud_body } } }),
+    );
+    assert_eq!(fetched["ok"], true, "join fetch: {fetched}");
+    assert_eq!(fetched["sync"], json!({ "type": "askPassword" }));
+    assert!(fetched.get("write").is_none());
+
+    let joined = tujuan.call("sync_resume", json!({ "reply": { "password": MASTER } }));
+    assert_eq!(joined["ok"], true, "join password: {joined}");
+    assert!(joined.get("sync").is_none());
+    let write = joined["write"].clone();
+    assert_eq!(write["syncMeta"]["revision"], 1);
+    assert_eq!(write["syncMeta"]["dirty"], false);
+    assert!(write["syncMeta"]["baseWrapHash"].is_string());
+    tujuan.persist_write(&joined);
+    let tx_id = write["txId"].as_u64().expect("txId join") as u32;
+    let done = tujuan.commit(tx_id);
+    assert_eq!(done["ok"], true, "commit join: {done}");
+    assert_eq!(done["sync"], json!({ "type": "done", "changed": true }));
+
+    let status = tujuan.call("sync_status", json!({}));
+    assert_eq!(status["ok"], true);
+    assert_eq!(status["value"]["active"], true);
+    assert_eq!(status["value"]["revision"], 1);
+    assert_eq!(status["value"]["dirty"], false);
+    let saved = tujuan.call("entry_save", input_login());
+    assert_eq!(saved["ok"], true, "entry_save setelah join: {saved}");
+}
+
+#[test]
+fn sync_submit_reply_salah_bentuk_menghasilkan_error_internal() {
+    let mut sesi = Sesi::baru();
+    sesi.buat_dan_commit();
+    for args in [
+        json!({}),
+        json!({ "reply": {} }),
+        json!({ "reply": { "foo": 1 } }),
+        json!({ "reply": { "http": { "status": 500 }, "password": "x" } }),
+        json!({ "reply": { "http": { "status": "500", "body": null } } }),
+        json!({ "reply": { "wrapChoice": "both" } }),
+    ] {
+        let response = sesi.call("sync_resume", args.clone());
+        assert_eq!(response["ok"], false, "args {args}: {response}");
+        assert_eq!(response["error"]["code"], "INTERNAL", "args {args}: {response}");
+        assert_eq!(
+            response["error"]["message"], "Terjadi kesalahan internal.",
+            "args {args}: {response}"
+        );
+    }
+}
+
+#[test]
+fn abort_write_membatalkan_alur_sync_tertunda() {
+    let mut sesi = Sesi::baru();
+    sesi.buat_dan_commit();
+    let enabled = sesi.call("sync_enable", json!({ "masterPassword": MASTER }));
+    assert_eq!(enabled["ok"], true, "sync_enable: {enabled}");
+    let tx_id = enabled["write"]["txId"].as_u64().expect("txId") as u32;
+
+    let aborted = sesi.abort_write(tx_id);
+    assert_eq!(aborted["ok"], true, "abort_write: {aborted}");
+    let status = sesi.call("sync_status", json!({}));
+    assert_eq!(status["value"]["active"], false);
+    let started = sesi.call("sync_start", json!({}));
+    assert_eq!(started["ok"], true, "sync_start: {started}");
+    assert_eq!(started["sync"], json!({ "type": "done", "changed": false }));
+}
+
+#[test]
+fn sync_detach_local_menghapus_syncmeta() {
+    let mut sesi = Sesi::baru();
+    sesi.buat_dan_commit();
+    aktifkan_sinkron(&mut sesi);
+
+    let detached = sesi.call("sync_detach_local", json!({}));
+    assert_eq!(detached["ok"], true, "sync_detach_local: {detached}");
+    assert!(detached.get("sync").is_none());
+    assert_eq!(detached["write"]["syncMeta"], Value::Null);
+    let tx_id = detached["write"]["txId"].as_u64().expect("txId") as u32;
+    sesi.persist_write(&detached);
+    assert!(sesi.sync_meta.is_none());
+    let done = sesi.commit(tx_id);
+    assert_eq!(done["ok"], true, "commit detach: {done}");
+    assert_eq!(done["sync"], json!({ "type": "done", "changed": true }));
+    let status = sesi.call("sync_status", json!({}));
+    assert_eq!(status["value"]["active"], false);
+    assert_eq!(status["value"]["revision"], Value::Null);
 }

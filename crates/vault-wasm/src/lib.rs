@@ -14,7 +14,7 @@ use vault_core::model::{EntryFilter, EntryInput, EntrySort, SecretField, VaultSe
 use vault_core::throttle::UnlockThrottle;
 use vault_engine::{
     Clock, CommandError, Engine, EnvelopeCandidate, HostState, KdfChoice, Prepared, RestoreMode,
-    sanitize_backup_name,
+    SyncAction, SyncMeta, SyncReply, WrapChoice, sanitize_backup_name,
 };
 use wasm_bindgen::prelude::*;
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
@@ -119,6 +119,8 @@ struct HostJson {
     has_vault: bool,
     candidates: Vec<HostCandidate>,
     throttle: HostThrottle,
+    #[serde(default)]
+    sync_meta: Option<SyncMeta>,
 }
 
 #[derive(Deserialize)]
@@ -148,6 +150,7 @@ struct ParsedHost {
     has_vault: bool,
     candidates: Vec<EnvelopeCandidate>,
     throttle: UnlockThrottle,
+    sync_meta: Option<SyncMeta>,
 }
 
 fn parse_host(host_json: &str) -> Option<ParsedHost> {
@@ -168,6 +171,7 @@ fn parse_host(host_json: &str) -> Option<ParsedHost> {
         has_vault: host.has_vault,
         candidates,
         throttle,
+        sync_meta: host.sync_meta,
     })
 }
 
@@ -317,9 +321,77 @@ struct LifecycleArgs {
 #[derive(Deserialize)]
 struct NoArgs {}
 
+#[derive(Deserialize, Zeroize, ZeroizeOnDrop)]
+#[serde(rename_all = "camelCase")]
+struct CodeArgs {
+    code: String,
+}
+
+#[derive(Deserialize, Zeroize, ZeroizeOnDrop)]
+#[serde(rename_all = "camelCase")]
+struct CodeMasterPasswordArgs {
+    code: String,
+    master_password: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct HttpReplyArgs {
+    status: u16,
+    body: Option<String>,
+}
+
+#[derive(Deserialize, Zeroize, ZeroizeOnDrop)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SyncReplyArgs {
+    #[zeroize(skip)]
+    http: Option<HttpReplyArgs>,
+    #[zeroize(skip)]
+    wrap_choice: Option<WrapChoice>,
+    password: Option<String>,
+}
+
+impl SyncReplyArgs {
+    fn into_reply(mut self) -> Result<SyncReply, CommandError> {
+        let count = usize::from(self.http.is_some())
+            + usize::from(self.wrap_choice.is_some())
+            + usize::from(self.password.is_some());
+        if count != 1 {
+            return Err(CommandError::internal());
+        }
+        if let Some(http) = self.http.take() {
+            return Ok(SyncReply::Http {
+                status: http.status,
+                body: http.body,
+            });
+        }
+        if let Some(choice) = self.wrap_choice.take() {
+            return Ok(SyncReply::WrapChoice(choice));
+        }
+        match self.password.take() {
+            Some(password) => Ok(SyncReply::Password(password)),
+            None => Err(CommandError::internal()),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SyncResumeArgs {
+    reply: SyncReplyArgs,
+}
+
 struct WriteJson {
     tx_id: u64,
     envelope_json: String,
+}
+
+enum DispatchResult {
+    Plain {
+        value: Option<Value>,
+        write: Option<WriteJson>,
+    },
+    Sync(SyncAction),
 }
 
 fn parse_args<T: DeserializeOwned>(args_json: &str) -> Result<T, CommandError> {
@@ -371,6 +443,40 @@ fn success_response(
     Value::Object(body).to_string()
 }
 
+fn sync_action_response(
+    action: SyncAction,
+    throttle: &UnlockThrottle,
+    clipboard_clear: bool,
+) -> String {
+    let mut body = serde_json::Map::new();
+    body.insert("ok".to_string(), Value::Bool(true));
+    match action {
+        SyncAction::Write {
+            tx_id,
+            envelope_json,
+            sync_meta,
+        } => {
+            let mut write = serde_json::Map::new();
+            write.insert("txId".to_string(), json!(tx_id));
+            write.insert("envelopeJson".to_string(), Value::String(envelope_json));
+            write.insert(
+                "syncMeta".to_string(),
+                serde_json::to_value(sync_meta).unwrap_or(Value::Null),
+            );
+            body.insert("write".to_string(), Value::Object(write));
+        }
+        other => {
+            body.insert(
+                "sync".to_string(),
+                serde_json::to_value(&other).unwrap_or(Value::Null),
+            );
+        }
+    }
+    body.insert("throttle".to_string(), throttle_value(throttle));
+    body.insert("clipboardClear".to_string(), Value::Bool(clipboard_clear));
+    Value::Object(body).to_string()
+}
+
 fn error_response(error: CommandError, throttle: &UnlockThrottle, clipboard_clear: bool) -> String {
     let error_value = serde_json::to_value(error).unwrap_or_else(|_| {
         json!({ "code": "INTERNAL", "message": "Terjadi kesalahan internal." })
@@ -412,12 +518,25 @@ impl VaultWasm {
             has_vault,
             candidates,
             mut throttle,
+            sync_meta,
         } = parsed;
-        let result = self.dispatch(method, args_json, has_vault, &candidates, &mut throttle);
+        let result = self.dispatch(
+            method,
+            args_json,
+            has_vault,
+            &candidates,
+            &mut throttle,
+            sync_meta,
+        );
         self.last_throttle = throttle.clone();
         let clipboard_clear = self.engine.take_clipboard_clear_request();
         match result {
-            Ok((value, write)) => success_response(Some(value), write, &throttle, clipboard_clear),
+            Ok(DispatchResult::Plain { value, write }) => {
+                success_response(value, write, &throttle, clipboard_clear)
+            }
+            Ok(DispatchResult::Sync(action)) => {
+                sync_action_response(action, &throttle, clipboard_clear)
+            }
             Err(error) => error_response(error, &throttle, clipboard_clear),
         }
     }
@@ -432,19 +551,33 @@ impl VaultWasm {
                 clipboard_clear,
             );
         };
-        let mut throttle = parsed.throttle;
-        let result = self.engine.commit_write(u64::from(tx_id), &mut throttle);
+        let ParsedHost {
+            has_vault,
+            candidates,
+            mut throttle,
+            sync_meta,
+        } = parsed;
+        let result = {
+            let mut host = HostState {
+                has_vault,
+                candidates: &candidates,
+                throttle: &mut throttle,
+                sync_meta,
+            };
+            self.engine.commit_any_write(u64::from(tx_id), &mut host)
+        };
         self.last_throttle = throttle.clone();
         let clipboard_clear = self.engine.take_clipboard_clear_request();
         match result {
-            Ok(()) => success_response(None, None, &throttle, clipboard_clear),
+            Ok(None) => success_response(None, None, &throttle, clipboard_clear),
+            Ok(Some(action)) => sync_action_response(action, &throttle, clipboard_clear),
             Err(error) => error_response(error, &throttle, clipboard_clear),
         }
     }
 
     #[wasm_bindgen(js_name = abortWrite)]
     pub fn abort_write(&mut self, tx_id: u32) -> String {
-        self.engine.abort_write(u64::from(tx_id));
+        self.engine.abort_any_write(u64::from(tx_id));
         let clipboard_clear = self.engine.take_clipboard_clear_request();
         success_response(None, None, &self.last_throttle, clipboard_clear)
     }
@@ -468,14 +601,18 @@ impl VaultWasm {
         has_vault: bool,
         candidates: &[EnvelopeCandidate],
         throttle: &mut UnlockThrottle,
-    ) -> Result<(Value, Option<WriteJson>), CommandError> {
+        sync_meta: Option<SyncMeta>,
+    ) -> Result<DispatchResult, CommandError> {
         let mut host = HostState {
             has_vault,
             candidates,
             throttle,
-            sync_meta: None,
+            sync_meta,
         };
-        match method {
+        if method.starts_with("sync_") {
+            return self.dispatch_sync(method, args_json, &mut host);
+        }
+        let (value, write) = match method {
             "vault_status" | "session_check" => {
                 parse_args::<NoArgs>(args_json)?;
                 let status = self.engine.status(has_vault);
@@ -673,6 +810,90 @@ impl VaultWasm {
                 }
                 let status = self.engine.status(has_vault);
                 Ok((to_value(status)?, None))
+            }
+            _ => Err(CommandError::internal()),
+        }?;
+        Ok(DispatchResult::Plain {
+            value: Some(value),
+            write,
+        })
+    }
+
+    fn dispatch_sync(
+        &mut self,
+        method: &str,
+        args_json: &str,
+        host: &mut HostState<'_>,
+    ) -> Result<DispatchResult, CommandError> {
+        match method {
+            "sync_status" => {
+                parse_args::<NoArgs>(args_json)?;
+                let status = self.engine.sync_status(host);
+                Ok(DispatchResult::Plain {
+                    value: Some(to_value(status)?),
+                    write: None,
+                })
+            }
+            "sync_connect_code" => {
+                let args: MasterPasswordArgs = parse_args(args_json)?;
+                let code = self.engine.sync_connect_code(&args.master_password, host)?;
+                Ok(DispatchResult::Plain {
+                    value: Some(Value::String(code)),
+                    write: None,
+                })
+            }
+            "sync_start" => {
+                parse_args::<NoArgs>(args_json)?;
+                Ok(DispatchResult::Sync(self.engine.sync_start(host)?))
+            }
+            "sync_enable" => {
+                let args: MasterPasswordArgs = parse_args(args_json)?;
+                Ok(DispatchResult::Sync(
+                    self.engine.sync_enable(&args.master_password, host)?,
+                ))
+            }
+            "sync_join_start" => {
+                let args: CodeArgs = parse_args(args_json)?;
+                Ok(DispatchResult::Sync(
+                    self.engine.sync_join_start(&args.code, host)?,
+                ))
+            }
+            "sync_reconnect_start" => {
+                let args: CodeMasterPasswordArgs = parse_args(args_json)?;
+                Ok(DispatchResult::Sync(self.engine.sync_reconnect_start(
+                    &args.code,
+                    &args.master_password,
+                    host,
+                )?))
+            }
+            "sync_rotate_start" => {
+                let args: MasterPasswordArgs = parse_args(args_json)?;
+                Ok(DispatchResult::Sync(
+                    self.engine.sync_rotate_start(&args.master_password, host)?,
+                ))
+            }
+            "sync_detach_local" => {
+                parse_args::<NoArgs>(args_json)?;
+                Ok(DispatchResult::Sync(self.engine.sync_detach_local(host)?))
+            }
+            "sync_disable_start" => {
+                let args: MasterPasswordArgs = parse_args(args_json)?;
+                Ok(DispatchResult::Sync(
+                    self.engine.sync_disable_start(&args.master_password, host)?,
+                ))
+            }
+            "sync_resume" => {
+                let args: SyncResumeArgs = parse_args(args_json)?;
+                let reply = args.reply.into_reply()?;
+                Ok(DispatchResult::Sync(self.engine.sync_resume(reply, host)?))
+            }
+            "sync_cancel" => {
+                parse_args::<NoArgs>(args_json)?;
+                self.engine.sync_cancel();
+                Ok(DispatchResult::Plain {
+                    value: Some(Value::Null),
+                    write: None,
+                })
             }
             _ => Err(CommandError::internal()),
         }

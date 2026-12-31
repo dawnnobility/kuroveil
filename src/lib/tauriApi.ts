@@ -1,5 +1,19 @@
 import { invoke } from "@tauri-apps/api/core";
-import { normalizeError, type VaultApi } from "./apiShared";
+import {
+  normalizeError,
+  unsupportedError,
+  type VaultApi,
+} from "./apiShared";
+import type { SyncStatusView } from "./types";
+
+const INACTIVE_SYNC_STATUS: SyncStatusView = {
+  active: false,
+  revision: null,
+  dirty: false,
+  lastSyncedAt: null,
+  pendingKey: false,
+  needsWrapChoice: false,
+};
 
 export function createTauriApi(invokeFn: typeof invoke = invoke): VaultApi {
   async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
@@ -10,6 +24,10 @@ export function createTauriApi(invokeFn: typeof invoke = invoke): VaultApi {
     } catch (err) {
       throw normalizeError(err);
     }
+  }
+
+  function unsupported<T>(): Promise<T> {
+    return Promise.reject(unsupportedError());
   }
 
   return {
@@ -70,6 +88,18 @@ export function createTauriApi(invokeFn: typeof invoke = invoke): VaultApi {
       call("vault_verify_backup", { backupJson, masterPassword }),
     restoreBackup: (backupJson, masterPassword, mode) =>
       call("vault_restore_backup", { backupJson, masterPassword, mode }),
+    syncStatus: async () => ({ ...INACTIVE_SYNC_STATUS }),
+    syncConnectCode: () => unsupported(),
+    syncEnable: () => unsupported(),
+    syncNow: () => unsupported(),
+    syncJoin: () => unsupported(),
+    syncRotate: () => unsupported(),
+    syncReconnect: () => unsupported(),
+    syncDetachLocal: () => unsupported(),
+    syncDisable: () => unsupported(),
+    syncSubmitPassword: () => unsupported(),
+    syncSubmitWrapChoice: () => unsupported(),
+    syncCancel: () => unsupported(),
     capabilities: async () => ({
       biometric: true,
       autofill: true,

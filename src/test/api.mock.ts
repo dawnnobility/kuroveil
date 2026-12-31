@@ -1,6 +1,6 @@
 import { vi, type MockInstance } from "vitest";
-import { api, type VaultApi } from "../lib/api";
-import type { EntryMeta } from "../lib/types";
+import { api, unsupportedError, type VaultApi } from "../lib/api";
+import type { EntryMeta, SyncFlowResult, SyncStatusView } from "../lib/types";
 
 export type ApiMock = { [K in keyof VaultApi]: MockInstance<VaultApi[K]> };
 
@@ -35,6 +35,37 @@ const DEFAULT_CAPABILITIES = {
   nativeLanguage: true,
   sync: false,
 };
+
+const DEFAULT_SYNC_STATUS: SyncStatusView = {
+  active: false,
+  revision: null,
+  dirty: false,
+  lastSyncedAt: null,
+  pendingKey: false,
+  needsWrapChoice: false,
+};
+
+const DEFAULT_SYNC_FLOW: SyncFlowResult = {
+  kind: "done",
+  changed: false,
+  syncStatus: DEFAULT_SYNC_STATUS,
+};
+
+const UNSUPPORTED_SYNC_METHODS: ReadonlySet<keyof VaultApi> = new Set<
+  keyof VaultApi
+>([
+  "syncConnectCode",
+  "syncEnable",
+  "syncNow",
+  "syncJoin",
+  "syncRotate",
+  "syncReconnect",
+  "syncDetachLocal",
+  "syncDisable",
+  "syncSubmitPassword",
+  "syncSubmitWrapChoice",
+  "syncCancel",
+]);
 
 const DEFAULTS: ApiResults = {
   status: DEFAULT_STATUS,
@@ -79,6 +110,18 @@ const DEFAULTS: ApiResults = {
   pickBackup: null,
   verifyBackup: { entries: 0, schema: 3, sameVault: false },
   restoreBackup: { mode: "replace", status: DEFAULT_STATUS },
+  syncStatus: DEFAULT_SYNC_STATUS,
+  syncConnectCode: "",
+  syncEnable: DEFAULT_SYNC_FLOW,
+  syncNow: DEFAULT_SYNC_FLOW,
+  syncJoin: DEFAULT_SYNC_FLOW,
+  syncRotate: DEFAULT_SYNC_FLOW,
+  syncReconnect: DEFAULT_SYNC_FLOW,
+  syncDetachLocal: DEFAULT_SYNC_FLOW,
+  syncDisable: DEFAULT_SYNC_FLOW,
+  syncSubmitPassword: DEFAULT_SYNC_FLOW,
+  syncSubmitWrapChoice: DEFAULT_SYNC_FLOW,
+  syncCancel: undefined,
   capabilities: DEFAULT_CAPABILITIES,
   lifecycle: null,
 };
@@ -92,6 +135,8 @@ export function installApiMock(overrides: Partial<VaultApi> = {}): ApiMock {
     const override = overrides[key];
     if (override !== undefined) {
       spy.mockImplementation(override);
+    } else if (UNSUPPORTED_SYNC_METHODS.has(key)) {
+      spy.mockRejectedValue(unsupportedError());
     } else {
       spy.mockResolvedValue(DEFAULTS[key]);
     }

@@ -8,10 +8,18 @@ export interface HostThrottleJson {
   throttleUntilMs: number | null;
 }
 
+export interface SyncMetaJson {
+  revision: number | null;
+  dirty: boolean;
+  lastSyncedAt: number | null;
+  baseWrapHash: string | null;
+}
+
 export interface HostJson {
   hasVault: boolean;
   candidates: HostCandidateJson[];
   throttle: HostThrottleJson;
+  syncMeta: SyncMetaJson | null;
 }
 
 export interface RpcThrottleJson {
@@ -22,7 +30,21 @@ export interface RpcThrottleJson {
 export interface RpcWriteJson {
   txId: number;
   envelopeJson: string;
+  syncMeta?: SyncMetaJson | null;
 }
+
+export interface SyncHttpRequestJson {
+  method: string;
+  path: string;
+  headers: Record<string, string>;
+  body: string | null;
+}
+
+export type SyncActionJson =
+  | { type: "http"; request: SyncHttpRequestJson }
+  | { type: "askWrapChoice"; localWrapHash: string; cloudWrapHash: string }
+  | { type: "askPassword" }
+  | { type: "done"; changed: boolean };
 
 export interface CommandErrorJson {
   code: string;
@@ -34,6 +56,7 @@ export interface RpcSuccessJson {
   ok: true;
   value?: unknown;
   write?: RpcWriteJson;
+  sync?: SyncActionJson;
   throttle: RpcThrottleJson;
   clipboardClear: boolean;
 }

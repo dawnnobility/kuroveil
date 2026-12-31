@@ -451,6 +451,35 @@ describe("createTauriApi", () => {
     expectTypeOf<VaultApi>().not.toHaveProperty("copyPassword");
   });
 
+  it("syncStatus mengembalikan status nonaktif dan method sync lain menolak UNSUPPORTED", async () => {
+    const { fakeInvoke, tauri } = fakeTauri();
+
+    await expect(tauri.syncStatus()).resolves.toEqual({
+      active: false,
+      revision: null,
+      dirty: false,
+      lastSyncedAt: null,
+      pendingKey: false,
+      needsWrapChoice: false,
+    });
+    for (const callSync of [
+      () => tauri.syncConnectCode("sandi"),
+      () => tauri.syncEnable("sandi"),
+      () => tauri.syncNow(),
+      () => tauri.syncJoin("KV1.a.b"),
+      () => tauri.syncRotate("sandi"),
+      () => tauri.syncReconnect("KV1.a.b", "sandi"),
+      () => tauri.syncDetachLocal(),
+      () => tauri.syncDisable("sandi"),
+      () => tauri.syncSubmitPassword("sandi"),
+      () => tauri.syncSubmitWrapChoice("local"),
+      () => tauri.syncCancel(),
+    ]) {
+      await expect(callSync()).rejects.toMatchObject({ code: "UNSUPPORTED" });
+    }
+    expect(fakeInvoke).not.toHaveBeenCalled();
+  });
+
   it("meneruskan nilai hasil invoke apa adanya", async () => {
     const fakeInvoke = vi.fn(async (cmd: string) => {
       if (cmd === "vault_status") {
@@ -842,10 +871,29 @@ describe("installApiMock", () => {
     vi.restoreAllMocks();
   });
 
-  it("memasang spy untuk semua 44 metode dengan nilai default", async () => {
+  it("memasang spy untuk semua 56 metode dengan nilai default", async () => {
     const mock: ApiMock = installApiMock();
+    const syncMethods = [
+      "syncStatus",
+      "syncConnectCode",
+      "syncEnable",
+      "syncNow",
+      "syncJoin",
+      "syncRotate",
+      "syncReconnect",
+      "syncDetachLocal",
+      "syncDisable",
+      "syncSubmitPassword",
+      "syncSubmitWrapChoice",
+      "syncCancel",
+    ];
     expect(Object.keys(mock).sort()).toEqual(
-      [...callCases.map((c) => c.name), "capabilities", "lifecycle"].sort(),
+      [
+        ...callCases.map((c) => c.name),
+        ...syncMethods,
+        "capabilities",
+        "lifecycle",
+      ].sort(),
     );
 
     const statusDefault = {
@@ -955,6 +1003,30 @@ describe("installApiMock", () => {
       mode: "replace",
       status: statusDefault,
     });
+    const inactiveSyncStatus = {
+      active: false,
+      revision: null,
+      dirty: false,
+      lastSyncedAt: null,
+      pendingKey: false,
+      needsWrapChoice: false,
+    };
+    await expect(api.syncStatus()).resolves.toEqual(inactiveSyncStatus);
+    for (const callSync of [
+      () => api.syncConnectCode("sandi"),
+      () => api.syncEnable("sandi"),
+      () => api.syncNow(),
+      () => api.syncJoin("KV1.a.b"),
+      () => api.syncRotate("sandi"),
+      () => api.syncReconnect("KV1.a.b", "sandi"),
+      () => api.syncDetachLocal(),
+      () => api.syncDisable("sandi"),
+      () => api.syncSubmitPassword("sandi"),
+      () => api.syncSubmitWrapChoice("local"),
+      () => api.syncCancel(),
+    ]) {
+      await expect(callSync()).rejects.toMatchObject({ code: "UNSUPPORTED" });
+    }
     await expect(api.capabilities()).resolves.toEqual({
       biometric: true,
       autofill: true,

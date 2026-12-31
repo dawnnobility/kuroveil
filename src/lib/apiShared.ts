@@ -17,6 +17,8 @@ import type {
   RestoreOutcome,
   SecretField,
   StatusView,
+  SyncFlowResult,
+  SyncStatusView,
   TotpInput,
   TotpView,
   UnlockResult,
@@ -58,6 +60,17 @@ export const KNOWN_ERROR_CODES: ReadonlySet<string> = new Set<ErrorCode>([
   "SITE_OPEN_FAILED",
   "AUTOFILL_SETTINGS_FAILED",
   "UNSUPPORTED",
+  "UNSUPPORTED_SCHEMA",
+  "SYNC_CODE_INVALID",
+  "SYNC_UNAUTHORIZED",
+  "SYNC_OFFLINE",
+  "SYNC_REJECTED",
+  "SYNC_BUSY",
+  "SYNC_CONFLICT",
+  "SYNC_CLOUD_UNREADABLE",
+  "SYNC_CLOUD_MISMATCH",
+  "SYNC_ACTIVE",
+  "MASTER_PASSWORD_CONFLICT",
   "INTERNAL",
 ]);
 
@@ -180,6 +193,21 @@ export interface VaultApi {
     masterPassword: string,
     mode: RestoreMode,
   ): Promise<RestoreOutcome>;
+  syncStatus(): Promise<SyncStatusView>;
+  syncConnectCode(masterPassword: string): Promise<string>;
+  syncEnable(masterPassword: string): Promise<SyncFlowResult>;
+  syncNow(): Promise<SyncFlowResult>;
+  syncJoin(code: string): Promise<SyncFlowResult>;
+  syncRotate(masterPassword: string): Promise<SyncFlowResult>;
+  syncReconnect(
+    code: string,
+    masterPassword: string,
+  ): Promise<SyncFlowResult>;
+  syncDetachLocal(): Promise<SyncFlowResult>;
+  syncDisable(masterPassword: string): Promise<SyncFlowResult>;
+  syncSubmitPassword(password: string): Promise<SyncFlowResult>;
+  syncSubmitWrapChoice(choice: "local" | "cloud"): Promise<SyncFlowResult>;
+  syncCancel(): Promise<void>;
   capabilities(): Promise<Capabilities>;
   lifecycle(hidden: boolean): Promise<StatusView | null>;
 }

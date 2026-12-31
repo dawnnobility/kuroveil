@@ -121,4 +121,24 @@ export const TRANSLATIONS_EN: Record<string, string> = {
     "Kuroveil needs Web Locks to keep the vault open in only one tab. Open it in a recent browser or the Android app.",
   "Tab lain tidak merespons. Tutup tab lain lalu coba lagi.":
     "The other tab is not responding. Close the other tab and try again.",
+  "Versi skema brankas tidak didukung.":
+    "Vault schema version is not supported.",
+  "Kode Penghubung tidak valid.": "Connect Code is not valid.",
+  "Kode Penghubung sudah tidak berlaku di cloud.":
+    "The Connect Code is no longer valid on the cloud.",
+  "Tidak bisa terhubung ke cloud. Periksa koneksi internet.":
+    "Could not reach the cloud. Check your internet connection.",
+  "Cloud menolak permintaan sinkronisasi.":
+    "The cloud rejected the sync request.",
+  "Sinkronisasi sedang berjalan.": "Sync is already running.",
+  "Sinkronisasi tetap bentrok setelah beberapa percobaan.":
+    "Sync still conflicts after several tries.",
+  "Brankas di cloud tidak bisa dibuka dengan kunci ini.":
+    "The cloud vault cannot be opened with this key.",
+  "Brankas di cloud berasal dari brankas lain.":
+    "The cloud vault belongs to a different vault.",
+  "Matikan sinkronisasi sebelum mengganti isi brankas.":
+    "Turn off sync before replacing the vault contents.",
+  "Kata sandi induk berubah di dua perangkat. Pilih yang dipertahankan.":
+    "The master password changed on two devices. Choose which one to keep.",
 };

@@ -6,9 +6,14 @@ import type {
   RpcSuccessJson,
   WasmEngine,
 } from "../wasm/vaultWasm";
-import { createVaultHandler } from "./handler";
+import { createVaultHandler, type SyncFetch } from "./handler";
 import type { VaultWorkerRequest } from "./protocol";
-import { createIdbStore, StoreError, type VaultStore } from "./store";
+import {
+  createIdbStore,
+  StoreError,
+  type SyncMetaRecord,
+  type VaultStore,
+} from "./store";
 
 const OK_THROTTLE = { failedAttempts: 0, throttleUntilMs: 0 };
 
@@ -41,7 +46,10 @@ function failRpc(
   return JSON.stringify(body);
 }
 
-function setup(storeOverride?: Partial<VaultStore>) {
+function setup(
+  storeOverride?: Partial<VaultStore>,
+  options: { fetchFn?: SyncFetch; origin?: string } = {},
+) {
   const factory = new IDBFactory();
   const realStore = createIdbStore(factory);
   const store: VaultStore = { ...realStore, ...storeOverride };
@@ -49,8 +57,15 @@ function setup(storeOverride?: Partial<VaultStore>) {
   const commitWrite = vi.fn<WasmEngine["commitWrite"]>();
   const abortWrite = vi.fn<WasmEngine["abortWrite"]>();
   const engine: WasmEngine = { call, commitWrite, abortWrite };
-  const handler = createVaultHandler({ engine, store });
+  const handler = createVaultHandler({ engine, store, ...options });
   return { factory, store, realStore, engine, call, commitWrite, abortWrite, handler };
+}
+
+function jsonResponse(status: number, body: string) {
+  return {
+    status,
+    text: async () => body,
+  };
 }
 
 function parseHost(raw: string): HostJson {
@@ -105,6 +120,7 @@ describe("createVaultHandler", () => {
       hasVault: false,
       candidates: [],
       throttle: { failedAttempts: 0, throttleUntilMs: null },
+      syncMeta: null,
     });
     expect(commitWrite).toHaveBeenCalledTimes(1);
     const [txId, commitHostRaw] = commitWrite.mock.calls[0]!;
@@ -184,7 +200,7 @@ describe("createVaultHandler", () => {
     expect(commitWrite).toHaveBeenCalledTimes(1);
 
     // Tab lain menulis langsung ke store sehingga dataVersion naik.
-    expect(await store.writeEnvelope('{"tab":"lain"}', 1, null)).toBe(2);
+    expect(await store.writeEnvelope('{"tab":"lain"}', 1, undefined)).toBe(2);
 
     call.mockReturnValueOnce(
       okRpc(
@@ -462,5 +478,442 @@ describe("createVaultHandler", () => {
     });
     expect(responses[2]).toMatchObject({ ok: true });
     expect(call).toHaveBeenCalledTimes(3);
+  });
+
+  it("sync_start yang selesai mengembalikan done changed tanpa fetch", async () => {
+    const fetchFn = vi.fn<SyncFetch>();
+    const { call, handler } = setup(undefined, { fetchFn });
+    call.mockReturnValueOnce(
+      okRpc(undefined, { sync: { type: "done", changed: false } }),
+    );
+
+    const response = await handler.handle(request(1, "sync_start", {}));
+
+    expect(response).toEqual({
+      id: 1,
+      ok: true,
+      value: { kind: "done", changed: false },
+      clipboardClear: false,
+    });
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
+
+  it("write sinkronisasi menyimpan syncMeta lalu 409 diteruskan ke engine dengan host segar", async () => {
+    const initialMeta: SyncMetaRecord = {
+      revision: 1,
+      dirty: true,
+      lastSyncedAt: 10,
+      baseWrapHash: "hash-lama",
+    };
+    const mergedMeta: SyncMetaRecord = {
+      revision: 2,
+      dirty: true,
+      lastSyncedAt: null,
+      baseWrapHash: "hash-merge",
+    };
+    const conflictBody =
+      '{"revision":2,"updatedAt":99,"envelope":"{\\"cloud\\":true}"}';
+    const fetchFn = vi
+      .fn<SyncFetch>()
+      .mockResolvedValue(jsonResponse(409, conflictBody));
+    const { store, call, commitWrite, handler } = setup(undefined, {
+      fetchFn,
+      origin: "https://sinkron.contoh",
+    });
+    await store.writeEnvelope('{"awal":true}', null, initialMeta);
+
+    call.mockReturnValueOnce(
+      okRpc(undefined, {
+        write: {
+          txId: 4,
+          envelopeJson: '{"gabungan":true}',
+          syncMeta: mergedMeta,
+        },
+      }),
+    );
+    commitWrite.mockReturnValueOnce(
+      okRpc(undefined, {
+        sync: {
+          type: "http",
+          request: {
+            method: "PUT",
+            path: "/api/v1/vault/abc",
+            headers: { Authorization: "Bearer auth-key" },
+            body: '{"revision":1}',
+          },
+        },
+      }),
+    );
+    call.mockReturnValueOnce(
+      okRpc(undefined, { sync: { type: "done", changed: true } }),
+    );
+
+    const response = await handler.handle(request(1, "sync_start", {}));
+
+    expect(response).toEqual({
+      id: 1,
+      ok: true,
+      value: { kind: "done", changed: true },
+      clipboardClear: false,
+    });
+    expect(await store.readEnvelope()).toEqual({
+      json: '{"gabungan":true}',
+      dataVersion: 2,
+    });
+    expect(await store.readSyncMeta()).toEqual(mergedMeta);
+
+    const [method, argsRaw, hostRaw] = call.mock.calls[0]!;
+    expect(method).toBe("sync_start");
+    expect(JSON.parse(argsRaw)).toEqual({});
+    expect(parseHost(hostRaw).syncMeta).toEqual(initialMeta);
+    expect(parseHost(hostRaw).candidates).toEqual([
+      { envelopeJson: '{"awal":true}', fromBackup: false },
+    ]);
+
+    expect(commitWrite).toHaveBeenCalledTimes(1);
+    const [txId, commitHostRaw] = commitWrite.mock.calls[0]!;
+    expect(txId).toBe(4);
+    const commitHost = parseHost(commitHostRaw);
+    expect(commitHost.candidates).toEqual([
+      { envelopeJson: '{"gabungan":true}', fromBackup: false },
+    ]);
+    expect(commitHost.syncMeta).toEqual(mergedMeta);
+
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchFn.mock.calls[0]!;
+    expect(url).toBe("https://sinkron.contoh/api/v1/vault/abc");
+    expect(init.method).toBe("PUT");
+    expect(init.headers).toEqual({ Authorization: "Bearer auth-key" });
+    expect(init.body).toBe('{"revision":1}');
+    expect(init.cache).toBe("no-store");
+    expect(init.credentials).toBe("omit");
+
+    expect(call).toHaveBeenCalledTimes(2);
+    const [resumeMethod, resumeArgsRaw, resumeHostRaw] = call.mock.calls[1]!;
+    expect(resumeMethod).toBe("sync_resume");
+    expect(JSON.parse(resumeArgsRaw)).toEqual({
+      reply: { http: { status: 409, body: conflictBody } },
+    });
+    const resumeHost = parseHost(resumeHostRaw);
+    expect(resumeHost.candidates).toEqual([
+      { envelopeJson: '{"gabungan":true}', fromBackup: false },
+    ]);
+    expect(resumeHost.syncMeta).toEqual(mergedMeta);
+  });
+
+  it("kegagalan jaringan diteruskan sebagai http status 0 body null", async () => {
+    const fetchFn = vi.fn<SyncFetch>().mockRejectedValue(new Error("offline"));
+    const { call, handler } = setup(undefined, { fetchFn });
+    call.mockReturnValueOnce(
+      okRpc(undefined, {
+        sync: {
+          type: "http",
+          request: {
+            method: "GET",
+            path: "/api/v1/vault/abc",
+            headers: { Authorization: "Bearer auth-key" },
+            body: null,
+          },
+        },
+      }),
+    );
+    call.mockReturnValueOnce(
+      failRpc(
+        "SYNC_OFFLINE",
+        "Tidak bisa terhubung ke cloud. Periksa koneksi internet.",
+      ),
+    );
+
+    const response = await handler.handle(
+      request(2, "sync_join_start", { code: "KV1.abc.def" }),
+    );
+
+    expect(response).toEqual({
+      id: 2,
+      ok: false,
+      error: {
+        code: "SYNC_OFFLINE",
+        message: "Tidak bisa terhubung ke cloud. Periksa koneksi internet.",
+      },
+      clipboardClear: false,
+    });
+    const [url, init] = fetchFn.mock.calls[0]!;
+    expect(url).toBe("/api/v1/vault/abc");
+    expect(init.method).toBe("GET");
+    expect(init.body).toBeUndefined();
+    const [resumeMethod, resumeArgsRaw] = call.mock.calls[1]!;
+    expect(resumeMethod).toBe("sync_resume");
+    expect(JSON.parse(resumeArgsRaw)).toEqual({
+      reply: { http: { status: 0, body: null } },
+    });
+  });
+
+  it("askPassword menjeda flow, method lain mendapat SYNC_BUSY, sync_submit melanjutkan", async () => {
+    const fetchFn = vi
+      .fn<SyncFetch>()
+      .mockResolvedValue(jsonResponse(200, '{"revision":1,"envelope":"{}"}'));
+    const { call, handler } = setup(undefined, { fetchFn });
+
+    call.mockReturnValueOnce(
+      okRpc(undefined, {
+        sync: {
+          type: "http",
+          request: {
+            method: "GET",
+            path: "/api/v1/vault/abc",
+            headers: { Authorization: "Bearer auth-key" },
+            body: null,
+          },
+        },
+      }),
+    );
+    call.mockReturnValueOnce(okRpc(undefined, { sync: { type: "askPassword" } }));
+    call.mockReturnValueOnce(
+      okRpc({
+        active: true,
+        revision: 1,
+        dirty: true,
+        lastSyncedAt: null,
+        pendingKey: false,
+        needsWrapChoice: false,
+      }),
+    );
+    call.mockReturnValueOnce(
+      okRpc(undefined, { sync: { type: "done", changed: true } }),
+    );
+    call.mockReturnValueOnce(okRpc({ hasVault: true, unlocked: true }));
+
+    const paused = await handler.handle(
+      request(1, "sync_join_start", { code: "KV1.abc.def" }),
+    );
+    expect(paused).toEqual({
+      id: 1,
+      ok: true,
+      value: { kind: "needPassword" },
+      clipboardClear: false,
+    });
+
+    const busy = await handler.handle(request(2, "entry_save", {}));
+    expect(busy).toEqual({
+      id: 2,
+      ok: false,
+      error: { code: "SYNC_BUSY", message: "Sinkronisasi sedang berjalan." },
+      clipboardClear: false,
+    });
+    const busySync = await handler.handle(request(3, "sync_start", {}));
+    expect(busySync).toMatchObject({
+      ok: false,
+      error: { code: "SYNC_BUSY" },
+    });
+    expect(call).toHaveBeenCalledTimes(2);
+
+    const status = await handler.handle(request(4, "sync_status", {}));
+    expect(status).toEqual({
+      id: 4,
+      ok: true,
+      value: {
+        kind: "done",
+        changed: false,
+        value: {
+          active: true,
+          revision: 1,
+          dirty: true,
+          lastSyncedAt: null,
+          pendingKey: false,
+          needsWrapChoice: false,
+        },
+      },
+      clipboardClear: false,
+    });
+
+    const resumed = await handler.handle(
+      request(5, "sync_submit", { reply: { password: "sandi-induk-panjang" } }),
+    );
+    expect(resumed).toEqual({
+      id: 5,
+      ok: true,
+      value: { kind: "done", changed: true },
+      clipboardClear: false,
+    });
+    expect(call.mock.calls[3]![0]).toBe("sync_resume");
+    expect(JSON.parse(call.mock.calls[3]![1])).toEqual({
+      reply: { password: "sandi-induk-panjang" },
+    });
+
+    const after = await handler.handle(request(6, "vault_status", {}));
+    expect(after).toMatchObject({ ok: true, value: { hasVault: true } });
+  });
+
+  it("askWrapChoice mengembalikan hash dan sync_submit meneruskan pilihan", async () => {
+    const { call, handler } = setup();
+    call.mockReturnValueOnce(
+      okRpc(undefined, {
+        sync: {
+          type: "askWrapChoice",
+          localWrapHash: "hash-lokal",
+          cloudWrapHash: "hash-cloud",
+        },
+      }),
+    );
+    call.mockReturnValueOnce(
+      okRpc(undefined, { sync: { type: "done", changed: true } }),
+    );
+
+    const paused = await handler.handle(
+      request(1, "sync_reconnect_start", {
+        code: "KV1.abc.def",
+        masterPassword: "sandi-induk-panjang",
+      }),
+    );
+    expect(paused).toEqual({
+      id: 1,
+      ok: true,
+      value: {
+        kind: "needWrapChoice",
+        localWrapHash: "hash-lokal",
+        cloudWrapHash: "hash-cloud",
+      },
+      clipboardClear: false,
+    });
+
+    const resumed = await handler.handle(
+      request(2, "sync_submit", { reply: { wrapChoice: "cloud" } }),
+    );
+    expect(resumed).toEqual({
+      id: 2,
+      ok: true,
+      value: { kind: "done", changed: true },
+      clipboardClear: false,
+    });
+    expect(call.mock.calls[1]![0]).toBe("sync_resume");
+    expect(JSON.parse(call.mock.calls[1]![1])).toEqual({
+      reply: { wrapChoice: "cloud" },
+    });
+  });
+
+  it("galat WASM saat sync_submit mengembalikan error dan membersihkan awaitingInput", async () => {
+    const { call, handler } = setup();
+    call.mockReturnValueOnce(okRpc(undefined, { sync: { type: "askPassword" } }));
+    call.mockReturnValueOnce(
+      failRpc("INVALID_CREDENTIALS", "Kata sandi induk salah atau berkas rusak."),
+    );
+    call.mockReturnValueOnce(okRpc({ hasVault: false, unlocked: false }));
+
+    const paused = await handler.handle(request(1, "sync_start", {}));
+    expect(paused).toMatchObject({
+      ok: true,
+      value: { kind: "needPassword" },
+    });
+
+    const failed = await handler.handle(
+      request(2, "sync_submit", { reply: { password: "salah-sandi-panjang" } }),
+    );
+    expect(failed).toEqual({
+      id: 2,
+      ok: false,
+      error: {
+        code: "INVALID_CREDENTIALS",
+        message: "Kata sandi induk salah atau berkas rusak.",
+      },
+      clipboardClear: false,
+    });
+
+    const next = await handler.handle(request(3, "vault_status", {}));
+    expect(next).toMatchObject({ ok: true });
+    expect(call.mock.calls[2]![0]).toBe("vault_status");
+  });
+
+  it("sync_cancel membersihkan awaitingInput dan memanggil WASM sync_cancel", async () => {
+    const { call, handler } = setup();
+    call.mockReturnValueOnce(okRpc(undefined, { sync: { type: "askPassword" } }));
+    call.mockReturnValueOnce(okRpc(null));
+    call.mockReturnValueOnce(okRpc({ hasVault: false, unlocked: false }));
+
+    await handler.handle(request(1, "sync_start", {}));
+    const cancelled = await handler.handle(request(2, "sync_cancel", {}));
+    expect(cancelled).toEqual({
+      id: 2,
+      ok: true,
+      value: { kind: "done", changed: false },
+      clipboardClear: false,
+    });
+    expect(call.mock.calls[1]![0]).toBe("sync_cancel");
+
+    const after = await handler.handle(request(3, "vault_status", {}));
+    expect(after).toMatchObject({ ok: true });
+    expect(call.mock.calls[2]![0]).toBe("vault_status");
+  });
+
+  it("write sinkronisasi dengan syncMeta null menghapus syncMeta di store", async () => {
+    const initialMeta: SyncMetaRecord = {
+      revision: 2,
+      dirty: false,
+      lastSyncedAt: 10,
+      baseWrapHash: "hash",
+    };
+    const { store, call, commitWrite, handler } = setup();
+    await store.writeEnvelope('{"awal":true}', null, initialMeta);
+    call.mockReturnValueOnce(
+      okRpc(undefined, {
+        write: {
+          txId: 3,
+          envelopeJson: '{"lokal":true}',
+          syncMeta: null,
+        },
+      }),
+    );
+    commitWrite.mockReturnValueOnce(
+      okRpc(undefined, { sync: { type: "done", changed: true } }),
+    );
+
+    const response = await handler.handle(
+      request(1, "sync_detach_local", {}),
+    );
+
+    expect(response).toEqual({
+      id: 1,
+      ok: true,
+      value: { kind: "done", changed: true },
+      clipboardClear: false,
+    });
+    expect(await store.readSyncMeta()).toBeNull();
+    expect(parseHost(commitWrite.mock.calls[0]![1]).syncMeta).toBeNull();
+  });
+
+  it("tulis biasa non-sync menandai syncMeta dirty dalam satu penulisan atomik", async () => {
+    const initialMeta: SyncMetaRecord = {
+      revision: 5,
+      dirty: false,
+      lastSyncedAt: 1234,
+      baseWrapHash: "hash",
+    };
+    const { store, call, commitWrite, handler } = setup();
+    await store.writeEnvelope('{"awal":true}', null, initialMeta);
+    const writeSpy = vi.spyOn(store, "writeEnvelope");
+    call.mockReturnValueOnce(
+      okRpc(
+        { saved: true },
+        { write: { txId: 7, envelopeJson: '{"baru":true}' } },
+      ),
+    );
+    commitWrite.mockReturnValueOnce(okRpc(undefined));
+
+    const response = await handler.handle(request(1, "entry_save", {}));
+
+    expect(response).toMatchObject({ ok: true, value: { saved: true } });
+    expect(writeSpy).toHaveBeenCalledTimes(1);
+    expect(writeSpy).toHaveBeenCalledWith('{"baru":true}', 1, {
+      ...initialMeta,
+      dirty: true,
+    });
+    expect(await store.readSyncMeta()).toEqual({
+      ...initialMeta,
+      dirty: true,
+    });
+    expect(parseHost(call.mock.calls[0]![2]).syncMeta).toEqual(initialMeta);
+    expect(parseHost(commitWrite.mock.calls[0]![1]).syncMeta).toEqual({
+      ...initialMeta,
+      dirty: true,
+    });
   });
 });

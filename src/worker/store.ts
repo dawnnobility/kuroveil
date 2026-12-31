@@ -40,8 +40,9 @@ export interface VaultStore {
   writeEnvelope(
     json: string,
     expectedDataVersion: number | null,
-    syncMeta: SyncMetaRecord | null,
+    syncMeta: SyncMetaRecord | null | undefined,
   ): Promise<number>;
+  readSyncMeta(): Promise<SyncMetaRecord | null>;
   readThrottle(): Promise<StoredThrottle>;
   writeThrottle(state: StoredThrottle): Promise<void>;
 }
@@ -142,7 +143,7 @@ export function createIdbStore(factory: IDBFactory = indexedDB): VaultStore {
   async function writeEnvelope(
     json: string,
     expectedDataVersion: number | null,
-    syncMeta: SyncMetaRecord | null,
+    syncMeta: SyncMetaRecord | null | undefined,
   ): Promise<number> {
     const db = await getDb();
     return new Promise((resolve, reject) => {
@@ -196,7 +197,10 @@ export function createIdbStore(factory: IDBFactory = indexedDB): VaultStore {
           };
           const putEnvelope = envStore.put(envelope);
           putEnvelope.onerror = () => fail(putEnvelope.error);
-          if (syncMeta !== null) {
+          if (syncMeta === null) {
+            const deleteMeta = tx.objectStore(SYNC_META_STORE).delete(CURRENT_ID);
+            deleteMeta.onerror = () => fail(deleteMeta.error);
+          } else if (syncMeta !== undefined) {
             const meta: StoredSyncMeta = { id: CURRENT_ID, ...syncMeta };
             const putMeta = tx.objectStore(SYNC_META_STORE).put(meta);
             putMeta.onerror = () => fail(putMeta.error);
@@ -210,6 +214,42 @@ export function createIdbStore(factory: IDBFactory = indexedDB): VaultStore {
             // abaikan
           }
         }
+      };
+    });
+  }
+
+  async function readSyncMeta(): Promise<SyncMetaRecord | null> {
+    const db = await getDb();
+    return new Promise((resolve, reject) => {
+      let tx: IDBTransaction;
+      try {
+        tx = db.transaction(SYNC_META_STORE, "readonly");
+      } catch (error) {
+        reject(mapStoreError(error));
+        return;
+      }
+      const request = tx.objectStore(SYNC_META_STORE).get(CURRENT_ID);
+      let row: StoredSyncMeta | undefined;
+      request.onsuccess = () => {
+        row = request.result as StoredSyncMeta | undefined;
+      };
+      tx.oncomplete = () => {
+        if (row === undefined) {
+          resolve(null);
+          return;
+        }
+        resolve({
+          revision: typeof row.revision === "number" ? row.revision : null,
+          dirty: typeof row.dirty === "boolean" ? row.dirty : false,
+          lastSyncedAt:
+            typeof row.lastSyncedAt === "number" ? row.lastSyncedAt : null,
+          baseWrapHash:
+            typeof row.baseWrapHash === "string" ? row.baseWrapHash : null,
+        });
+      };
+      tx.onabort = () => reject(mapStoreError(tx.error ?? request.error));
+      tx.onerror = () => {
+        // Galat request memicu abort transaksi; penolakan ditangani onabort.
       };
     });
   }
@@ -286,5 +326,11 @@ export function createIdbStore(factory: IDBFactory = indexedDB): VaultStore {
     });
   }
 
-  return { readEnvelope, writeEnvelope, readThrottle, writeThrottle };
+  return {
+    readEnvelope,
+    writeEnvelope,
+    readSyncMeta,
+    readThrottle,
+    writeThrottle,
+  };
 }

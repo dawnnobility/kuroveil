@@ -10,7 +10,12 @@ import {
   type Capabilities,
   type VaultApi,
 } from "./apiShared";
-import type { RestoreOutcome, StatusView } from "./types";
+import type {
+  RestoreOutcome,
+  StatusView,
+  SyncFlowResult,
+  SyncStatusView,
+} from "./types";
 
 export const BACKUP_MAX_BYTES = 4 * 1024 * 1024;
 export const IMPORT_MAX_BYTES = 4 * 1024 * 1024;
@@ -197,6 +202,47 @@ function toRestoreOutcome(value: unknown): RestoreOutcome {
   return value as RestoreOutcome;
 }
 
+function toSyncStatusView(value: unknown): SyncStatusView {
+  if (typeof value !== "object" || value === null) {
+    throw new ApiError("INTERNAL", INTERNAL_MESSAGE);
+  }
+  const record = value as Record<string, unknown>;
+  const { active, revision, dirty, lastSyncedAt, pendingKey, needsWrapChoice } =
+    record;
+  if (
+    typeof active !== "boolean" ||
+    typeof dirty !== "boolean" ||
+    typeof pendingKey !== "boolean" ||
+    typeof needsWrapChoice !== "boolean"
+  ) {
+    throw new ApiError("INTERNAL", INTERNAL_MESSAGE);
+  }
+  if (
+    revision !== null &&
+    (typeof revision !== "number" ||
+      !Number.isInteger(revision) ||
+      revision < 0)
+  ) {
+    throw new ApiError("INTERNAL", INTERNAL_MESSAGE);
+  }
+  if (
+    lastSyncedAt !== null &&
+    (typeof lastSyncedAt !== "number" ||
+      !Number.isFinite(lastSyncedAt) ||
+      lastSyncedAt < 0)
+  ) {
+    throw new ApiError("INTERNAL", INTERNAL_MESSAGE);
+  }
+  return {
+    active,
+    revision,
+    dirty,
+    lastSyncedAt,
+    pendingKey,
+    needsWrapChoice,
+  };
+}
+
 function bytesToBase64(bytes: Uint8Array): string {
   let binary = "";
   for (let offset = 0; offset < bytes.length; offset += BASE64_CHUNK_BYTES) {
@@ -313,6 +359,71 @@ export function createWebApi(
 
   async function unsupported(): Promise<never> {
     throw unsupportedError();
+  }
+
+  async function loadSyncStatus(): Promise<SyncStatusView> {
+    const result = await call<unknown>("sync_status", {});
+    if (typeof result !== "object" || result === null) {
+      throw new ApiError("INTERNAL", INTERNAL_MESSAGE);
+    }
+    const record = result as { kind?: unknown; value?: unknown };
+    if (record.kind !== "done") {
+      throw new ApiError("INTERNAL", INTERNAL_MESSAGE);
+    }
+    return toSyncStatusView(record.value);
+  }
+
+  async function requestSyncFlow(
+    method: string,
+    args: unknown,
+  ): Promise<SyncFlowResult> {
+    const result = await call<unknown>(method, args);
+    if (typeof result !== "object" || result === null) {
+      throw new ApiError("INTERNAL", INTERNAL_MESSAGE);
+    }
+    const record = result as Record<string, unknown>;
+    let waiting:
+      | { kind: "done"; changed: boolean }
+      | { kind: "needPassword" }
+      | { kind: "needWrapChoice"; localWrapHash: string; cloudWrapHash: string };
+    if (record.kind === "done") {
+      if (
+        record.changed !== undefined &&
+        typeof record.changed !== "boolean"
+      ) {
+        throw new ApiError("INTERNAL", INTERNAL_MESSAGE);
+      }
+      waiting = { kind: "done", changed: record.changed ?? false };
+    } else if (record.kind === "needPassword") {
+      waiting = { kind: "needPassword" };
+    } else if (record.kind === "needWrapChoice") {
+      if (
+        typeof record.localWrapHash !== "string" ||
+        typeof record.cloudWrapHash !== "string"
+      ) {
+        throw new ApiError("INTERNAL", INTERNAL_MESSAGE);
+      }
+      waiting = {
+        kind: "needWrapChoice",
+        localWrapHash: record.localWrapHash,
+        cloudWrapHash: record.cloudWrapHash,
+      };
+    } else {
+      throw new ApiError("INTERNAL", INTERNAL_MESSAGE);
+    }
+    const syncStatus = await loadSyncStatus();
+    if (waiting.kind === "done") {
+      return { kind: "done", changed: waiting.changed, syncStatus };
+    }
+    if (waiting.kind === "needPassword") {
+      return { kind: "needPassword", syncStatus };
+    }
+    return {
+      kind: "needWrapChoice",
+      localWrapHash: waiting.localWrapHash,
+      cloudWrapHash: waiting.cloudWrapHash,
+      syncStatus,
+    };
   }
 
   return {
@@ -462,11 +573,50 @@ export function createWebApi(
           mode,
         }),
       ),
+    syncStatus: () => loadSyncStatus(),
+    syncConnectCode: async (masterPassword) => {
+      const value = await call<unknown>("sync_connect_code", {
+        masterPassword,
+      });
+      if (typeof value !== "object" || value === null) {
+        throw new ApiError("INTERNAL", INTERNAL_MESSAGE);
+      }
+      const record = value as { kind?: unknown; value?: unknown };
+      if (record.kind !== "done" || typeof record.value !== "string") {
+        throw new ApiError("INTERNAL", INTERNAL_MESSAGE);
+      }
+      return record.value;
+    },
+    syncEnable: (masterPassword) =>
+      requestSyncFlow("sync_enable", { masterPassword }),
+    syncNow: () => requestSyncFlow("sync_start", {}),
+    syncJoin: (code) => requestSyncFlow("sync_join_start", { code }),
+    syncRotate: (masterPassword) =>
+      requestSyncFlow("sync_rotate_start", { masterPassword }),
+    syncReconnect: (code, masterPassword) =>
+      requestSyncFlow("sync_reconnect_start", { code, masterPassword }),
+    syncDetachLocal: () => requestSyncFlow("sync_detach_local", {}),
+    syncDisable: (masterPassword) =>
+      requestSyncFlow("sync_disable_start", { masterPassword }),
+    syncSubmitPassword: (password) =>
+      requestSyncFlow("sync_submit", { reply: { password } }),
+    syncSubmitWrapChoice: (choice) =>
+      requestSyncFlow("sync_submit", { reply: { wrapChoice: choice } }),
+    syncCancel: async () => {
+      const value = await call<unknown>("sync_cancel", {});
+      if (typeof value !== "object" || value === null) {
+        throw new ApiError("INTERNAL", INTERNAL_MESSAGE);
+      }
+      const record = value as { kind?: unknown };
+      if (record.kind !== "done") {
+        throw new ApiError("INTERNAL", INTERNAL_MESSAGE);
+      }
+    },
     capabilities: async (): Promise<Capabilities> => ({
       biometric: false,
       autofill: false,
       nativeLanguage: false,
-      sync: false,
+      sync: true,
     }),
     lifecycle: async (hidden) => {
       if (hidden) {

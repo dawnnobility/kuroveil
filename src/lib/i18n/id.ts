@@ -360,6 +360,21 @@ export const id = {
     UNSUPPORTED: "Fitur ini hanya tersedia di aplikasi Android.",
     STORAGE_CONFLICT:
       "Brankas diubah di tab lain. Muat ulang halaman.",
+    UNSUPPORTED_SCHEMA: "Versi skema brankas tidak didukung.",
+    SYNC_CODE_INVALID: "Kode Penghubung tidak valid.",
+    SYNC_UNAUTHORIZED: "Kode Penghubung sudah tidak berlaku di cloud.",
+    SYNC_OFFLINE:
+      "Tidak bisa terhubung ke cloud. Periksa koneksi internet.",
+    SYNC_REJECTED: "Cloud menolak permintaan sinkronisasi.",
+    SYNC_BUSY: "Sinkronisasi sedang berjalan.",
+    SYNC_CONFLICT:
+      "Sinkronisasi tetap bentrok setelah beberapa percobaan.",
+    SYNC_CLOUD_UNREADABLE:
+      "Brankas di cloud tidak bisa dibuka dengan kunci ini.",
+    SYNC_CLOUD_MISMATCH: "Brankas di cloud berasal dari brankas lain.",
+    SYNC_ACTIVE: "Matikan sinkronisasi sebelum mengganti isi brankas.",
+    MASTER_PASSWORD_CONFLICT:
+      "Kata sandi induk berubah di dua perangkat. Pilih yang dipertahankan.",
     totpSecretRequired: "Rahasia 2FA wajib diisi.",
     totpSecretInvalid:
       "Rahasia 2FA harus Base32 yang valid sepanjang 10–80 byte setelah didekode.",

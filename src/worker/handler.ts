@@ -1,23 +1,49 @@
 import type {
   CommandErrorJson,
   HostJson,
+  SyncActionJson,
+  SyncHttpRequestJson,
   WasmEngine,
 } from "../wasm/vaultWasm";
-import type { VaultWorkerRequest, VaultWorkerResponse } from "./protocol";
+import type {
+  SyncWorkerResult,
+  VaultWorkerRequest,
+  VaultWorkerResponse,
+} from "./protocol";
 import {
   StoreError,
   type EnvelopeRecord,
   type StoredThrottle,
+  type SyncMetaRecord,
   type VaultStore,
 } from "./store";
 
 const INTERNAL_MESSAGE = "Terjadi kesalahan internal.";
 const STORAGE_CONFLICT_MESSAGE = "Brankas diubah di tab lain. Muat ulang halaman.";
 const STORAGE_FAILED_MESSAGE = "Gagal menyimpan brankas.";
+const SYNC_BUSY_CODE = "SYNC_BUSY";
+const SYNC_BUSY_MESSAGE = "Sinkronisasi sedang berjalan.";
+const SYNC_HTTP_TIMEOUT_MS = 15_000;
+const SYNC_SUBMIT_METHOD = "sync_submit";
+const SYNC_CANCEL_METHOD = "sync_cancel";
+const SYNC_STATUS_METHOD = "sync_status";
+const SYNC_RESUME_METHOD = "sync_resume";
+
+export interface FetchResponseLike {
+  status: number;
+  text(): Promise<string>;
+}
+
+export type SyncFetch = (
+  input: string,
+  init: RequestInit,
+) => Promise<FetchResponseLike>;
 
 export interface VaultHandlerDeps {
   engine: WasmEngine;
   store: VaultStore;
+  fetchFn?: SyncFetch;
+  origin?: string;
 }
 
 export interface VaultHandler {
@@ -32,6 +58,14 @@ interface ParsedThrottle {
 interface ParsedWrite {
   txId: number;
   envelopeJson: string;
+  syncMeta?: SyncMetaRecord | null;
+}
+
+interface HostSnapshot {
+  envelope: EnvelopeRecord | null;
+  throttle: StoredThrottle;
+  syncMeta: SyncMetaRecord | null;
+  host: HostJson;
 }
 
 type ParsedRpc =
@@ -39,6 +73,7 @@ type ParsedRpc =
       ok: true;
       value: unknown;
       write: ParsedWrite | null;
+      sync: SyncActionJson | null;
       throttle: ParsedThrottle;
       clipboardClear: boolean;
     }
@@ -49,8 +84,19 @@ type ParsedRpc =
       clipboardClear: boolean;
     };
 
+type AwaitingInput = "password" | "wrapChoice";
+
+type SyncStep =
+  | { kind: "call"; method: string; args: unknown }
+  | { kind: "resume"; reply: unknown }
+  | { kind: "commit"; txId: number };
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
+}
+
+function internalErrorJson(): CommandErrorJson {
+  return { code: "INTERNAL", message: INTERNAL_MESSAGE };
 }
 
 function parseThrottle(value: unknown): ParsedThrottle | null {
@@ -85,14 +131,99 @@ function parseError(value: unknown): CommandErrorJson | null {
   return { code, message, retryAfterSeconds };
 }
 
+function isNullableRevision(value: unknown): value is number | null {
+  return (
+    value === null ||
+    (typeof value === "number" && Number.isInteger(value) && value >= 0)
+  );
+}
+
+function isNullableTimestamp(value: unknown): value is number | null {
+  return (
+    value === null ||
+    (typeof value === "number" && Number.isFinite(value) && value >= 0)
+  );
+}
+
+function isNullableString(value: unknown): value is string | null {
+  return value === null || typeof value === "string";
+}
+
+function parseSyncMetaRecord(value: unknown): SyncMetaRecord | null {
+  if (!isRecord(value)) return null;
+  const { revision, dirty, lastSyncedAt, baseWrapHash } = value;
+  if (
+    !isNullableRevision(revision) ||
+    typeof dirty !== "boolean" ||
+    !isNullableTimestamp(lastSyncedAt) ||
+    !isNullableString(baseWrapHash)
+  ) {
+    return null;
+  }
+  return { revision, dirty, lastSyncedAt, baseWrapHash };
+}
+
 function parseWrite(value: unknown): ParsedWrite | null {
   if (!isRecord(value)) return null;
-  const { txId, envelopeJson } = value;
+  const { txId, envelopeJson, syncMeta } = value;
   if (typeof txId !== "number" || !Number.isInteger(txId) || txId < 0) {
     return null;
   }
   if (typeof envelopeJson !== "string") return null;
-  return { txId, envelopeJson };
+  if (syncMeta === undefined) return { txId, envelopeJson };
+  if (syncMeta === null) return { txId, envelopeJson, syncMeta: null };
+  const parsed = parseSyncMetaRecord(syncMeta);
+  if (parsed === null) return null;
+  return { txId, envelopeJson, syncMeta: parsed };
+}
+
+function parseHeaders(value: unknown): Record<string, string> | null {
+  if (!isRecord(value)) return null;
+  const headers: Record<string, string> = {};
+  for (const [key, item] of Object.entries(value)) {
+    if (typeof item !== "string") return null;
+    headers[key] = item;
+  }
+  return headers;
+}
+
+function parseHttpRequest(value: unknown): SyncHttpRequestJson | null {
+  if (!isRecord(value)) return null;
+  const { method, path, headers, body } = value;
+  if (typeof method !== "string" || typeof path !== "string") return null;
+  const parsedHeaders = parseHeaders(headers);
+  if (parsedHeaders === null) return null;
+  if (body !== null && typeof body !== "string") return null;
+  return { method, path, headers: parsedHeaders, body };
+}
+
+function parseSyncAction(value: unknown): SyncActionJson | null {
+  if (!isRecord(value)) return null;
+  switch (value.type) {
+    case "http": {
+      const request = parseHttpRequest(value.request);
+      if (request === null) return null;
+      return { type: "http", request };
+    }
+    case "askWrapChoice": {
+      const { localWrapHash, cloudWrapHash } = value;
+      if (
+        typeof localWrapHash !== "string" ||
+        typeof cloudWrapHash !== "string"
+      ) {
+        return null;
+      }
+      return { type: "askWrapChoice", localWrapHash, cloudWrapHash };
+    }
+    case "askPassword":
+      return { type: "askPassword" };
+    case "done": {
+      if (typeof value.changed !== "boolean") return null;
+      return { type: "done", changed: value.changed };
+    }
+    default:
+      return null;
+  }
 }
 
 function parseRpcResponse(raw: string): ParsedRpc | null {
@@ -112,10 +243,16 @@ function parseRpcResponse(raw: string): ParsedRpc | null {
       write = parseWrite(data.write);
       if (write === null) return null;
     }
+    let sync: SyncActionJson | null = null;
+    if (data.sync !== undefined) {
+      sync = parseSyncAction(data.sync);
+      if (sync === null) return null;
+    }
     return {
       ok: true,
       value: data.value ?? null,
       write,
+      sync,
       throttle,
       clipboardClear,
     };
@@ -169,13 +306,62 @@ function storeErrorJson(error: unknown): CommandErrorJson {
   };
 }
 
+function buildHost(
+  envelope: EnvelopeRecord | null,
+  throttle: StoredThrottle,
+  syncMeta: SyncMetaRecord | null,
+): HostJson {
+  return {
+    hasVault: envelope !== null,
+    candidates:
+      envelope === null
+        ? []
+        : [{ envelopeJson: envelope.json, fromBackup: false }],
+    throttle: {
+      failedAttempts: throttle.failedAttempts,
+      throttleUntilMs: throttle.throttleUntilMs,
+    },
+    syncMeta: syncMeta === null ? null : { ...syncMeta },
+  };
+}
+
+function extractSubmitReply(
+  kind: AwaitingInput,
+  args: unknown,
+): { password: string } | { wrapChoice: "local" | "cloud" } | null {
+  if (!isRecord(args) || !isRecord(args.reply)) return null;
+  const reply = args.reply;
+  if (kind === "password") {
+    return typeof reply.password === "string"
+      ? { password: reply.password }
+      : null;
+  }
+  if (reply.wrapChoice === "local" || reply.wrapChoice === "cloud") {
+    return { wrapChoice: reply.wrapChoice };
+  }
+  return null;
+}
+
+function timeoutSignal(): AbortSignal | undefined {
+  if (typeof AbortSignal === "undefined") return undefined;
+  const timeout = (
+    AbortSignal as unknown as { timeout?: (ms: number) => AbortSignal }
+  ).timeout;
+  return typeof timeout === "function" ? timeout(SYNC_HTTP_TIMEOUT_MS) : undefined;
+}
+
 export function createVaultHandler({
   engine,
   store,
+  fetchFn,
+  origin = "",
 }: VaultHandlerDeps): VaultHandler {
+  const fetchImpl: SyncFetch =
+    fetchFn ?? ((url, init) => globalThis.fetch(url, init));
   // Cache dataVersion untuk mendeteksi tab lain yang menulis di antara baca dan tulis.
   let cachedDataVersion: number | null = null;
   let dataVersionInitialized = false;
+  let awaitingInput: AwaitingInput | null = null;
   let queue: Promise<void> = Promise.resolve();
 
   function enqueue<T>(task: () => Promise<T>): Promise<T> {
@@ -199,14 +385,69 @@ export function createVaultHandler({
     }
   }
 
-  async function process(request: VaultWorkerRequest): Promise<VaultWorkerResponse> {
+  async function readSnapshot(): Promise<HostSnapshot> {
+    const [envelope, throttle, syncMeta] = await Promise.all([
+      store.readEnvelope(),
+      store.readThrottle(),
+      store.readSyncMeta(),
+    ]);
+    return {
+      envelope,
+      throttle,
+      syncMeta,
+      host: buildHost(envelope, throttle, syncMeta),
+    };
+  }
+
+  function createThrottleWriter(initial: StoredThrottle): {
+    persist: (throttle: ParsedThrottle) => Promise<void>;
+  } {
+    let persistedThrottle = initial;
+    return {
+      persist: async (next: ParsedThrottle): Promise<void> => {
+        const stored = normalizeThrottle(next);
+        if (sameThrottle(persistedThrottle, stored)) return;
+        try {
+          await store.writeThrottle(stored);
+        } catch (error) {
+          throw error instanceof StoreError
+            ? error
+            : new StoreError("STORAGE_FAILED");
+        }
+        persistedThrottle = stored;
+      },
+    };
+  }
+
+  async function performHttp(
+    request: SyncHttpRequestJson,
+  ): Promise<{ status: number; body: string | null }> {
+    const init: RequestInit = {
+      method: request.method,
+      headers: request.headers,
+      body: request.body ?? undefined,
+      cache: "no-store",
+      credentials: "omit",
+    };
+    const signal = timeoutSignal();
+    if (signal !== undefined) init.signal = signal;
+    try {
+      const response = await fetchImpl(`${origin}${request.path}`, init);
+      const body = await response.text();
+      return { status: response.status, body };
+    } catch {
+      return { status: 0, body: null };
+    }
+  }
+
+  async function processOrdinary(
+    request: VaultWorkerRequest,
+  ): Promise<VaultWorkerResponse> {
     const id = request.id;
 
-    let envelope: EnvelopeRecord | null;
-    let throttle: StoredThrottle;
+    let snapshot: HostSnapshot;
     try {
-      envelope = await store.readEnvelope();
-      throttle = await store.readThrottle();
+      snapshot = await readSnapshot();
     } catch (error) {
       return {
         id,
@@ -216,44 +457,22 @@ export function createVaultHandler({
       };
     }
 
+    const { envelope, throttle, syncMeta } = snapshot;
     if (!dataVersionInitialized) {
       cachedDataVersion = envelope === null ? null : envelope.dataVersion;
       dataVersionInitialized = true;
     }
-    let persistedThrottle = throttle;
-
-    const persistThrottle = async (next: ParsedThrottle): Promise<void> => {
-      const stored = normalizeThrottle(next);
-      if (sameThrottle(persistedThrottle, stored)) return;
-      try {
-        await store.writeThrottle(stored);
-      } catch (error) {
-        throw error instanceof StoreError ? error : new StoreError("STORAGE_FAILED");
-      }
-      persistedThrottle = stored;
-    };
-
-    const host: HostJson = {
-      hasVault: envelope !== null,
-      candidates:
-        envelope === null
-          ? []
-          : [{ envelopeJson: envelope.json, fromBackup: false }],
-      throttle: {
-        failedAttempts: throttle.failedAttempts,
-        throttleUntilMs: throttle.throttleUntilMs,
-      },
-    };
+    const throttleWriter = createThrottleWriter(throttle);
 
     let raw: string;
     try {
       const argsJson = JSON.stringify(request.args ?? {});
-      raw = engine.call(request.method, argsJson, JSON.stringify(host));
+      raw = engine.call(request.method, argsJson, JSON.stringify(snapshot.host));
     } catch {
       return {
         id,
         ok: false,
-        error: { code: "INTERNAL", message: INTERNAL_MESSAGE },
+        error: internalErrorJson(),
         clipboardClear: false,
       };
     }
@@ -263,13 +482,13 @@ export function createVaultHandler({
       return {
         id,
         ok: false,
-        error: { code: "INTERNAL", message: INTERNAL_MESSAGE },
+        error: internalErrorJson(),
         clipboardClear: false,
       };
     }
 
     try {
-      await persistThrottle(response.throttle);
+      await throttleWriter.persist(response.throttle);
     } catch (error) {
       const clipboardClear =
         response.ok && response.write !== null
@@ -302,12 +521,25 @@ export function createVaultHandler({
     }
 
     const write = response.write;
+    let syncMetaToWrite: SyncMetaRecord | null | undefined;
+    let hostSyncMeta: SyncMetaRecord | null;
+    if (write.syncMeta !== undefined) {
+      syncMetaToWrite = write.syncMeta;
+      hostSyncMeta = write.syncMeta;
+    } else if (syncMeta !== null) {
+      syncMetaToWrite = { ...syncMeta, dirty: true };
+      hostSyncMeta = syncMetaToWrite;
+    } else {
+      syncMetaToWrite = undefined;
+      hostSyncMeta = null;
+    }
+
     let newVersion: number;
     try {
       newVersion = await store.writeEnvelope(
         write.envelopeJson,
         cachedDataVersion,
-        null,
+        syncMetaToWrite,
       );
     } catch (error) {
       const clipboardClear = await abortPendingWrite(
@@ -329,6 +561,7 @@ export function createVaultHandler({
         failedAttempts: response.throttle.failedAttempts,
         throttleUntilMs: response.throttle.throttleUntilMs,
       },
+      syncMeta: hostSyncMeta === null ? null : { ...hostSyncMeta },
     };
 
     let commitRaw: string;
@@ -338,7 +571,7 @@ export function createVaultHandler({
       return {
         id,
         ok: false,
-        error: { code: "INTERNAL", message: INTERNAL_MESSAGE },
+        error: internalErrorJson(),
         clipboardClear: response.clipboardClear,
       };
     }
@@ -353,13 +586,13 @@ export function createVaultHandler({
       return {
         id,
         ok: false,
-        error: { code: "INTERNAL", message: INTERNAL_MESSAGE },
+        error: internalErrorJson(),
         clipboardClear: response.clipboardClear,
       };
     }
 
     try {
-      await persistThrottle(commit.throttle);
+      await throttleWriter.persist(commit.throttle);
     } catch {
       // Envelope sudah tersimpan dan commit engine berhasil; jangan balikkan
       // kegagalan metadata throttle menjadi kegagalan tulis.
@@ -369,7 +602,7 @@ export function createVaultHandler({
       return {
         id,
         ok: false,
-        error: { code: "INTERNAL", message: INTERNAL_MESSAGE },
+        error: internalErrorJson(),
         clipboardClear: response.clipboardClear || commit.clipboardClear,
       };
     }
@@ -384,6 +617,192 @@ export function createVaultHandler({
     return { id, ok: true, value, clipboardClear };
   }
 
+  async function processSync(
+    request: VaultWorkerRequest,
+  ): Promise<VaultWorkerResponse> {
+    const id = request.id;
+    const method = request.method;
+    const syncDone = (result: SyncWorkerResult, clipboardClear: boolean): VaultWorkerResponse => ({
+      id,
+      ok: true,
+      value: result,
+      clipboardClear,
+    });
+    const syncFailure = (
+      error: CommandErrorJson,
+      clipboardClear: boolean,
+    ): VaultWorkerResponse => {
+      awaitingInput = null;
+      return { id, ok: false, error, clipboardClear };
+    };
+
+    let mode: SyncStep;
+    if (method === SYNC_SUBMIT_METHOD) {
+      const kind = awaitingInput;
+      awaitingInput = null;
+      if (kind === null) {
+        return syncFailure(internalErrorJson(), false);
+      }
+      const reply = extractSubmitReply(kind, request.args);
+      if (reply === null) {
+        return syncFailure(internalErrorJson(), false);
+      }
+      mode = { kind: "resume", reply };
+    } else if (method === SYNC_CANCEL_METHOD) {
+      awaitingInput = null;
+      mode = { kind: "call", method: SYNC_CANCEL_METHOD, args: request.args ?? {} };
+    } else {
+      mode = { kind: "call", method, args: request.args ?? {} };
+    }
+
+    let clipboardClear = false;
+
+    while (true) {
+      let snapshot: HostSnapshot;
+      try {
+        snapshot = await readSnapshot();
+      } catch (error) {
+        return syncFailure(storeErrorJson(error), clipboardClear);
+      }
+      if (!dataVersionInitialized) {
+        cachedDataVersion =
+          snapshot.envelope === null ? null : snapshot.envelope.dataVersion;
+        dataVersionInitialized = true;
+      }
+      const throttleWriter = createThrottleWriter(snapshot.throttle);
+
+      let raw: string;
+      try {
+        const hostJson = JSON.stringify(snapshot.host);
+        if (mode.kind === "commit") {
+          raw = engine.commitWrite(mode.txId, hostJson);
+        } else if (mode.kind === "resume") {
+          raw = engine.call(
+            SYNC_RESUME_METHOD,
+            JSON.stringify({ reply: mode.reply }),
+            hostJson,
+          );
+        } else {
+          raw = engine.call(
+            mode.method,
+            JSON.stringify(mode.args),
+            hostJson,
+          );
+        }
+      } catch {
+        return syncFailure(internalErrorJson(), clipboardClear);
+      }
+
+      const response = parseRpcResponse(raw);
+      if (response === null) {
+        return syncFailure(internalErrorJson(), clipboardClear);
+      }
+      clipboardClear = clipboardClear || response.clipboardClear;
+
+      try {
+        await throttleWriter.persist(response.throttle);
+      } catch (error) {
+        if (mode.kind === "commit") {
+          // Envelope sudah tersimpan dan langkah engine sudah maju; kegagalan
+          // metadata throttle tidak boleh membatalkan alur sinkronisasi.
+        } else {
+          if (response.ok && response.write !== null) {
+            clipboardClear = await abortPendingWrite(
+              response.write.txId,
+              clipboardClear,
+            );
+          }
+          return syncFailure(storeErrorJson(error), clipboardClear);
+        }
+      }
+
+      if (!response.ok) {
+        return syncFailure(response.error, clipboardClear);
+      }
+
+      if (response.write !== null) {
+        const write = response.write;
+        const expected =
+          snapshot.envelope === null ? null : snapshot.envelope.dataVersion;
+        let newVersion: number;
+        try {
+          newVersion = await store.writeEnvelope(
+            write.envelopeJson,
+            expected,
+            write.syncMeta,
+          );
+        } catch (error) {
+          clipboardClear = await abortPendingWrite(
+            write.txId,
+            clipboardClear,
+          );
+          return syncFailure(storeErrorJson(error), clipboardClear);
+        }
+        cachedDataVersion = newVersion;
+        mode = { kind: "commit", txId: write.txId };
+        continue;
+      }
+
+      if (response.sync !== null) {
+        const action = response.sync;
+        switch (action.type) {
+          case "http": {
+            const http = await performHttp(action.request);
+            mode = { kind: "resume", reply: { http } };
+            continue;
+          }
+          case "askPassword":
+            awaitingInput = "password";
+            return syncDone({ kind: "needPassword" }, clipboardClear);
+          case "askWrapChoice":
+            awaitingInput = "wrapChoice";
+            return syncDone(
+              {
+                kind: "needWrapChoice",
+                localWrapHash: action.localWrapHash,
+                cloudWrapHash: action.cloudWrapHash,
+              },
+              clipboardClear,
+            );
+          case "done":
+            awaitingInput = null;
+            return syncDone(
+              { kind: "done", changed: action.changed },
+              clipboardClear,
+            );
+        }
+      }
+
+      if (method === SYNC_CANCEL_METHOD) {
+        return syncDone({ kind: "done", changed: false }, clipboardClear);
+      }
+      return syncDone(
+        { kind: "done", changed: false, value: response.value },
+        clipboardClear,
+      );
+    }
+  }
+
+  async function process(request: VaultWorkerRequest): Promise<VaultWorkerResponse> {
+    if (
+      awaitingInput !== null &&
+      request.method !== SYNC_SUBMIT_METHOD &&
+      request.method !== SYNC_CANCEL_METHOD &&
+      request.method !== SYNC_STATUS_METHOD
+    ) {
+      return {
+        id: request.id,
+        ok: false,
+        error: { code: SYNC_BUSY_CODE, message: SYNC_BUSY_MESSAGE },
+        clipboardClear: false,
+      };
+    }
+    if (request.method.startsWith("sync_")) {
+      return processSync(request);
+    }
+    return processOrdinary(request);
+  }
+
   function handle(request: VaultWorkerRequest): Promise<VaultWorkerResponse> {
     return enqueue(async () => {
       try {
@@ -392,7 +811,7 @@ export function createVaultHandler({
         return {
           id: request.id,
           ok: false,
-          error: { code: "INTERNAL", message: INTERNAL_MESSAGE },
+          error: internalErrorJson(),
           clipboardClear: false,
         };
       }

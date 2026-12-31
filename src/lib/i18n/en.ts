@@ -365,6 +365,23 @@ export const en: Messages = {
     UNSUPPORTED: "This feature is only available in the Android app.",
     STORAGE_CONFLICT:
       "The vault was changed in another tab. Reload the page.",
+    UNSUPPORTED_SCHEMA: "Vault schema version is not supported.",
+    SYNC_CODE_INVALID: "Connect Code is not valid.",
+    SYNC_UNAUTHORIZED:
+      "The Connect Code is no longer valid on the cloud.",
+    SYNC_OFFLINE:
+      "Could not reach the cloud. Check your internet connection.",
+    SYNC_REJECTED: "The cloud rejected the sync request.",
+    SYNC_BUSY: "Sync is already running.",
+    SYNC_CONFLICT: "Sync still conflicts after several tries.",
+    SYNC_CLOUD_UNREADABLE:
+      "The cloud vault cannot be opened with this key.",
+    SYNC_CLOUD_MISMATCH:
+      "The cloud vault belongs to a different vault.",
+    SYNC_ACTIVE:
+      "Turn off sync before replacing the vault contents.",
+    MASTER_PASSWORD_CONFLICT:
+      "The master password changed on two devices. Choose which one to keep.",
     totpSecretRequired: "2FA secret is required.",
     totpSecretInvalid:
       "2FA secret must be valid Base32, 10–80 bytes after decoding.",
