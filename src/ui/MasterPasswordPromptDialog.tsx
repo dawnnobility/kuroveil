@@ -12,6 +12,7 @@ export interface MasterPasswordPromptDialogProps {
   description?: string;
   confirmLabel: string;
   busy?: boolean;
+  cancelWhileBusy?: boolean;
   error?: string | null;
   onSubmit(password: string): void;
   onCancel(): void;
@@ -22,10 +23,12 @@ export function MasterPasswordPromptDialog({
   description,
   confirmLabel,
   busy = false,
+  cancelWhileBusy = false,
   error = null,
   onSubmit,
   onCancel,
 }: MasterPasswordPromptDialogProps) {
+  const canCancel = !busy || cancelWhileBusy;
   const { t } = useI18n();
   const reducedMotion = useMotionReduced();
   const titleId = useId();
@@ -38,7 +41,7 @@ export function MasterPasswordPromptDialog({
   const previousFocusRef = useRef<HTMLElement | null>(null);
 
   useBackButton(() => {
-    if (!busy) onCancel();
+    if (canCancel) onCancel();
   });
 
   useEffect(() => {
@@ -59,11 +62,11 @@ export function MasterPasswordPromptDialog({
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key !== "Escape") return;
       event.stopPropagation();
-      if (!busy) onCancel();
+      if (canCancel) onCancel();
     }
     window.addEventListener("keydown", handleKeyDown, true);
     return () => window.removeEventListener("keydown", handleKeyDown, true);
-  }, [busy, onCancel]);
+  }, [canCancel, onCancel]);
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -179,9 +182,9 @@ export function MasterPasswordPromptDialog({
                   type="button"
                   data-testid="tombol-batal-sandi-induk"
                   onClick={() => {
-                    if (!busy) onCancel();
+                    if (canCancel) onCancel();
                   }}
-                  disabled={busy}
+                  disabled={!canCancel}
                   className="kv-btn kv-btn-secondary w-full px-4"
                 >
                   {t.common.cancel}

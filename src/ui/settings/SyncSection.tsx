@@ -60,7 +60,10 @@ export function SyncSection({
   const [dialog, setDialog] = useState<SyncDialog | null>(null);
   const [dialogError, setDialogError] = useState<string | null>(null);
   const [connectCode, setConnectCode] = useState<string | null>(null);
+  const [revealBusy, setRevealBusy] = useState(false);
   const mountedRef = useRef(true);
+  const revealInFlightRef = useRef(false);
+  const revealGenerationRef = useRef(0);
   const reconnectTitleId = useId();
 
   const active = syncStatus.active;
@@ -78,6 +81,7 @@ export function SyncSection({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      revealGenerationRef.current += 1;
     };
   }, []);
 
@@ -111,6 +115,9 @@ export function SyncSection({
   }, [dialog, syncRunning]);
 
   function closeSyncDialog() {
+    revealGenerationRef.current += 1;
+    revealInFlightRef.current = false;
+    setRevealBusy(false);
     setDialog(null);
     setDialogError(null);
   }
@@ -142,36 +149,48 @@ export function SyncSection({
     if (current === null) return;
 
     if (current.kind === "reveal") {
+      if (revealInFlightRef.current) return;
+      const generation = revealGenerationRef.current;
+      const isStale = () =>
+        !mountedRef.current || generation !== revealGenerationRef.current;
+      revealInFlightRef.current = true;
+      setRevealBusy(true);
+      let code: string;
       try {
-        const code = await syncRevealCode(password);
-        if (!mountedRef.current) return;
-        if (current.thenCopy) {
-          closeSyncDialog();
-          let copied = false;
-          try {
-            await navigator.clipboard.writeText(code);
-            copied = true;
-          } catch {
-            copied = false;
-          }
-          if (!mountedRef.current) return;
-          setConnectCode(null);
-          showToast(copied ? t.sync.codeCopied : t.sync.codeCopyFailed);
-        } else {
-          setConnectCode(code);
-          closeSyncDialog();
-        }
+        code = await syncRevealCode(password);
       } catch (err) {
-        if (!mountedRef.current) return;
+        if (isStale()) return;
+        revealInFlightRef.current = false;
+        setRevealBusy(false);
         const normalized = normalizeError(err);
         if (normalized.code === "LOCKED") {
           handleLockedError();
           return;
         }
         setConnectCode(null);
-        const code =
+        const errorCode =
           normalized.code === "UNKNOWN" ? "INTERNAL" : normalized.code;
-        setDialogError(errorCodeMessage(code, language));
+        setDialogError(errorCodeMessage(errorCode, language));
+        return;
+      }
+      if (isStale()) return;
+      revealInFlightRef.current = false;
+      setRevealBusy(false);
+      if (current.thenCopy) {
+        closeSyncDialog();
+        let copied = false;
+        try {
+          await navigator.clipboard.writeText(code);
+          copied = true;
+        } catch {
+          copied = false;
+        }
+        if (!mountedRef.current) return;
+        setConnectCode(null);
+        showToast(copied ? t.sync.codeCopied : t.sync.codeCopyFailed);
+      } else {
+        setConnectCode(code);
+        closeSyncDialog();
       }
       return;
     }
@@ -510,7 +529,8 @@ export function SyncSection({
               title={passwordDialog.title}
               description={passwordDialog.description}
               confirmLabel={passwordDialog.confirmLabel}
-              busy={syncRunning}
+              busy={syncRunning || revealBusy}
+              cancelWhileBusy={dialog?.kind === "reveal"}
               error={dialogError}
               onSubmit={(password) => void handlePasswordSubmit(password)}
               onCancel={closeSyncDialog}

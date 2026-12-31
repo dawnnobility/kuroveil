@@ -1,6 +1,7 @@
 import {
   act,
   cleanup,
+  fireEvent,
   render,
   screen,
   waitFor,
@@ -41,6 +42,16 @@ function setSyncState(
     syncErrorCode: (extra.syncErrorCode ?? null) as never,
     syncPrompt: null,
   });
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
 }
 
 function doneResult(syncStatus: Partial<SyncStatusView>): SyncFlowResult {
@@ -335,5 +346,110 @@ describe("SyncSection", () => {
     await waitFor(() =>
       expect(mocks.syncDisable).toHaveBeenCalledWith("sandi-matikan"),
     );
+  });
+
+  it("menampilkan status sibuk saat kode sedang diambil dan menolak kiriman kedua", async () => {
+    setSyncState({ active: true, revision: 1, dirty: false });
+    const pending = deferred<string>();
+    const mocks = installApiMock({
+      syncConnectCode: vi.fn(() => pending.promise),
+      syncStatus: async () => makeSyncStatus({ active: true, revision: 1 }),
+    });
+    const user = userEvent.setup();
+    render(<SyncSection />);
+
+    await user.click(screen.getByTestId("tombol-lihat-kode"));
+    const input = screen.getByTestId("input-sandi-induk");
+    await user.type(input, "kata-sandi-induk-benar");
+    await user.click(screen.getByTestId("tombol-kirim-sandi-induk"));
+    await waitFor(() =>
+      expect(mocks.syncConnectCode).toHaveBeenCalledTimes(1),
+    );
+
+    const dialog = screen.getByTestId("dialog-kata-sandi-induk");
+    const submit = screen.getByTestId("tombol-kirim-sandi-induk");
+    expect(dialog).toHaveAttribute("aria-busy", "true");
+    expect(submit).toBeDisabled();
+    expect(input).toBeDisabled();
+    fireEvent.click(submit);
+    fireEvent.submit(input.closest("form")!);
+    expect(mocks.syncConnectCode).toHaveBeenCalledTimes(1);
+    expect(mocks.syncConnectCode).not.toHaveBeenCalledWith("");
+
+    await act(async () => {
+      pending.resolve(CONTOH_KODE);
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId("kode-penghubung")).toHaveTextContent(
+        CONTOH_KODE,
+      ),
+    );
+    expect(screen.queryByTestId("dialog-kata-sandi-induk")).toBeNull();
+  });
+
+  it("membatalkan dialog saat kode masih diambil tidak menampilkan kode atau galat", async () => {
+    setSyncState({ active: true, revision: 1, dirty: false });
+    const pending = deferred<string>();
+    installApiMock({
+      syncConnectCode: vi.fn(() => pending.promise),
+      syncStatus: async () => makeSyncStatus({ active: true, revision: 1 }),
+    });
+    const user = userEvent.setup();
+    render(<SyncSection />);
+
+    await user.click(screen.getByTestId("tombol-lihat-kode"));
+    await user.type(screen.getByTestId("input-sandi-induk"), "sandi-batal");
+    await user.click(screen.getByTestId("tombol-kirim-sandi-induk"));
+    await waitFor(() =>
+      expect(screen.getByTestId("dialog-kata-sandi-induk")).toHaveAttribute(
+        "aria-busy",
+        "true",
+      ),
+    );
+    const cancel = screen.getByTestId("tombol-batal-sandi-induk");
+    expect(cancel).toBeEnabled();
+    await user.click(cancel);
+
+    expect(screen.queryByTestId("dialog-kata-sandi-induk")).toBeNull();
+    await act(async () => {
+      pending.resolve(CONTOH_KODE);
+      await pending.promise;
+    });
+    expect(screen.getByTestId("kode-penghubung")).toHaveTextContent("••••••");
+    expect(document.body.textContent).not.toContain(CONTOH_KODE);
+    expect(screen.queryByTestId("galat-sandi-induk")).toBeNull();
+  });
+
+  it("menutup dialog lewat Escape saat kode masih diambil tanpa menampilkan galat", async () => {
+    setSyncState({ active: true, revision: 1, dirty: false });
+    const pending = deferred<string>();
+    installApiMock({
+      syncConnectCode: vi.fn(() => pending.promise),
+      syncStatus: async () => makeSyncStatus({ active: true, revision: 1 }),
+    });
+    const user = userEvent.setup();
+    render(<SyncSection />);
+
+    await user.click(screen.getByTestId("tombol-lihat-kode"));
+    await user.type(screen.getByTestId("input-sandi-induk"), "sandi-escape");
+    await user.click(screen.getByTestId("tombol-kirim-sandi-induk"));
+    await waitFor(() =>
+      expect(screen.getByTestId("dialog-kata-sandi-induk")).toHaveAttribute(
+        "aria-busy",
+        "true",
+      ),
+    );
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() =>
+      expect(screen.queryByTestId("dialog-kata-sandi-induk")).toBeNull(),
+    );
+
+    await act(async () => {
+      pending.reject(new ApiError("INVALID_CREDENTIALS", "sandi salah"));
+      await pending.promise.catch(() => undefined);
+    });
+    expect(screen.queryByTestId("dialog-kata-sandi-induk")).toBeNull();
+    expect(screen.queryByTestId("galat-sandi-induk")).toBeNull();
+    expect(screen.getByTestId("kode-penghubung")).toHaveTextContent("••••••");
   });
 });
