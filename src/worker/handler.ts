@@ -639,14 +639,16 @@ export function createVaultHandler({
     let mode: SyncStep;
     if (method === SYNC_SUBMIT_METHOD) {
       const kind = awaitingInput;
-      awaitingInput = null;
       if (kind === null) {
         return syncFailure(internalErrorJson(), false);
       }
       const reply = extractSubmitReply(kind, request.args);
       if (reply === null) {
-        return syncFailure(internalErrorJson(), false);
+        // Balasan rusak tidak boleh menghapus awaitingInput: engine masih
+        // menunggu input dan submit yang benar harus tetap bisa dilanjutkan.
+        return { id, ok: false, error: internalErrorJson(), clipboardClear: false };
       }
+      awaitingInput = null;
       mode = { kind: "resume", reply };
     } else if (method === SYNC_CANCEL_METHOD) {
       awaitingInput = null;
@@ -722,13 +724,11 @@ export function createVaultHandler({
 
       if (response.write !== null) {
         const write = response.write;
-        const expected =
-          snapshot.envelope === null ? null : snapshot.envelope.dataVersion;
         let newVersion: number;
         try {
           newVersion = await store.writeEnvelope(
             write.envelopeJson,
-            expected,
+            cachedDataVersion,
             write.syncMeta,
           );
         } catch (error) {

@@ -505,21 +505,21 @@ impl Engine {
                 _ => Err(CommandError::internal()),
             },
             SyncReply::Password(password) => {
-                let extracted = match self.pending_sync.as_ref() {
-                    Some(SyncFlow::JoinPassword {
-                        code,
-                        revision,
-                        envelope,
-                        envelope_json,
-                    }) => Some((
-                        code.clone(),
-                        *revision,
-                        envelope.clone(),
-                        envelope_json.clone(),
-                    )),
-                    _ => None,
-                };
-                let Some((code, revision, envelope, envelope_json)) = extracted else {
+                // Ambil flow sebelum validasi agar jalur galat (throttle, sandi
+                // salah, mismatch) tidak meninggalkan sinkronisasi setengah jalan.
+                if !matches!(
+                    self.pending_sync.as_ref(),
+                    Some(SyncFlow::JoinPassword { .. })
+                ) {
+                    return Err(CommandError::internal());
+                }
+                let Some(SyncFlow::JoinPassword {
+                    code,
+                    revision,
+                    envelope,
+                    envelope_json,
+                }) = self.pending_sync.take()
+                else {
                     return Err(CommandError::internal());
                 };
                 self.resume_join_password(

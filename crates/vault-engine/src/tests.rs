@@ -4058,6 +4058,16 @@ fn join_kode_salah_ditolak_sebelum_http_dan_kode_benar_menyimpan_envelope_lalu_m
     assert!(!join_engine.status(false).unlocked);
     assert!(!host_join.has_vault);
 
+    // Sandi salah mengosongkan flow join; kode yang sama bisa dikirim ulang.
+    let action = join_engine.sync_join_start(&code_str, &mut host_join).unwrap();
+    let SyncAction::Http(request) = action else {
+        panic!("join ulang harus Http GET");
+    };
+    assert_eq!(request.method, SyncHttpMethod::Get);
+    let reply = cloud.respond(&request);
+    let next = join_engine.sync_resume(reply, &mut host_join).unwrap();
+    assert_eq!(next, SyncAction::AskPassword);
+
     let action = join_engine
         .sync_resume(SyncReply::Password(MASTER.to_string()), &mut host_join)
         .unwrap();
@@ -4180,6 +4190,88 @@ fn join_kode_salah_ditolak_sebelum_http_dan_kode_benar_menyimpan_envelope_lalu_m
     assert!(!host_mismatch.has_vault);
     assert_eq!(cloud.envelope.as_deref(), Some(mismatch_json.as_str()));
     assert_eq!(cloud.revision, 1);
+}
+
+#[test]
+fn sandi_awan_salah_atau_throttle_mengosongkan_join_sehingga_kode_bisa_dikirim_ulang() {
+    let Rig {
+        engine: mut source_engine,
+        clock: _,
+        mut cloud,
+        stored: _,
+        meta: source_meta,
+        code: _,
+    } = sync_aktif();
+    let mut source_throttle = UnlockThrottle::new();
+    let mut source_host = self::host(&mut source_throttle);
+    source_host.sync_meta = Some(source_meta);
+    let code_str = source_engine
+        .sync_connect_code(MASTER, &mut source_host)
+        .unwrap();
+    drop(source_host);
+
+    let join_clock = Arc::new(TestClock::new(40_000));
+    let mut engine = test_engine(join_clock.clone());
+    let mut throttle = UnlockThrottle::new();
+    let mut host = HostState {
+        has_vault: false,
+        candidates: &[],
+        throttle: &mut throttle,
+        sync_meta: None,
+    };
+
+    let action = engine.sync_join_start(&code_str, &mut host).unwrap();
+    let SyncAction::Http(request) = action else {
+        panic!("join harus Http GET");
+    };
+    let reply = cloud.respond(&request);
+    assert_eq!(
+        engine.sync_resume(reply, &mut host).unwrap(),
+        SyncAction::AskPassword
+    );
+    let error = engine
+        .sync_resume(SyncReply::Password(WRONG_MASTER.to_string()), &mut host)
+        .unwrap_err();
+    assert_eq!(error.code, "INVALID_CREDENTIALS");
+    assert_eq!(failed_attempts(host.throttle), 1);
+
+    // Kode yang sama bisa dikirim ulang tanpa SYNC_BUSY setelah sandi salah.
+    let action = engine.sync_join_start(&code_str, &mut host).unwrap();
+    let SyncAction::Http(request) = action else {
+        panic!("join ulang harus Http GET");
+    };
+    assert_eq!(request.method, SyncHttpMethod::Get);
+    let reply = cloud.respond(&request);
+    assert_eq!(
+        engine.sync_resume(reply, &mut host).unwrap(),
+        SyncAction::AskPassword
+    );
+
+    // Tiga kegagalan memicu throttle; check yang menolak tidak boleh menyisakan flow.
+    host.throttle.register_failure(40_000);
+    host.throttle.register_failure(40_000);
+    let error = engine
+        .sync_resume(SyncReply::Password(MASTER.to_string()), &mut host)
+        .unwrap_err();
+    assert_eq!(error.code, "TOO_MANY_ATTEMPTS");
+    assert_eq!(failed_attempts(host.throttle), 3);
+    let action = engine.sync_join_start(&code_str, &mut host).unwrap();
+    let SyncAction::Http(request) = action else {
+        panic!("join setelah throttle harus Http GET");
+    };
+
+    // Setelah jeda lewat, kode yang sama bisa diselesaikan dengan sandi benar.
+    join_clock.advance(2_000);
+    let reply = cloud.respond(&request);
+    assert_eq!(
+        engine.sync_resume(reply, &mut host).unwrap(),
+        SyncAction::AskPassword
+    );
+    let action = engine
+        .sync_resume(SyncReply::Password(MASTER.to_string()), &mut host)
+        .unwrap();
+    assert!(matches!(action, SyncAction::Write { .. }));
+    assert_eq!(failed_attempts(host.throttle), 0);
 }
 
 #[test]

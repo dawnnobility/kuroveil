@@ -601,6 +601,73 @@ describe("createVaultHandler", () => {
     expect(resumeHost.syncMeta).toEqual(mergedMeta);
   });
 
+  it("tulis sinkronisasi memakai dataVersion cache dan bentrok dengan tab lain", async () => {
+    const initialMeta: SyncMetaRecord = {
+      revision: 1,
+      dirty: false,
+      lastSyncedAt: 10,
+      baseWrapHash: "hash-awal",
+    };
+    const { store, call, commitWrite, abortWrite, handler } = setup();
+    await store.writeEnvelope('{"awal":true}', null, initialMeta);
+
+    call.mockReturnValueOnce(
+      okRpc(undefined, {
+        write: {
+          txId: 3,
+          envelopeJson: '{"sync":1}',
+          syncMeta: { ...initialMeta, dirty: false },
+        },
+      }),
+    );
+    commitWrite.mockReturnValueOnce(
+      okRpc(undefined, { sync: { type: "done", changed: true } }),
+    );
+    const first = await handler.handle(request(1, "sync_start", {}));
+    expect(first).toEqual({
+      id: 1,
+      ok: true,
+      value: { kind: "done", changed: true },
+      clipboardClear: false,
+    });
+    expect(await store.readEnvelope()).toEqual({
+      json: '{"sync":1}',
+      dataVersion: 2,
+    });
+
+    // Tab lain menulis setelah sync pertama; cache handler masih dataVersion 2.
+    expect(await store.writeEnvelope('{"tab":"lain"}', 2, undefined)).toBe(3);
+
+    call.mockReturnValueOnce(
+      okRpc(undefined, {
+        write: {
+          txId: 4,
+          envelopeJson: '{"sync":2}',
+          syncMeta: { ...initialMeta, dirty: false },
+        },
+      }),
+    );
+    abortWrite.mockReturnValueOnce(okRpc(undefined));
+
+    const second = await handler.handle(request(2, "sync_start", {}));
+
+    expect(second).toEqual({
+      id: 2,
+      ok: false,
+      error: {
+        code: "STORAGE_CONFLICT",
+        message: "Brankas diubah di tab lain. Muat ulang halaman.",
+      },
+      clipboardClear: false,
+    });
+    expect(abortWrite).toHaveBeenCalledWith(4);
+    expect(commitWrite).toHaveBeenCalledTimes(1);
+    expect(await store.readEnvelope()).toEqual({
+      json: '{"tab":"lain"}',
+      dataVersion: 3,
+    });
+  });
+
   it("kegagalan jaringan diteruskan sebagai http status 0 body null", async () => {
     const fetchFn = vi.fn<SyncFetch>().mockRejectedValue(new Error("offline"));
     const { call, handler } = setup(undefined, { fetchFn });
@@ -742,6 +809,47 @@ describe("createVaultHandler", () => {
 
     const after = await handler.handle(request(6, "vault_status", {}));
     expect(after).toMatchObject({ ok: true, value: { hasVault: true } });
+  });
+
+  it("sync_submit dengan balasan rusak mengembalikan INTERNAL dan menjaga awaitingInput", async () => {
+    const { call, handler } = setup();
+    call.mockReturnValueOnce(okRpc(undefined, { sync: { type: "askPassword" } }));
+    call.mockReturnValueOnce(
+      okRpc(undefined, { sync: { type: "done", changed: true } }),
+    );
+
+    const paused = await handler.handle(request(1, "sync_start", {}));
+    expect(paused).toMatchObject({
+      ok: true,
+      value: { kind: "needPassword" },
+    });
+
+    for (const args of [{}, { reply: {} }, { reply: { wrapChoice: "cloud" } }]) {
+      const malformed = await handler.handle(request(2, "sync_submit", args));
+      expect(malformed).toEqual({
+        id: 2,
+        ok: false,
+        error: { code: "INTERNAL", message: "Terjadi kesalahan internal." },
+        clipboardClear: false,
+      });
+    }
+    expect(call).toHaveBeenCalledTimes(1);
+
+    const resumed = await handler.handle(
+      request(3, "sync_submit", { reply: { password: "sandi-induk-panjang" } }),
+    );
+    expect(resumed).toEqual({
+      id: 3,
+      ok: true,
+      value: { kind: "done", changed: true },
+      clipboardClear: false,
+    });
+    expect(call).toHaveBeenCalledTimes(2);
+    const [method, argsRaw] = call.mock.calls[1]!;
+    expect(method).toBe("sync_resume");
+    expect(JSON.parse(argsRaw)).toEqual({
+      reply: { password: "sandi-induk-panjang" },
+    });
   });
 
   it("askWrapChoice mengembalikan hash dan sync_submit meneruskan pilihan", async () => {
