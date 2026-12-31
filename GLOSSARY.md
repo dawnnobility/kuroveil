@@ -5,7 +5,7 @@ Kosakata domain password manager. Satu istilah dipilih untuk UI, kode, dan dokum
 ## Brankas & rahasia
 
 **Brankas**:
-Satu kumpulan **Entri** milik pengguna, disimpan sebagai satu **Envelope** terenkripsi di berkas `vault.json`. Di kode: `Vault` untuk isi terdekripsi, `Envelope` untuk berkasnya.
+Satu kumpulan **Entri** milik pengguna, disimpan sebagai satu **Envelope** terenkripsi di berkas `vault.json` (Android) atau IndexedDB `kuroveil-web` (web). Di kode: `Vault` untuk isi terdekripsi, `Envelope` untuk berkasnya.
 _Avoid_: Database, akun, vault (di teks UI)
 
 **Entri**:
@@ -55,7 +55,7 @@ Kunci 32 byte hasil Argon2id dari **Kata sandi induk** dan salt. Hanya hidup sel
 _Avoid_: Kunci master, kunci turunan
 
 **Envelope**:
-Berkas JSON terenkripsi: `format`, `vault_id`, `kdf`, `key_wrap`, `payload`. `payload` yang terdekripsi memuat `schema` (3 di aplikasi Android `v0.1.0`, 4 setelah fase web), **Entri**, pengaturan, dan mulai skema 4 **Penanda Hapus** serta `sync`. Semua yang tersimpan di disk atau IndexedDB adalah **Envelope**; tidak ada plaintext.
+Berkas JSON terenkripsi: `format`, `vault_id`, `kdf`, `key_wrap`, `payload`. `payload` yang terdekripsi memuat `schema` (3 di aplikasi Android `v0.1.0`, 4 di web), **Entri**, pengaturan, dan mulai skema 4 **Penanda Hapus** serta `sync`. Di Android brankas ada di `vault.json` dengan cadangan terenkripsi `vault.bak.json`; di web IndexedDB `kuroveil-web` menyimpan **Envelope** terenkripsi bersama `syncMeta` dan keadaan jeda, tanpa plaintext rahasia.
 _Avoid_: File vault, database
 
 **Segel** (`Sealed`):
@@ -74,14 +74,14 @@ _Avoid_: Login/logout, aktif/nonaktif
 State runtime di `vault-core` yang memegang status terkunci/terbuka, waktu aktivitas, **Izin rahasia**, dan sewa papan klip. Di kode: `Session`.
 
 **Kunci otomatis**:
-Perpindahan ke **Terkunci** karena tombol kunci, diam melewati `idleLockMs`, atau latar belakang melewati `backgroundGraceMs`. Efeknya: DEK dibuang, **Izin rahasia** dihapus, papan klip dibersihkan, dan **Impor** tertunda dibuang.
+Perpindahan ke **Terkunci** karena tombol kunci, diam melewati `idleLockMs`, atau latar belakang melewati `backgroundGraceMs`. Efeknya: DEK dibuang, **Izin rahasia** dihapus, papan klip dibersihkan, dan **Impor** tertunda dibuang. Di web, latar berarti tab tersembunyi dan kunci otomatis juga menghentikan sinkronisasi.
 
 **Izin rahasia**:
 Izin 60 detik tetap untuk satu **Entri** setelah verifikasi sidik jari atau **Kata sandi induk**. Tidak diperpanjang oleh pemakaian; dibatalkan saat lock atau aplikasi masuk latar belakang.
 _Avoid_: Grace period, sesi biometrik
 
 **Jeda setelah salah**:
-Jeda wajib setelah **Kata sandi induk** salah tiga kali berturut-turut: 2, 4, 8, 16, lalu 30 detik. Hitungan disimpan di `throttle.json` di folder data aplikasi, dipakai bersama aplikasi dan **Isi otomatis**, dan tetap ada setelah proses mati; sukses mereset. Berlaku untuk buka brankas, verifikasi, ganti kata sandi, ekspor, uji/pulihkan cadangan, dan impor. Di kode: `TOO_MANY_ATTEMPTS`.
+Jeda wajib setelah **Kata sandi induk** salah tiga kali berturut-turut: 2, 4, 8, 16, lalu 30 detik. Hitungan disimpan di `throttle.json` di folder data aplikasi Android atau store `throttle` di IndexedDB web, dipakai bersama aplikasi dan **Isi otomatis** di Android, dan tetap ada setelah proses mati; sukses mereset. Berlaku untuk buka brankas, verifikasi, ganti kata sandi, ekspor, uji/pulihkan cadangan, dan impor. Di kode: `TOO_MANY_ATTEMPTS`.
 _Avoid_: Rate limit, throttle, banned
 
 **Buka dengan sidik jari**:
@@ -122,11 +122,11 @@ Memilih **Cadangan** dan membukanya dengan kata sandi induk cadangan tanpa mengu
 _Avoid_: Verifikasi restore, cek file
 
 **Pulihkan**:
-Memakai **Cadangan** untuk mengganti seluruh **Brankas** (mode `replace`: isi, pengaturan, `vault_id`, kunci, dan mencabut buka dengan sidik jari) atau **Gabung** (mode `merge`). Mode `replace` tersedia juga dari layar kunci.
+Memakai **Cadangan** untuk mengganti seluruh **Brankas** (mode `replace`: isi, pengaturan, `vault_id`, kunci, dan mencabut buka dengan sidik jari) atau **Gabung** (mode `merge`). Mode `replace` tersedia juga dari layar kunci, kecuali saat sinkronisasi web aktif: matikan sinkronisasi lebih dulu. Ekspor cadangan web tidak pernah memuat Kode Penghubung atau data `sync`.
 _Avoid_: Restore, import
 
 **Gabung**:
-Mode pulihkan `merge` yang menggabungkan **Entri** cadangan ke **Brankas** saat ini: `id` baru ditambahkan, `id` yang sama dimenangkan `updatedAt` yang lebih baru, seri atau kosong dimenangkan brankas saat ini. Pengaturan, `vault_id`, dan kunci tidak berubah.
+Mode pulihkan `merge` yang menggabungkan **Entri** cadangan ke **Brankas** saat ini: `id` baru ditambahkan, `id` yang sama dimenangkan `updatedAt` yang lebih baru; bila `updatedAt` sama (termasuk sama-sama kosong), teks JSON kanonik yang lebih besar menang secara deterministik. Pengaturan, `vault_id`, dan kunci tidak berubah. Di web, mode ini tetap boleh saat sinkronisasi aktif dan mempertahankan `sync` lokal; hasilnya ikut di-push seperti perubahan biasa. Alur "Gabung dengan Kode Penghubung" terpisah: menghubungkan browser baru ke **Ruang Sinkronisasi**, bukan mode pulihkan.
 _Avoid_: Sinkronisasi, merge (di teks UI)
 
 **Pengingat cadangan**:
@@ -150,6 +150,10 @@ _Avoid_: Akun, bucket, folder cloud
 **Penanda Hapus**:
 Catatan `{ id, deletedAt }` di payload **Brankas** skema 4 agar **Entri** yang dihapus tidak hidup kembali saat **Gabung** atau sinkronisasi. Tombstone menang bila `deletedAt >= updatedAt`. Di kode: `tombstone`.
 _Avoid_: Sampah, recycle bin, soft delete
+
+**Konflik kata sandi induk**:
+Keadaan setelah penggabungan saat kedua sisi mengganti **Kata sandi induk** sebelum sempat sinkron; UI meminta pengguna memilih pembungkus lokal atau cloud, isi entri sudah tergabung. Di kode: `MASTER_PASSWORD_CONFLICT`.
+_Avoid_: merge conflict, password conflict
 
 ## Tampilan
 

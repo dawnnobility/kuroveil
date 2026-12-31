@@ -25,17 +25,16 @@ Yang sudah berjalan:
 
 ## Status fase web
 
-Desain fase web sudah disetujui dan implementasinya dibagi tiga tahap:
+Versi web sudah berjalan lokal dengan UI yang sama seperti Android: inti Rust yang sama dikompilasi ke WASM lewat `vault-wasm`, aplikasi bisa dipasang sebagai PWA dan dibuka kembali saat offline, dan sinkronisasi opsional memakai Kode Penghubung lewat Worker Cloudflare. Tanpa sinkronisasi aktif, web tidak mengirim permintaan `/api/*`.
 
-- **W1 — Inti bersama dan web lokal.** Layanan Android diangkat ke crate `vault-engine`, `vault-wasm` membungkusnya untuk browser, dan PWA berjalan penuh tanpa server.
-- **W2 — Sinkronisasi Cloudflare.** Skema 4 dengan Penanda Hapus, merge konvergen, Worker `kuroveil` dengan Durable Object SQLite, dan UI sinkronisasi opsional lewat Kode Penghubung.
-- **W3 — Pengerasan dan rilis web.** Header CSP, uji offline, audit bundel, deploy ke `https://kuroveil.dawnnobility.workers.dev` (fallback `kuroveil.pcfajar01.workers.dev`), dan catatan rilis.
+Pengujian lokal sudah selesai untuk tes unit, Worker, Playwright, dan audit PWA offline. Deploy ke Cloudflare dan verifikasi produksi menyusul; alamat rilis dicatat setelah verifikasi produksi.
 
-Sinkronisasi Android–web menyusul di tahap terpisah. APK Android `v0.1.0` tidak diubah pada fase web dan belum bisa membuka brankas skema 4.
+Brankas dan cadangan web memakai skema 4. APK Android `v0.1.0` tidak diubah pada fase web dan belum bisa membuka brankas skema 4. Sinkronisasi Android–web menyusul di tahap terpisah, dan aplikasi iOS belum tersedia.
 
 ## Prasyarat
 
 - Rust edition 2024, versi stabil 1.94 atau lebih baru, dengan target Android: `rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android`.
+- Untuk build web: target WASM `rustup target add wasm32-unknown-unknown`. `wasm-pack` sudah menjadi devDependency dan terpasang lewat `npm install`.
 - Node.js 26 dan npm.
 - JDK 17 untuk Gradle.
 - Android SDK dan NDK, plus `adb` untuk memasang APK. Android minimum API 24 (Android 7.0).
@@ -54,7 +53,48 @@ npm test
 npm run build
 ```
 
-`cargo test --workspace` menjalankan tes `vault-core` dan service Tauri di host. `npm run typecheck` memeriksa TypeScript, `npm test` menjalankan tes UI dengan Vitest, dan `npm run build` menghasilkan `dist/` yang dipakai shell Tauri.
+`cargo test --workspace` menjalankan tes Rust workspace (`vault-core`, `vault-engine`, `vault-wasm`, dan service Tauri) di host. `npm run typecheck` memeriksa TypeScript aplikasi dan Worker, `npm test` menjalankan tes UI dan Web Worker di `src/` dengan Vitest, dan `npm run build` menghasilkan `dist/` yang dipakai shell Tauri.
+
+## Menjalankan versi web
+
+Dari root repo, setelah `npm install`:
+
+```powershell
+npm run dev:web
+```
+
+`npm run dev:web` menjalankan Worker lokal di `127.0.0.1:8787` dan Vite web di `http://localhost:5174` dengan `/api` diproksi ke `127.0.0.1:8787`, jadi sinkronisasi bisa diuji secara lokal.
+
+```powershell
+npm run build:web
+npm run preview:web
+```
+
+`npm run build:web` membangun WASM, lalu menghasilkan `dist-web/` (aset ber-hash, service worker, manifest, dan `_headers`) dan menjalankan `scripts/periksa-web.mjs` untuk memeriksa keamanan build: CSP dan header keamanan, tidak ada skrip inline atau tautan ke origin lain di HTML/CSS, tidak ada source map, dan `sw.js` memuat aset utama. `npm run preview:web` menyajikan `dist-web/` di port `4173` tanpa Worker; untuk menguji sinkronisasi lokal gunakan `npx wrangler dev`.
+
+Perintah pemeriksaan dan tes web:
+
+- `npm test` menjalankan tes UI dan tes Web Worker di dalam `src/` dengan Vitest.
+- `npm run typecheck` memeriksa TypeScript aplikasi dan Worker.
+- `npm run test:worker` menjalankan tes integrasi Worker dan Durable Object dengan Vitest pool Workers.
+- `npm run test:e2e` membangun `dist-web/` lalu menjalankan Playwright untuk alur lokal (`e2e/web-local.spec.ts`) terhadap `preview:web`.
+- `npm run test:e2e:sync` membangun `dist-web/` lalu menjalankan Playwright untuk sinkronisasi dua browser (`e2e-sync/web-sync.spec.ts`) terhadap `wrangler dev`.
+- `npm run test:pwa` menjalankan Playwright untuk audit PWA, offline, header, dan keamanan penyimpanan (`e2e/web-pwa.spec.ts`) terhadap build di `wrangler dev`.
+- `npm run audit:web` mencetak laporan ukuran bundel `dist-web/` dan batas precache; jalankan setelah `npm run build:web`.
+- `npm run icons:web` membuat ulang ikon PWA dari ikon aplikasi.
+
+Tes Playwright membutuhkan Chromium Playwright; pasang sekali dengan `npx playwright install chromium`.
+
+`npm run deploy:web` membangun ulang `dist-web/` lalu men-deploy Worker `kuroveil` ke Cloudflare. Mesin yang menjalankannya perlu `npx wrangler login` lebih dulu; tidak ada akun, token, atau `account_id` di repo.
+
+## PWA dan sinkronisasi web
+
+- **Memasang PWA.** Buka aplikasi di browser yang mendukung service worker, lalu pilih menu pasang aplikasi dari browser (biasanya "Pasang aplikasi" atau "Tambahkan ke layar utama"). Service worker hanya menyimpan kerangka aplikasi (HTML, JavaScript, CSS, font, ikon, dan WASM ber-hash); permintaan `/api/*` tidak pernah di-cache dan tidak dialihkan ke `index.html`.
+- **Penyimpanan browser.** Brankas tersimpan di IndexedDB `kuroveil-web` sebagai Envelope terenkripsi bersama `syncMeta` dan keadaan jeda; `localStorage` hanya berisi preferensi tampilan `kuroveil-prefs`. Data tersimpan di browser yang dipakai dan bisa hilang bila data situs atau penyimpanan browser dibersihkan. Simpan cadangan terenkripsi secara berkala dan jangan hanya bergantung pada satu browser.
+- **Sinkronisasi opsional.** Tanpa akun. Aktifkan sinkronisasi di Pengaturan setelah verifikasi kata sandi induk, lalu bagikan Kode Penghubung (`KV1.<roomId>.<kunci>`) ke browser baru lewat "Punya Kode Penghubung?" sebelum membuat brankas lokal. Kode bersifat rahasia: siapa pun yang memegangnya bisa membaca ciphertext dan menghapus ruang cloud, tetapi tetap butuh kata sandi induk untuk membuka brankas. Server Cloudflare hanya menyimpan Envelope terenkripsi dan tidak bisa memulihkan kata sandi induk maupun Kode Penghubung. Sinkronisasi hanya berjalan saat brankas terbuka; tidak ada sinkronisasi latar saat terkunci.
+- **Satu tab aktif.** Brankas hanya bisa terbuka di satu tab pada browser yang sama. Tab kedua menampilkan pilihan untuk mengambil alih; tab lama langsung terkunci dan berhenti menyinkronkan. Browser tanpa Web Locks belum didukung.
+- **Khusus web.** Tidak ada sidik jari atau isi otomatis di web. Papan klip dibersihkan otomatis setelah 20 detik selama tab hidup, dengan batas izin browser; bila browser menolak akses papan klip atau tab ditutup, pembersihan tidak bisa dijamin dan UI memberi tahu pengguna.
+- **Skema dan kompatibilitas.** Brankas dan cadangan web memakai skema 4 (dengan Penanda Hapus dan data sinkronisasi), belum terbaca Android `v0.1.0`. Sinkronisasi Android menyusul di tahap terpisah.
 
 ## Build APK
 
@@ -134,7 +174,9 @@ Jalankan di emulator API 24 atau perangkat fisik:
 
 ## Batasan
 
-- Satu brankas per perangkat. Tidak ada brankas bersama, peran, sinkronisasi, server, atau akun.
+### Android `v0.1.0`
+
+- Satu brankas per perangkat. Tidak ada brankas bersama, peran, sinkronisasi, server, atau akun. APK tidak diubah pada fase web dan belum bisa membuka brankas skema 4 buatan web.
 - Plugin biometrik memakai satu alias Keystore statis `tauri-plugin-biometric-key` untuk seluruh aplikasi. Enrollment baru atau kunci yang diinvalidasi membuat buka dengan sidik jari gagal; brankas tetap utuh dan bisa dibuka dengan kata sandi induk.
 - Pembersihan papan klip saat aplikasi di latar bersifat upaya terbaik di Android 10+ dan diulang saat aplikasi kembali ke depan.
 - Tidak ada pemulihan kata sandi induk. Bila kata sandi induk lupa dan biometrik tidak bisa dipakai, brankas tidak bisa dibuka.
@@ -143,23 +185,45 @@ Jalankan di emulator API 24 atau perangkat fisik:
 - Impor hanya menerima CSV berpemisah koma dan Bitwarden JSON tanpa enkripsi, maksimal 4 MiB dan 2.000 baris atau item. Folder menjadi satu tag, Bitwarden hanya mengambil URI pertama, nilai 2FA tidak valid dilewati. Kandidat impor berada di memori sampai diterapkan, dibatalkan, atau brankas terkunci.
 - Gabung memakai `updatedAt` dari jam perangkat; pengaturan tidak ikut digabung. Pengingat cadangan memakai jam perangkat dan preferensi lokal yang tidak terenkripsi, jadi hilang bila data aplikasi dihapus.
 - Dialog berkas native memakai bahasa aplikasi untuk judul dan filter, sedangkan tombol sistemnya mengikuti bahasa perangkat.
-- Versi web dan iOS belum tersedia untuk pengguna. Saat ini hanya jalur Android Tauri yang sudah rilis.
 - APK dibuat dan dipasang secara lokal, tidak lewat Play Store atau CI.
+
+### Web
+
+- Tidak ada pemulihan kata sandi induk maupun Kode Penghubung. Bila kata sandi induk lupa, brankas tidak bisa dibuka; bila Kode Penghubung hilang, brankas di cloud tidak bisa dibuka dari browser lain.
+- Brankas dan cadangan web memakai skema 4, belum terbaca Android `v0.1.0`. Sinkronisasi Android–web menyusul di tahap terpisah; aplikasi iOS belum tersedia.
+- Data web tersimpan di IndexedDB browser yang dipakai dan bisa hilang bila data situs atau penyimpanan browser dibersihkan. Simpan cadangan terenkripsi secara berkala.
+- Sinkronisasi web hanya berjalan saat brankas terbuka; tidak ada sinkronisasi latar saat terkunci.
+- Satu tab aktif per browser; browser tanpa Web Locks belum didukung.
+- Tidak ada sidik jari atau isi otomatis di web. Papan klip dibersihkan 20 detik selama tab hidup, dengan batas izin browser; bila browser menolak akses papan klip, pembersihan tidak bisa dijamin.
+- Iklan, analitik, dan CDN tidak dipakai; semua aset dan font disajikan dari origin sendiri, dan tanpa sinkronisasi aktif tidak ada permintaan `/api/*`.
+- Versi web belum tersedia di alamat publik; alamat rilis dicatat setelah verifikasi produksi.
 
 ## Struktur repo
 
 ```text
 kuroveil/
-├── crates/vault-core/     core Rust: kriptografi, envelope, sesi, generator, pencarian, impor, URL, TOTP
-├── src/                   UI React 19, Vite, Tailwind CSS 4, Zustand, motion
+├── crates/
+│   ├── vault-core/        kriptografi, envelope, skema 4, merge, sesi, generator, pencarian, impor, URL, TOTP
+│   ├── vault-engine/      layanan bersama Android dan web: alur brankas, impor, cadangan, sinkronisasi
+│   └── vault-wasm/        pembungkus WASM untuk browser
+├── src/                   UI React 19, Vite, Tailwind CSS 4, Zustand, motion; adaptor Tauri dan web
 ├── src-tauri/             shell Tauri 2, perintah IPC, plugin sistem Android, adapter biometrik dan papan klip
 │   └── gen/android/       proyek Android hasil tauri android init, layanan isi otomatis, activity autentikasi
+├── worker/                Worker Cloudflare dan Durable Object VaultRoom untuk sinkronisasi
+├── public/                aset statis web dan _headers
+├── scripts/               pemeriksa build web, laporan bundel, pembuat ikon
+├── e2e/                   tes Playwright alur lokal dan audit PWA
+├── e2e-sync/              tes Playwright sinkronisasi dua browser
+├── docs/                  panduan rak dokumen produk
 ├── stages/                kontrak tahap kerja
 ├── _shared/               stack dan konvensi proyek
 ├── _templates/            templat kontrak tahap
 ├── _tools/                skrip pemeriksa tautan
 ├── Cargo.toml             workspace Rust
 ├── package.json           dependensi dan skrip npm
+├── vite.config.ts         build Tauri ke dist/
+├── vite.web.config.ts     build web PWA ke dist-web/
+├── wrangler.jsonc         konfigurasi Worker kuroveil dan aset dist-web/
 └── README.md
 ```
 

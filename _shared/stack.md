@@ -28,10 +28,11 @@ Fakta tetap yang berlaku untuk semua tahap: versi, batas platform, konvensi. Dok
 | Android | SDK/NDK stabil + JDK 17, minSdk 24 | `npx tauri android init` membuat proyek Android |
 | Android native | `jni` 0.21 khusus target Android; Autofill API 26+ | Plugin sistem `kuroveil-system` lewat `SystemPlugin.kt`; layanan isi otomatis aktif lewat `res/values-v26/bools.xml`, tanpa izin baru |
 | Layanan bersama | `vault-engine` (crate Rust baru) | Tanpa Tauri, filesystem, atau browser; waktu lewat `Clock`, keacakan lewat `RandomSource`, simpan lewat protokol siap-konfirmasi host |
-| WASM | `vault-wasm` (`wasm-bindgen`), target `wasm32-unknown-unknown`, `getrandom` fitur `wasm_js` | Argumen dan hasil JSON `camelCase` sama dengan kontrak Tauri; `--cfg getrandom_backend="wasm_js"` saat build WASM |
-| Web build | `vite.web.config.ts` → `dist-web/`; `vite-plugin-pwa` | Tauri tetap memakai `vite.config.ts` → `dist/`; PWA hanya men-cache kerangka aplikasi |
+| WASM | `vault-wasm` (`wasm-bindgen`), target `wasm32-unknown-unknown`, `getrandom` fitur `wasm_js` | Argumen dan hasil JSON `camelCase` sama dengan kontrak Tauri; `--cfg getrandom_backend="wasm_js"` saat build WASM lewat `.cargo/config.toml` |
+| Target WASM | `rustup target add wasm32-unknown-unknown`; `wasm-pack` devDependency | Dibutuhkan untuk membangun `vault-wasm` dan web; `wasm-pack` terpasang lewat `npm install` |
+| Web build | `vite.web.config.ts` → `dist-web/`; `vite-plugin-pwa`; `public/_headers`; `scripts/periksa-web.mjs` | Tauri tetap memakai `vite.config.ts` → `dist/`; PWA hanya men-cache kerangka aplikasi dan tidak pernah `/api/*`; pemeriksa memvalidasi CSP, header, manifest, aset, dan service worker setelah build |
 | Web runtime | Web Worker `vault.worker.ts`, IndexedDB `kuroveil-web`, Web Lock `kuroveil-vault` | DEK, Envelope, dan Kunci Sinkronisasi hanya di Worker; `localStorage` hanya preferensi `kuroveil-prefs` |
-| Cloudflare | Worker `kuroveil` + Durable Object SQLite `VaultRoom`, `wrangler` devDependency | `/api/v1/vault/:roomId`, `Cache-Control: no-store`, tanpa `account_id` atau rahasia di repo |
+| Cloudflare | Worker `kuroveil` + Durable Object SQLite `VaultRoom`, `wrangler` devDependency | Header keamanan aset dari `public/_headers` (CSP, `nosniff`, `no-referrer`, `Permissions-Policy`); `/api/v1/vault/:roomId` membawa `Cache-Control: no-store`, `nosniff`, `no-referrer`; deploy manual dengan `wrangler deploy` dari mesin yang sudah `wrangler login`; tanpa `account_id` atau rahasia di repo |
 | Tes web | `fake-indexeddb`, Vitest pool Workers, Playwright | Playwright terhadap Vite web + `wrangler dev`; Worker diuji terpisah dengan pool Workers |
 
 Ambil versi stabil terbaru yang memenuhi batas di atas saat scaffold, lalu kunci di `package-lock.json` dan `Cargo.lock`. Jangan upgrade Tauri atau plugin di tengah rencana.
