@@ -13,7 +13,7 @@
     "dev:web": "vite --config vite.web.config.ts",
     "icons:web": "node scripts/make-web-icons.mjs",
     "test": "vitest run",
-    "test:e2e": "playwright test",
+    "test:e2e": "npm run build:web && playwright test",
     "tauri": "tauri"
   },
   "dependencies": {
@@ -28,6 +28,7 @@
     "zustand": "^5.1.1"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "@tailwindcss/vite": "^4.3.5",
     "@tauri-apps/cli": "^2.13.1",
     "@testing-library/jest-dom": "^8.0.0",
