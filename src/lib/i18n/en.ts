@@ -380,6 +380,11 @@ export const en: Messages = {
       "The cloud vault belongs to a different vault.",
     SYNC_ACTIVE:
       "Turn off sync before replacing the vault contents.",
+    INVALID_CREDENTIALS: "Incorrect master password or corrupted file.",
+    LOCKED: "Vault is locked.",
+    ALREADY_EXISTS: "Vault already exists.",
+    TOO_MANY_ATTEMPTS: "Too many attempts. Try again shortly.",
+    INTERNAL: "An internal error occurred.",
     MASTER_PASSWORD_CONFLICT:
       "The master password changed on two devices. Choose which one to keep.",
     totpSecretRequired: "2FA secret is required.",
@@ -503,5 +508,98 @@ export const en: Messages = {
       `${imported} ${imported === 1 ? "entry" : "entries"} imported, ${skippedDuplicates} ${skippedDuplicates === 1 ? "duplicate" : "duplicates"} skipped.`,
     clipboardClearFailed:
       "Clipboard couldn't be cleared automatically. Remove the copied secret manually.",
+  },
+  sync: {
+    legend: "Cloud sync",
+    inactiveIntro:
+      "Sync the vault through Cloudflare without creating an account. The cloud only stores encrypted ciphertext; the master password cannot be recovered from the cloud.",
+    enable: "Turn on sync",
+    syncNow: "Sync now",
+    status: {
+      waitingFirstUpload: "Active, waiting for first upload",
+      synced: "Synced",
+      pendingChanges: "Changes waiting to sync",
+      pendingKey: "New code not active yet",
+      syncing: "Syncing",
+    },
+    unauthorizedTitle: "Code needs updating",
+    codeLegend: "Connect Code",
+    codeHiddenLabel: "Connect Code hidden",
+    codeWarning:
+      "Keep the Connect Code secret. Anyone holding it can read the ciphertext and delete the cloud room, but the master password is still required to open the vault.",
+    showCode: "Show code",
+    copyCode: "Copy code",
+    codeCopied: "Connect Code copied.",
+    codeCopyFailed: "Could not copy the Connect Code. Copy it manually.",
+    advancedLegend: "Advanced actions",
+    rotate: "Change Connect Code",
+    rotateDescription:
+      "Creates a new Connect Code. Other devices need to reconnect with the new code.",
+    reconnect: "Reconnect…",
+    reconnectTitle: "Reconnect",
+    reconnectDescription:
+      "Replace this device's Connect Code with the latest code from the same cloud vault.",
+    detach: "Detach local sync",
+    detachTitle: "Detach local sync?",
+    detachMessage:
+      "Entries stay on this device and are not deleted. The cloud vault is kept; this device stops syncing.",
+    detachConfirm: "Detach local sync",
+    disable: "Turn off sync",
+    disableTitle: "Turn off sync?",
+    disableMessage:
+      "The cloud vault is deleted and sync stops on all devices. Entries on this device stay.",
+    disableConfirm: "Turn off sync",
+    dialogs: {
+      enableTitle: "Turn on sync",
+      enableDescription: "Enter the master password to wrap the sync key.",
+      enableConfirm: "Turn on",
+      codeTitle: "Show Connect Code",
+      codeCopyTitle: "Copy Connect Code",
+      codeDescription:
+        "Enter the master password to reveal the Connect Code.",
+      codeConfirm: "Continue",
+      rotateTitle: "Change Connect Code",
+      rotateDescription:
+        "Enter the master password to create a new Connect Code.",
+      rotateConfirm: "Change code",
+      reconnectDescription:
+        "Enter the cloud vault master password to reconnect this device.",
+      reconnectConfirm: "Reconnect",
+      disableDescription:
+        "Enter the master password to delete the cloud vault and turn off sync.",
+      disableConfirm: "Turn off sync",
+    },
+    join: {
+      link: "Have a Connect Code?",
+      eyebrow: "Shared vault",
+      title: "Join with a Connect Code",
+      description:
+        "Paste the Connect Code from another device to open the same vault on this device.",
+      codeLabel: "Connect Code",
+      codePlaceholder: "KV1.…",
+      codeRequired: "Connect Code is required.",
+      hint: "The code is only used to fetch the encrypted vault from the cloud.",
+      submit: "Join",
+      cloudPassword: "Cloud vault master password",
+      cloudPasswordDescription:
+        "Enter the cloud vault master password to open the joined vault.",
+      openVault: "Open vault",
+    },
+    wrapChoice: {
+      eyebrow: "Master password",
+      title: "Choose master password",
+      description:
+        "Entries from both devices have been merged. This choice determines the master password for opening the vault from now on.",
+      local: "Use master password on this device",
+      cloud: "Use master password from cloud",
+      localHash: "Local fingerprint",
+      cloudHash: "Cloud fingerprint",
+    },
+    prompt: {
+      eyebrow: "Verification",
+      passwordLabel: "Master password",
+      description: "Enter the master password to continue.",
+      confirm: "Continue",
+    },
   },
 };

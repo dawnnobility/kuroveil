@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../lib/api";
 import type { EntryInput, EntryMeta, StatusView } from "../lib/types";
-import { installApiMock, type ApiMock } from "../test/api.mock";
+import { installApiMock, makeSyncStatus, type ApiMock } from "../test/api.mock";
 import { defaultPrefs, usePrefs } from "./usePrefs";
 import { useVault } from "./useVault";
 
 function resetStore() {
+  useVault.getState().stopSyncTimers();
   useVault.setState({
     phase: "loading",
     capabilities: {
@@ -24,6 +25,10 @@ function resetStore() {
     toast: null,
     idleLockMs: null,
     lastActivityAt: 0,
+    syncStatus: makeSyncStatus(),
+    syncRunning: false,
+    syncErrorCode: null,
+    syncPrompt: null,
   });
 }
 
@@ -1832,6 +1837,402 @@ describe("useVault", () => {
       expect(useVault.getState().phase).toBe("locked");
       expect(useVault.getState().error).toBeNull();
       expect(useVault.getState().toast?.message).toBe(KONFLIK_PESAN);
+    });
+  });
+
+  describe("sinkronisasi", () => {
+    const ACTIVE_STATUS = makeSyncStatus({ active: true, revision: 1 });
+
+    function setUnlockedWithSync(
+      overrides: Partial<ReturnType<typeof useVault.getState>> = {},
+    ) {
+      useVault.setState({
+        phase: "unlocked",
+        capabilities: {
+          biometric: true,
+          autofill: true,
+          nativeLanguage: true,
+          sync: true,
+        },
+        syncStatus: makeSyncStatus({ active: true, revision: 1 }),
+        syncRunning: false,
+        syncErrorCode: null,
+        syncPrompt: null,
+        ...overrides,
+      });
+    }
+
+    it("syncNow tidak memanggil API saat syncStatus.active false", async () => {
+      mocks = installApiMock();
+      setUnlockedWithSync({
+        syncStatus: makeSyncStatus({ active: false }),
+      });
+
+      const result = await useVault.getState().syncNow();
+
+      expect(result).toBeNull();
+      expect(mocks.syncNow).not.toHaveBeenCalled();
+    });
+
+    it("syncJoin yang memerlukan kata sandi mengisi syncPrompt password purpose join", async () => {
+      mocks = installApiMock({
+        syncJoin: async () => ({
+          kind: "needPassword",
+          syncStatus: ACTIVE_STATUS,
+        }),
+      });
+      setUnlockedWithSync({ phase: "firstRun", syncStatus: makeSyncStatus() });
+
+      const result = await useVault.getState().syncJoin("KV1.kode-penghubung");
+
+      expect(result?.kind).toBe("needPassword");
+      expect(mocks.syncJoin).toHaveBeenCalledWith("KV1.kode-penghubung");
+      expect(useVault.getState().syncPrompt).toEqual({
+        kind: "password",
+        purpose: "join",
+      });
+      expect(useVault.getState().syncRunning).toBe(false);
+    });
+
+    it("submitSyncPassword yang berakhir needWrapChoice mengubah prompt ke wrapChoice", async () => {
+      mocks = installApiMock({
+        syncSubmitPassword: async () => ({
+          kind: "needWrapChoice",
+          localWrapHash: "hash-lokal",
+          cloudWrapHash: "hash-cloud",
+          syncStatus: ACTIVE_STATUS,
+        }),
+      });
+      setUnlockedWithSync({
+        phase: "firstRun",
+        syncPrompt: { kind: "password", purpose: "join" },
+      });
+
+      const result = await useVault.getState().submitSyncPassword("sandi-cloud");
+
+      expect(mocks.syncSubmitPassword).toHaveBeenCalledWith("sandi-cloud");
+      expect(result?.kind).toBe("needWrapChoice");
+      expect(useVault.getState().syncPrompt).toEqual({
+        kind: "wrapChoice",
+        localWrapHash: "hash-lokal",
+        cloudWrapHash: "hash-cloud",
+      });
+      expect(useVault.getState().syncRunning).toBe(false);
+    });
+
+    it("submitSyncPassword diabaikan bila prompt bukan password", async () => {
+      mocks = installApiMock();
+      setUnlockedWithSync({
+        syncPrompt: {
+          kind: "wrapChoice",
+          localWrapHash: "a",
+          cloudWrapHash: "b",
+        },
+      });
+
+      const result = await useVault.getState().submitSyncPassword("sandi");
+
+      expect(result).toBeNull();
+      expect(mocks.syncSubmitPassword).not.toHaveBeenCalled();
+    });
+
+    it("submitSyncPassword done membersihkan prompt dan memperbarui syncStatus", async () => {
+      const fresh = makeSyncStatus({
+        active: true,
+        revision: 2,
+        lastSyncedAt: 1_700_000_000_000,
+      });
+      mocks = installApiMock({
+        syncSubmitPassword: async () => ({
+          kind: "done",
+          changed: true,
+          syncStatus: ACTIVE_STATUS,
+        }),
+        syncStatus: async () => fresh,
+        listEntries: async () => [],
+      });
+      setUnlockedWithSync({
+        syncPrompt: { kind: "password", purpose: "join" },
+        syncErrorCode: "SYNC_OFFLINE",
+      });
+
+      const result = await useVault.getState().submitSyncPassword("sandi");
+
+      expect(result?.kind).toBe("done");
+      expect(useVault.getState().syncPrompt).toBeNull();
+      expect(useVault.getState().syncErrorCode).toBeNull();
+      expect(useVault.getState().syncRunning).toBe(false);
+      expect(mocks.syncStatus).toHaveBeenCalledTimes(1);
+      expect(useVault.getState().syncStatus).toEqual(fresh);
+    });
+
+    it("submitSyncWrapChoice hanya berjalan saat prompt wrapChoice dan selesai membersihkan prompt", async () => {
+      const fresh = makeSyncStatus({ active: true, revision: 3 });
+      mocks = installApiMock({
+        syncSubmitWrapChoice: async () => ({
+          kind: "done",
+          changed: false,
+          syncStatus: fresh,
+        }),
+        syncStatus: async () => fresh,
+      });
+      setUnlockedWithSync({
+        syncPrompt: { kind: "wrapChoice", localWrapHash: "a", cloudWrapHash: "b" },
+      });
+
+      const ignored = await useVault.getState().submitSyncWrapChoice("local");
+      expect(ignored?.kind).toBe("done");
+      expect(mocks.syncSubmitWrapChoice).toHaveBeenCalledWith("local");
+      expect(useVault.getState().syncPrompt).toBeNull();
+
+      mocks.syncSubmitWrapChoice.mockClear();
+      const result = await useVault.getState().submitSyncWrapChoice("cloud");
+      expect(result).toBeNull();
+      expect(mocks.syncSubmitWrapChoice).not.toHaveBeenCalled();
+    });
+
+    it("syncNow menyimpan kode galat ApiError, bukan pesannya, dan membersihkan status sibuk", async () => {
+      mocks = installApiMock({
+        syncNow: async () => {
+          throw new ApiError(
+            "SYNC_OFFLINE",
+            "Tidak bisa terhubung ke cloud. Periksa koneksi internet.",
+          );
+        },
+      });
+      setUnlockedWithSync();
+
+      const result = await useVault.getState().syncNow();
+
+      expect(result).toBeNull();
+      expect(useVault.getState().syncErrorCode).toBe("SYNC_OFFLINE");
+      expect(useVault.getState().syncRunning).toBe(false);
+      expect(useVault.getState().syncStatus).toMatchObject({ active: true });
+    });
+
+    it("mengabaikan SYNC_BUSY diam-diam tanpa mengisi syncErrorCode", async () => {
+      mocks = installApiMock({
+        syncNow: async () => {
+          throw new ApiError("SYNC_BUSY", "Sinkronisasi sedang berjalan.");
+        },
+      });
+      setUnlockedWithSync();
+
+      await useVault.getState().syncNow();
+
+      expect(useVault.getState().syncErrorCode).toBeNull();
+      expect(useVault.getState().syncRunning).toBe(false);
+    });
+
+    it("cancelSyncPrompt memanggil syncCancel dan membersihkan prompt walau gagal", async () => {
+      mocks = installApiMock({
+        syncCancel: async () => {
+          throw new ApiError("SYNC_OFFLINE", "Tidak bisa terhubung ke cloud.");
+        },
+      });
+      setUnlockedWithSync({
+        syncPrompt: {
+          kind: "wrapChoice",
+          localWrapHash: "a",
+          cloudWrapHash: "b",
+        },
+      });
+
+      await useVault.getState().cancelSyncPrompt();
+
+      expect(mocks.syncCancel).toHaveBeenCalledTimes(1);
+      expect(useVault.getState().syncPrompt).toBeNull();
+    });
+
+    it("cancelSyncPrompt tidak memanggil API bila tidak ada prompt", async () => {
+      mocks = installApiMock();
+      setUnlockedWithSync();
+
+      await useVault.getState().cancelSyncPrompt();
+
+      expect(mocks.syncCancel).not.toHaveBeenCalled();
+    });
+
+    it("revealSyncCode memanggil syncConnectCode, refresh status, dan meneruskan galat", async () => {
+      const fresh = makeSyncStatus({
+        active: true,
+        revision: 3,
+        pendingKey: true,
+      });
+      mocks = installApiMock({
+        syncConnectCode: async () => "KV1.kode.rinci",
+        syncStatus: async () => fresh,
+      });
+      setUnlockedWithSync();
+
+      const code = await useVault.getState().revealSyncCode("sandi");
+
+      expect(mocks.syncConnectCode).toHaveBeenCalledWith("sandi");
+      expect(code).toBe("KV1.kode.rinci");
+      expect(useVault.getState().syncStatus).toEqual(fresh);
+
+      mocks.syncConnectCode.mockRejectedValueOnce(
+        new ApiError("INVALID_CREDENTIALS", "Kata sandi induk salah."),
+      );
+      await expect(
+        useVault.getState().revealSyncCode("salah"),
+      ).rejects.toBeInstanceOf(ApiError);
+    });
+
+    it("aksi sinkronisasi meneruskan parameter dan hasil done memperbarui data", async () => {
+      const fresh = makeSyncStatus({ active: true, revision: 7 });
+      mocks = installApiMock({
+        syncEnable: async () => ({
+          kind: "done",
+          changed: false,
+          syncStatus: makeSyncStatus(),
+        }),
+        syncRotate: async () => ({
+          kind: "done",
+          changed: true,
+          syncStatus: fresh,
+        }),
+        syncReconnect: async () => ({
+          kind: "done",
+          changed: true,
+          syncStatus: fresh,
+        }),
+        syncDetachLocal: async () => ({
+          kind: "done",
+          changed: false,
+          syncStatus: makeSyncStatus(),
+        }),
+        syncDisable: async () => ({
+          kind: "done",
+          changed: false,
+          syncStatus: makeSyncStatus(),
+        }),
+        syncStatus: async () => fresh,
+        listEntries: async () => CONTOH_ENTRI,
+      });
+      setUnlockedWithSync({ syncStatus: makeSyncStatus() });
+
+      await useVault.getState().syncEnable("pw-enable");
+      expect(mocks.syncEnable).toHaveBeenCalledWith("pw-enable");
+      await useVault.getState().syncRotate("pw-rotate");
+      expect(mocks.syncRotate).toHaveBeenCalledWith("pw-rotate");
+      await useVault.getState().syncReconnect("KV1.kode", "pw-reconnect");
+      expect(mocks.syncReconnect).toHaveBeenCalledWith(
+        "KV1.kode",
+        "pw-reconnect",
+      );
+      await useVault.getState().syncDetachLocal();
+      expect(mocks.syncDetachLocal).toHaveBeenCalledTimes(1);
+      await useVault.getState().syncDisable("pw-disable");
+      expect(mocks.syncDisable).toHaveBeenCalledWith("pw-disable");
+
+      expect(mocks.listEntries).toHaveBeenCalled();
+      expect(useVault.getState().entries).toEqual(CONTOH_ENTRI);
+    });
+
+    it("scheduleSync hanya menjadwalkan sinkronisasi 2000 ms saat aktif, unlocked, dan berkapabilitas sync", async () => {
+      vi.useFakeTimers();
+      try {
+        mocks = installApiMock({
+          syncNow: async () => ({
+            kind: "done",
+            changed: false,
+            syncStatus: ACTIVE_STATUS,
+          }),
+          syncStatus: async () => ACTIVE_STATUS,
+        });
+
+        setUnlockedWithSync({ syncStatus: makeSyncStatus() });
+        useVault.getState().scheduleSync();
+        await vi.advanceTimersByTimeAsync(2500);
+        expect(mocks.syncNow).not.toHaveBeenCalled();
+
+        setUnlockedWithSync({ phase: "locked" });
+        useVault.getState().scheduleSync();
+        await vi.advanceTimersByTimeAsync(2500);
+        expect(mocks.syncNow).not.toHaveBeenCalled();
+
+        setUnlockedWithSync({
+          capabilities: {
+            biometric: true,
+            autofill: true,
+            nativeLanguage: true,
+            sync: false,
+          },
+        });
+        useVault.getState().scheduleSync();
+        await vi.advanceTimersByTimeAsync(2500);
+        expect(mocks.syncNow).not.toHaveBeenCalled();
+
+        setUnlockedWithSync();
+        useVault.getState().scheduleSync();
+        await vi.advanceTimersByTimeAsync(1999);
+        expect(mocks.syncNow).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1);
+        expect(mocks.syncNow).toHaveBeenCalledTimes(1);
+
+        useVault.getState().scheduleSync();
+        useVault.getState().stopSyncTimers();
+        await vi.advanceTimersByTimeAsync(2500);
+        expect(mocks.syncNow).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("aksi tulis berhasil menjadwalkan sinkronisasi terdebounce", async () => {
+      vi.useFakeTimers();
+      try {
+        mocks = installApiMock({
+          syncNow: async () => ({
+            kind: "done",
+            changed: false,
+            syncStatus: ACTIVE_STATUS,
+          }),
+          syncStatus: async () => ACTIVE_STATUS,
+        });
+        setUnlockedWithSync();
+
+        await useVault.getState().setFavorite("e1", true);
+        await vi.advanceTimersByTimeAsync(1999);
+        expect(mocks.syncNow).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1);
+        expect(mocks.syncNow).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("handleLocked menghentikan timer dan membersihkan state sinkronisasi", async () => {
+      vi.useFakeTimers();
+      try {
+        mocks = installApiMock({
+          syncNow: async () => ({
+            kind: "done",
+            changed: false,
+            syncStatus: ACTIVE_STATUS,
+          }),
+        });
+        setUnlockedWithSync({
+          syncPrompt: {
+            kind: "wrapChoice",
+            localWrapHash: "a",
+            cloudWrapHash: "b",
+          },
+          syncErrorCode: "SYNC_OFFLINE",
+        });
+
+        useVault.getState().scheduleSync();
+        useVault.getState().handleLocked();
+
+        expect(useVault.getState().syncPrompt).toBeNull();
+        expect(useVault.getState().syncErrorCode).toBeNull();
+        expect(useVault.getState().syncRunning).toBe(false);
+        await vi.advanceTimersByTimeAsync(2500);
+        expect(mocks.syncNow).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 });

@@ -3,7 +3,7 @@ import { MotionConfig } from "motion/react";
 import { api, isWebPlatform } from "./lib/api";
 import { CLIPBOARD_CLEAR_FAILED_EVENT } from "./lib/appClipboard";
 import { SESSION_POLL_MS, TOUCH_THROTTLE_MS } from "./lib/constants";
-import { getMessages } from "./lib/i18n";
+import { errorCodeMessage, getMessages } from "./lib/i18n";
 import {
   createVaultTabLock,
   type TabLockHandle,
@@ -14,9 +14,11 @@ import { useVault } from "./store/useVault";
 import { FirstRunScreen } from "./ui/FirstRunScreen";
 import { LaunchSplash } from "./ui/LaunchSplash";
 import { LockScreen } from "./ui/LockScreen";
+import { MasterPasswordPromptDialog } from "./ui/MasterPasswordPromptDialog";
 import { TabBlockedScreen } from "./ui/TabBlockedScreen";
 import { Toast } from "./ui/Toast";
 import { VaultScreen } from "./ui/VaultScreen";
+import { WrapChoiceDialog } from "./ui/WrapChoiceDialog";
 
 function browserLocks(): LockManager | null {
   if (typeof navigator === "undefined") return null;
@@ -34,6 +36,17 @@ export default function App() {
   const refreshBiometricAvailability = useVault(
     (state) => state.refreshBiometricAvailability,
   );
+  const syncEnabled = capabilities.sync;
+  const syncActive = useVault((state) => state.syncStatus.active);
+  const syncRevision = useVault((state) => state.syncStatus.revision);
+  const syncPrompt = useVault((state) => state.syncPrompt);
+  const syncRunning = useVault((state) => state.syncRunning);
+  const refreshSyncStatus = useVault((state) => state.refreshSyncStatus);
+  const syncNow = useVault((state) => state.syncNow);
+  const scheduleSync = useVault((state) => state.scheduleSync);
+  const submitSyncPassword = useVault((state) => state.submitSyncPassword);
+  const submitSyncWrapChoice = useVault((state) => state.submitSyncWrapChoice);
+  const cancelSyncPrompt = useVault((state) => state.cancelSyncPrompt);
   const reducedMotion = useMotionReduced();
   const language = usePrefs((state) => state.language);
   const t = getMessages(language);
@@ -43,6 +56,7 @@ export default function App() {
   );
   const [takeoverBusy, setTakeoverBusy] = useState(false);
   const [takeoverTimedOut, setTakeoverTimedOut] = useState(false);
+  const [syncPromptError, setSyncPromptError] = useState<string | null>(null);
   const tabLockRef = useRef<TabLockHandle | null>(null);
   const lastTouchRef = useRef<number | null>(null);
   const tabActive = !isWeb || tabState === "active";
@@ -173,6 +187,44 @@ export default function App() {
     };
   }, [phase, tabActive, checkSession, touch, loadIdleLockMs, isWeb]);
 
+  useEffect(() => {
+    if (!syncEnabled || phase !== "unlocked") return;
+    let cancelled = false;
+    void (async () => {
+      await refreshSyncStatus();
+      if (cancelled) return;
+      await syncNow();
+    })();
+    const handleOnline = () => {
+      void syncNow();
+    };
+    window.addEventListener("online", handleOnline);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("online", handleOnline);
+    };
+  }, [phase, syncEnabled, refreshSyncStatus, syncNow]);
+
+  useEffect(() => {
+    if (!syncEnabled || phase !== "unlocked" || !syncActive) return;
+    scheduleSync();
+  }, [phase, syncEnabled, syncActive, syncRevision, scheduleSync]);
+
+  useEffect(() => {
+    if (phase !== "unlocked" || syncPrompt === null) {
+      setSyncPromptError(null);
+    }
+  }, [phase, syncPrompt]);
+
+  async function handleGlobalSyncPassword(password: string) {
+    setSyncPromptError(null);
+    const result = await submitSyncPassword(password);
+    if (result === null && useVault.getState().syncPrompt !== null) {
+      const code = useVault.getState().syncErrorCode ?? "SYNC_BUSY";
+      setSyncPromptError(errorCodeMessage(code, language));
+    }
+  }
+
   const handleTakeover = useCallback(() => {
     const handle = tabLockRef.current;
     if (!handle || takeoverBusy) return;
@@ -218,6 +270,33 @@ export default function App() {
         {phase === "locked" && <LockScreen />}
         {phase === "unlocked" && <VaultScreen />}
       </main>
+      {phase === "unlocked" && syncPrompt?.kind === "password" && (
+        <MasterPasswordPromptDialog
+          title={t.sync.join.cloudPassword}
+          description={t.sync.join.cloudPasswordDescription}
+          confirmLabel={t.sync.prompt.confirm}
+          busy={syncRunning}
+          error={syncPromptError}
+          onSubmit={(password) => void handleGlobalSyncPassword(password)}
+          onCancel={() => {
+            setSyncPromptError(null);
+            void cancelSyncPrompt();
+          }}
+        />
+      )}
+      {phase === "unlocked" && syncPrompt?.kind === "wrapChoice" && (
+        <WrapChoiceDialog
+          localWrapHash={syncPrompt.localWrapHash}
+          cloudWrapHash={syncPrompt.cloudWrapHash}
+          busy={syncRunning}
+          onChoose={(choice) => {
+            void submitSyncWrapChoice(choice);
+          }}
+          onCancel={() => {
+            void cancelSyncPrompt();
+          }}
+        />
+      )}
       <LaunchSplash ready={phase !== "loading"} reducedMotion={reducedMotion} />
       <Toast />
     </MotionConfig>

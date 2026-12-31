@@ -45,6 +45,12 @@ const DEFAULT_SYNC_STATUS: SyncStatusView = {
   needsWrapChoice: false,
 };
 
+export function makeSyncStatus(
+  overrides: Partial<SyncStatusView> = {},
+): SyncStatusView {
+  return { ...DEFAULT_SYNC_STATUS, ...overrides };
+}
+
 const DEFAULT_SYNC_FLOW: SyncFlowResult = {
   kind: "done",
   changed: false,

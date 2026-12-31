@@ -11,7 +11,7 @@ import { ApiError } from "../lib/api";
 import { PASSWORD_DEFAULTS, type ImportPreview } from "../lib/types";
 import { defaultPrefs, usePrefs } from "../store/usePrefs";
 import { useVault } from "../store/useVault";
-import { installApiMock, type ApiMock } from "../test/api.mock";
+import { installApiMock, makeSyncStatus, type ApiMock } from "../test/api.mock";
 import { SettingsPanel } from "./SettingsPanel";
 
 const ORIGINAL_HANDLE_RESTORED = useVault.getState().handleRestored;
@@ -46,6 +46,7 @@ function resetPrefs() {
 }
 
 function resetVault() {
+  useVault.getState().stopSyncTimers();
   useVault.setState({
     phase: "loading",
     capabilities: {
@@ -62,6 +63,10 @@ function resetVault() {
     query: "",
     entriesLoading: false,
     toast: null,
+    syncStatus: makeSyncStatus(),
+    syncRunning: false,
+    syncErrorCode: null,
+    syncPrompt: null,
     handleRestored: ORIGINAL_HANDLE_RESTORED,
     handleLocked: ORIGINAL_HANDLE_LOCKED,
     reloadEntries: ORIGINAL_RELOAD,
@@ -613,5 +618,39 @@ describe("SettingsPanel kapabilitas", () => {
     expect(screen.queryByTestId("bagian-autofill")).not.toBeInTheDocument();
     expect(screen.getByTestId("pilih-bahasa-en")).toBeInTheDocument();
     expect(mocks.autofillStatus).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("bagian-sinkronisasi")).not.toBeInTheDocument();
+  });
+
+  it("menampilkan bagian sinkronisasi saat kapabilitas sync dan menahan Escape untuk dialognya", async () => {
+    installApiMock();
+    const onClose = vi.fn();
+    useVault.setState({
+      phase: "unlocked",
+      capabilities: {
+        biometric: false,
+        autofill: false,
+        nativeLanguage: false,
+        sync: true,
+      },
+      syncStatus: makeSyncStatus(),
+    });
+    const user = userEvent.setup();
+
+    render(<SettingsPanel onClose={onClose} />);
+
+    expect(screen.getByTestId("bagian-sinkronisasi")).toBeInTheDocument();
+    await user.click(screen.getByTestId("tombol-aktifkan-sinkronisasi"));
+    expect(screen.getByTestId("dialog-kata-sandi-induk")).toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() =>
+      expect(
+        screen.queryByTestId("dialog-kata-sandi-induk"),
+      ).not.toBeInTheDocument(),
+    );
+    expect(onClose).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

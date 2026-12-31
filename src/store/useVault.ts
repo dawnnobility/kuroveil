@@ -1,20 +1,48 @@
 import { create } from "zustand";
-import { api, normalizeError, type Capabilities } from "../lib/api";
+import { api, ApiError, normalizeError, type Capabilities } from "../lib/api";
 import { getMessages } from "../lib/i18n";
 import { tagKey } from "../lib/tags";
 import type {
   EntryInput,
   EntryMeta,
+  ErrorCode,
   ImportResult,
   RestoreMode,
   RestoreOutcome,
   StatusView,
+  SyncFlowResult,
+  SyncStatusView,
   VaultSettings,
 } from "../lib/types";
 import { trimWhitespace } from "../lib/validation";
 import { usePrefs } from "./usePrefs";
 
 export type VaultPhase = "loading" | "firstRun" | "locked" | "unlocked";
+
+export type SyncPrompt =
+  | { kind: "password"; purpose: "join" }
+  | { kind: "wrapChoice"; localWrapHash: string; cloudWrapHash: string };
+
+export type SyncActionKind =
+  | "enable"
+  | "code"
+  | "rotate"
+  | "disable"
+  | "reconnect"
+  | "join"
+  | "now"
+  | "detach";
+
+export const SYNC_DEBOUNCE_MS = 2_000;
+
+const DEFAULT_SYNC_STATUS: SyncStatusView = {
+  active: false,
+  revision: null,
+  dirty: false,
+  lastSyncedAt: null,
+  pendingKey: false,
+  needsWrapChoice: false,
+};
 
 const DEFAULT_CAPABILITIES: Capabilities = {
   biometric: false,
@@ -51,6 +79,10 @@ export interface VaultState {
   toast: VaultToast | null;
   idleLockMs: number | null;
   lastActivityAt: number;
+  syncStatus: SyncStatusView;
+  syncRunning: boolean;
+  syncErrorCode: ErrorCode | null;
+  syncPrompt: SyncPrompt | null;
   bootstrap: () => Promise<void>;
   createVault: (password: string) => Promise<boolean>;
   unlock: (password: string) => Promise<boolean>;
@@ -85,12 +117,111 @@ export interface VaultState {
   clearToast: (id: number) => void;
   setBiometricUnlock: (enabled: boolean) => Promise<void>;
   refreshBiometricAvailability: () => Promise<void>;
+  refreshSyncStatus: () => Promise<void>;
+  syncNow: () => Promise<SyncFlowResult | null>;
+  syncEnable: (password: string) => Promise<SyncFlowResult | null>;
+  syncJoin: (code: string) => Promise<SyncFlowResult | null>;
+  syncRotate: (password: string) => Promise<SyncFlowResult | null>;
+  syncReconnect: (
+    code: string,
+    password: string,
+  ) => Promise<SyncFlowResult | null>;
+  syncDetachLocal: () => Promise<SyncFlowResult | null>;
+  syncDisable: (password: string) => Promise<SyncFlowResult | null>;
+  revealSyncCode: (password: string) => Promise<string>;
+  submitSyncPassword: (password: string) => Promise<SyncFlowResult | null>;
+  submitSyncWrapChoice: (
+    choice: "local" | "cloud",
+  ) => Promise<SyncFlowResult | null>;
+  cancelSyncPrompt: () => Promise<void>;
+  scheduleSync: () => void;
+  stopSyncTimers: () => void;
 }
 
 export const useVault = create<VaultState>((set, get) => {
   let nextToastId = 1;
   let entriesGeneration = 0;
   let biometricSaving = false;
+  let syncTimer: ReturnType<typeof setTimeout> | null = null;
+  let syncEpoch = 0;
+
+  function clearSyncTimer() {
+    if (syncTimer !== null) {
+      clearTimeout(syncTimer);
+      syncTimer = null;
+    }
+  }
+
+  function clearSyncState() {
+    return {
+      syncStatus: { ...DEFAULT_SYNC_STATUS },
+      syncRunning: false,
+      syncErrorCode: null,
+      syncPrompt: null,
+    };
+  }
+
+  async function runSyncAction(
+    _kind: SyncActionKind,
+    start: () => Promise<SyncFlowResult>,
+  ): Promise<SyncFlowResult | null> {
+    if (get().syncRunning) return null;
+    const epoch = syncEpoch;
+    set({ syncRunning: true, syncErrorCode: null });
+    try {
+      const result = await start();
+      if (epoch !== syncEpoch) return null;
+      if (result.kind === "done") {
+        set({
+          syncStatus: result.syncStatus,
+          syncPrompt: null,
+          syncErrorCode: null,
+        });
+        await get().refreshSyncStatus();
+        if (epoch !== syncEpoch) return result;
+        if (result.changed && get().phase === "unlocked") {
+          await get().reloadEntries({ silent: true });
+        }
+        return result;
+      }
+      if (result.kind === "needPassword") {
+        set({
+          syncStatus: result.syncStatus,
+          syncPrompt: { kind: "password", purpose: "join" },
+        });
+        return result;
+      }
+      set({
+        syncStatus: result.syncStatus,
+        syncPrompt: {
+          kind: "wrapChoice",
+          localWrapHash: result.localWrapHash,
+          cloudWrapHash: result.cloudWrapHash,
+        },
+      });
+      return result;
+    } catch (err) {
+      if (epoch !== syncEpoch) return null;
+      const normalized = normalizeError(err);
+      if (normalized.code === "SYNC_BUSY") {
+        return null;
+      }
+      if (normalized.code === "LOCKED") {
+        get().handleLocked();
+        return null;
+      }
+      set({
+        syncErrorCode:
+          normalized.code === "UNKNOWN" ? "INTERNAL" : normalized.code,
+        syncPrompt: null,
+      });
+      return null;
+    } finally {
+      if (epoch === syncEpoch) {
+        set({ syncRunning: false });
+      }
+    }
+  }
 
   function applySessionStatus(status: StatusView) {
     if (get().phase !== "unlocked") return;
@@ -174,6 +305,10 @@ export const useVault = create<VaultState>((set, get) => {
     toast: null,
     idleLockMs: null,
     lastActivityAt: 0,
+    syncStatus: { ...DEFAULT_SYNC_STATUS },
+    syncRunning: false,
+    syncErrorCode: null,
+    syncPrompt: null,
 
     bootstrap: async () => {
       try {
@@ -322,6 +457,8 @@ export const useVault = create<VaultState>((set, get) => {
 
     handleLocked: (biometricUnlock) => {
       entriesGeneration += 1;
+      clearSyncTimer();
+      syncEpoch += 1;
       set((state) => ({
         phase: "locked",
         error: null,
@@ -333,6 +470,7 @@ export const useVault = create<VaultState>((set, get) => {
         entriesLoading: false,
         idleLockMs: null,
         lastActivityAt: 0,
+        ...clearSyncState(),
         biometricUnlock:
           biometricUnlock === undefined ? state.biometricUnlock : biometricUnlock,
       }));
@@ -349,26 +487,52 @@ export const useVault = create<VaultState>((set, get) => {
       }
     },
 
-    saveEntry: (input) => writeAction(() => api.saveEntry(input)),
+    saveEntry: (input) =>
+      writeAction(async () => {
+        const result = await api.saveEntry(input);
+        get().scheduleSync();
+        return result;
+      }),
 
     setFavorite: (entryId, favorite) =>
-      writeAction(() => api.setFavorite(entryId, favorite)),
+      writeAction(async () => {
+        const result = await api.setFavorite(entryId, favorite);
+        get().scheduleSync();
+        return result;
+      }),
 
-    deleteEntry: (entryId) => writeAction(() => api.deleteEntry(entryId)),
+    deleteEntry: (entryId) =>
+      writeAction(async () => {
+        await api.deleteEntry(entryId);
+        get().scheduleSync();
+      }),
 
     saveSettings: (settings) =>
-      writeAction(() => api.saveSettings(settings)),
+      writeAction(async () => {
+        const result = await api.saveSettings(settings);
+        get().scheduleSync();
+        return result;
+      }),
 
     changeMasterPassword: (currentPassword, newPassword) =>
-      writeAction(() => api.changeMasterPassword(currentPassword, newPassword)),
+      writeAction(async () => {
+        await api.changeMasterPassword(currentPassword, newPassword);
+        get().scheduleSync();
+      }),
 
     importApply: (token, masterPassword) =>
-      writeAction(() => api.importApply(token, masterPassword)),
+      writeAction(async () => {
+        const result = await api.importApply(token, masterPassword);
+        if (result.imported > 0) get().scheduleSync();
+        return result;
+      }),
 
     restoreBackup: (backupJson, masterPassword, mode) =>
-      writeAction(() =>
-        api.restoreBackup(backupJson, masterPassword, mode),
-      ),
+      writeAction(async () => {
+        const result = await api.restoreBackup(backupJson, masterPassword, mode);
+        if (mode === "merge") get().scheduleSync();
+        return result;
+      }),
 
     handleRestored: (status) => {
       entriesGeneration += 1;
@@ -504,6 +668,105 @@ export const useVault = create<VaultState>((set, get) => {
         .catch(() => false);
       if (!get().capabilities.biometric) return;
       set({ biometricAvailable });
+    },
+
+    refreshSyncStatus: async () => {
+      const epoch = syncEpoch;
+      try {
+        const status = await api.syncStatus();
+        if (epoch !== syncEpoch) return;
+        set({ syncStatus: status });
+      } catch (err) {
+        if (epoch !== syncEpoch) return;
+        const normalized = normalizeError(err);
+        if (normalized.code === "LOCKED" && get().phase === "unlocked") {
+          get().handleLocked();
+        }
+      }
+    },
+
+    syncNow: async () => {
+      const state = get();
+      if (!state.syncStatus.active) return null;
+      if (state.syncPrompt !== null) return null;
+      if (state.syncRunning) return null;
+      return runSyncAction("now", () => api.syncNow());
+    },
+
+    syncEnable: (password) =>
+      runSyncAction("enable", () => api.syncEnable(password)),
+
+    syncJoin: (code) => runSyncAction("join", () => api.syncJoin(code)),
+
+    syncRotate: (password) =>
+      runSyncAction("rotate", () => api.syncRotate(password)),
+
+    syncReconnect: (code, password) =>
+      runSyncAction("reconnect", () => api.syncReconnect(code, password)),
+
+    syncDetachLocal: () =>
+      runSyncAction("detach", () => api.syncDetachLocal()),
+
+    syncDisable: (password) =>
+      runSyncAction("disable", () => api.syncDisable(password)),
+
+    revealSyncCode: async (password) => {
+      const code = await api.syncConnectCode(password);
+      await get().refreshSyncStatus();
+      if (get().phase !== "unlocked") {
+        throw new ApiError(
+          "LOCKED",
+          getMessages(usePrefs.getState().language).errors.LOCKED,
+        );
+      }
+      return code;
+    },
+
+    submitSyncPassword: async (password) => {
+      const prompt = get().syncPrompt;
+      if (prompt === null || prompt.kind !== "password") return null;
+      return runSyncAction("join", () => api.syncSubmitPassword(password));
+    },
+
+    submitSyncWrapChoice: async (choice) => {
+      const prompt = get().syncPrompt;
+      if (prompt === null || prompt.kind !== "wrapChoice") return null;
+      return runSyncAction("now", () => api.syncSubmitWrapChoice(choice));
+    },
+
+    cancelSyncPrompt: async () => {
+      const prompt = get().syncPrompt;
+      if (prompt === null) return;
+      try {
+        await api.syncCancel();
+      } catch {
+        // Pembatalan bersifat upaya terbaik; prompt tetap dibersihkan.
+      }
+      if (get().syncPrompt === prompt) {
+        set({ syncPrompt: null });
+      }
+    },
+
+    scheduleSync: () => {
+      const state = get();
+      if (!state.capabilities.sync) return;
+      if (state.phase !== "unlocked") return;
+      if (!state.syncStatus.active) return;
+      if (state.syncPrompt !== null) return;
+      if (syncTimer !== null) clearTimeout(syncTimer);
+      syncTimer = setTimeout(() => {
+        syncTimer = null;
+        const current = get();
+        if (!current.capabilities.sync) return;
+        if (current.phase !== "unlocked") return;
+        if (!current.syncStatus.active) return;
+        if (current.syncPrompt !== null) return;
+        void current.syncNow();
+      }, SYNC_DEBOUNCE_MS);
+    },
+
+    stopSyncTimers: () => {
+      clearSyncTimer();
     },
   };
 });

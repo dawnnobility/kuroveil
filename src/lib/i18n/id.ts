@@ -373,6 +373,12 @@ export const id = {
       "Brankas di cloud tidak bisa dibuka dengan kunci ini.",
     SYNC_CLOUD_MISMATCH: "Brankas di cloud berasal dari brankas lain.",
     SYNC_ACTIVE: "Matikan sinkronisasi sebelum mengganti isi brankas.",
+    INVALID_CREDENTIALS: "Kata sandi induk salah atau berkas rusak.",
+    LOCKED: "Brankas terkunci.",
+    ALREADY_EXISTS: "Brankas sudah ada.",
+    TOO_MANY_ATTEMPTS:
+      "Terlalu banyak percobaan. Coba lagi beberapa saat lagi.",
+    INTERNAL: "Terjadi kesalahan internal.",
     MASTER_PASSWORD_CONFLICT:
       "Kata sandi induk berubah di dua perangkat. Pilih yang dipertahankan.",
     totpSecretRequired: "Rahasia 2FA wajib diisi.",
@@ -493,6 +499,101 @@ export const id = {
       `${imported} entri diimpor, ${skippedDuplicates} duplikat dilewati.`,
     clipboardClearFailed:
       "Papan klip tidak bisa dibersihkan otomatis. Hapus salinan rahasia secara manual.",
+  },
+  sync: {
+    legend: "Sinkronisasi cloud",
+    inactiveIntro:
+      "Sinkronkan brankas lewat Cloudflare tanpa membuat akun. Cloud hanya menyimpan ciphertext terenkripsi; kata sandi induk tidak bisa dipulihkan dari cloud.",
+    enable: "Aktifkan sinkronisasi",
+    syncNow: "Sinkronkan sekarang",
+    status: {
+      waitingFirstUpload: "Aktif, menunggu unggahan pertama",
+      synced: "Tersinkron",
+      pendingChanges: "Ada perubahan menunggu",
+      pendingKey: "Kode baru belum aktif",
+      syncing: "Sedang menyinkronkan",
+    },
+    unauthorizedTitle: "Kode perlu diperbarui",
+    codeLegend: "Kode Penghubung",
+    codeHiddenLabel: "Kode Penghubung tersembunyi",
+    codeWarning:
+      "Simpan Kode Penghubung seperti rahasia. Siapa pun yang memegangnya bisa membaca ciphertext dan menghapus ruang cloud, tetapi tetap butuh kata sandi induk untuk membuka brankas.",
+    showCode: "Lihat kode",
+    copyCode: "Salin kode",
+    codeCopied: "Kode Penghubung disalin.",
+    codeCopyFailed:
+      "Gagal menyalin Kode Penghubung. Salin manual.",
+    advancedLegend: "Tindakan lanjutan",
+    rotate: "Ganti Kode Penghubung",
+    rotateDescription:
+      "Membuat Kode Penghubung baru. Perangkat lain perlu hubungkan ulang dengan kode baru.",
+    reconnect: "Hubungkan ulang…",
+    reconnectTitle: "Hubungkan ulang",
+    reconnectDescription:
+      "Ganti Kode Penghubung perangkat ini dengan kode terbaru dari brankas cloud yang sama.",
+    detach: "Lepas sinkronisasi lokal",
+    detachTitle: "Lepas sinkronisasi lokal?",
+    detachMessage:
+      "Entri tetap di perangkat ini dan tidak dihapus. Brankas di cloud dibiarkan; perangkat ini berhenti menyinkronkan.",
+    detachConfirm: "Lepas sinkronisasi lokal",
+    disable: "Matikan sinkronisasi",
+    disableTitle: "Matikan sinkronisasi?",
+    disableMessage:
+      "Brankas di cloud dihapus dan sinkronisasi berhenti di semua perangkat. Entri di perangkat ini tetap ada.",
+    disableConfirm: "Matikan sinkronisasi",
+    dialogs: {
+      enableTitle: "Aktifkan sinkronisasi",
+      enableDescription:
+        "Masukkan kata sandi induk untuk membungkus kunci sinkronisasi.",
+      enableConfirm: "Aktifkan",
+      codeTitle: "Tampilkan Kode Penghubung",
+      codeCopyTitle: "Salin Kode Penghubung",
+      codeDescription:
+        "Masukkan kata sandi induk untuk membuka Kode Penghubung.",
+      codeConfirm: "Lanjutkan",
+      rotateTitle: "Ganti Kode Penghubung",
+      rotateDescription:
+        "Masukkan kata sandi induk untuk membuat Kode Penghubung baru.",
+      rotateConfirm: "Ganti kode",
+      reconnectDescription:
+        "Masukkan kata sandi induk brankas cloud untuk menghubungkan ulang perangkat ini.",
+      reconnectConfirm: "Hubungkan ulang",
+      disableDescription:
+        "Masukkan kata sandi induk untuk menghapus brankas di cloud dan mematikan sinkronisasi.",
+      disableConfirm: "Matikan sinkronisasi",
+    },
+    join: {
+      link: "Punya Kode Penghubung?",
+      eyebrow: "Brankas bersama",
+      title: "Gabung dengan Kode Penghubung",
+      description:
+        "Tempel Kode Penghubung dari perangkat lain untuk membuka brankas yang sama di perangkat ini.",
+      codeLabel: "Kode Penghubung",
+      codePlaceholder: "KV1.…",
+      codeRequired: "Kode Penghubung wajib diisi.",
+      hint: "Kode hanya dipakai untuk mengambil brankas terenkripsi dari cloud.",
+      submit: "Gabung",
+      cloudPassword: "Kata sandi induk brankas cloud",
+      cloudPasswordDescription:
+        "Masukkan kata sandi induk brankas cloud untuk membuka brankas hasil gabungan.",
+      openVault: "Buka brankas",
+    },
+    wrapChoice: {
+      eyebrow: "Kata sandi induk",
+      title: "Pilih kata sandi induk",
+      description:
+        "Entri dari kedua perangkat sudah digabung. Pilihan ini menentukan kata sandi induk untuk membuka brankas mulai berikutnya.",
+      local: "Pakai kata sandi induk di perangkat ini",
+      cloud: "Gunakan kata sandi induk dari cloud",
+      localHash: "Sidik lokal",
+      cloudHash: "Sidik cloud",
+    },
+    prompt: {
+      eyebrow: "Verifikasi",
+      passwordLabel: "Kata sandi induk",
+      description: "Masukkan kata sandi induk untuk melanjutkan.",
+      confirm: "Lanjutkan",
+    },
   },
 };
 

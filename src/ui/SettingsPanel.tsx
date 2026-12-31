@@ -18,6 +18,7 @@ import { AppearanceSettings } from "./settings/AppearanceSettings";
 import { AutoLockSection } from "./settings/AutoLockSection";
 import { AutofillSection } from "./settings/AutofillSection";
 import { GeneratorDefaults } from "./settings/GeneratorDefaults";
+import { SyncSection } from "./settings/SyncSection";
 import { VaultActionsSettings } from "./settings/VaultActionsSettings";
 
 const SHEET_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
@@ -44,6 +45,7 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
   const [importPreview, setImportPreview] = useState<ImportPreview | null>(
     null,
   );
+  const [syncOverlay, setSyncOverlay] = useState(false);
   const mountedRef = useRef(true);
 
   const titleId = useId();
@@ -68,13 +70,13 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
 
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape" && dialog === null) {
+      if (event.key === "Escape" && dialog === null && !syncOverlay) {
         onClose();
       }
     }
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [dialog, onClose]);
+  }, [dialog, syncOverlay, onClose]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -193,6 +195,12 @@ export function SettingsPanel({ onClose }: SettingsPanelProps) {
                   />
                   {capabilities.autofill && (
                     <AutofillSection onSessionLocked={handleSessionLocked} />
+                  )}
+                  {capabilities.sync && (
+                    <SyncSection
+                      onOverlayChange={setSyncOverlay}
+                      onSessionLocked={handleSessionLocked}
+                    />
                   )}
                 </>
               )}
