@@ -6,8 +6,8 @@ use serde_json::json;
 use vault_core::PasswordOptions;
 use vault_core::VaultError;
 use vault_core::constants::{
-    BACKGROUND_GRACE_MS, BACKUP_MAX_BYTES, IDLE_LOCK_MS, IMPORT_MAX_BYTES, KDF_FLOOR_M_KIB,
-    KDF_FLOOR_T,
+    BACKGROUND_GRACE_MS, BACKUP_MAX_BYTES, CLIPBOARD_CLEAR_MS, IDLE_LOCK_MS, IMPORT_MAX_BYTES,
+    KDF_FLOOR_M_KIB, KDF_FLOOR_T,
 };
 use vault_core::crypto::KdfCost;
 use vault_core::envelope::Envelope;
@@ -505,6 +505,36 @@ fn salin_rahasia_baru_aktif_setelah_konfirmasi() {
     clock.advance(21_000);
     engine.housekeeping();
     assert!(engine.take_clipboard_clear_request());
+    engine.housekeeping();
+    assert!(!engine.take_clipboard_clear_request());
+}
+
+#[test]
+fn konfirmasi_salin_setelah_sesi_terkunci_meminta_pembersihan_tanpa_sewa() {
+    let clock = Arc::new(TestClock::new(1_000));
+    let mut engine = test_engine(clock.clone());
+    let mut throttle = UnlockThrottle::new();
+    let envelope_json = buat_dan_commit(&mut engine, &mut throttle);
+
+    // Sesi dikunci eksplisit di antara prepare dan confirm.
+    engine.prepare_copy_generated("rahasia-klip").unwrap();
+    engine.lock().unwrap();
+    assert!(!engine.take_clipboard_clear_request());
+    engine.confirm_clipboard_write();
+    assert!(engine.take_clipboard_clear_request());
+    assert!(!engine.take_clipboard_clear_request());
+
+    // Sesi terkunci sendiri karena diam di antara prepare dan confirm.
+    buka_dengan(&mut engine, &mut throttle, &envelope_json, MASTER);
+    engine.prepare_copy_generated("rahasia-klip").unwrap();
+    clock.advance(IDLE_LOCK_MS);
+    engine.confirm_clipboard_write();
+    assert!(engine.take_clipboard_clear_request());
+    assert!(!engine.take_clipboard_clear_request());
+
+    // Tidak ada sewa klip yang tercatat setelah konfirmasi saat terkunci.
+    buka_dengan(&mut engine, &mut throttle, &envelope_json, MASTER);
+    clock.advance(CLIPBOARD_CLEAR_MS + 1);
     engine.housekeeping();
     assert!(!engine.take_clipboard_clear_request());
 }

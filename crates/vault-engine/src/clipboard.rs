@@ -90,6 +90,11 @@ impl Engine {
     pub fn confirm_clipboard_write(&mut self) {
         self.enforce();
         let now = self.clock.now_ms();
-        self.session.note_clipboard_write(now);
+        if self.session.is_unlocked() {
+            self.session.note_clipboard_write(now);
+        }
+        if !self.session.is_unlocked() {
+            self.clipboard_clear_requested = true;
+        }
     }
 }
