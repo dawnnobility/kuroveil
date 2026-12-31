@@ -25,9 +25,9 @@ Yang sudah berjalan:
 
 ## Status fase web
 
-Versi web sudah berjalan lokal dengan UI yang sama seperti Android: inti Rust yang sama dikompilasi ke WASM lewat `vault-wasm`, aplikasi bisa dipasang sebagai PWA dan dibuka kembali saat offline, dan sinkronisasi opsional memakai Kode Penghubung lewat Worker Cloudflare. Tanpa sinkronisasi aktif, web tidak mengirim permintaan `/api/*`.
+Versi web live di https://kuroveil.dawnnobility.workers.dev dengan UI yang sama seperti Android: inti Rust yang sama dikompilasi ke WASM lewat `vault-wasm`, aplikasi bisa dipasang sebagai PWA dan dibuka kembali saat offline, dan sinkronisasi opsional memakai Kode Penghubung lewat Worker Cloudflare. Tanpa sinkronisasi aktif, web tidak mengirim permintaan `/api/*`.
 
-Pengujian lokal sudah selesai untuk tes unit, Worker, Playwright, dan audit PWA offline. Deploy ke Cloudflare dan verifikasi produksi menyusul; alamat rilis dicatat setelah verifikasi produksi.
+Verifikasi produksi selesai untuk header keamanan dan CSP, PWA dan ikon, offline setelah kunjungan pertama, alur lokal dan ekspor cadangan, serta sinkronisasi dua browser lewat Kode Penghubung. Laporan rilis dan laporan audit fase web hanya artefak lokal di mesin pengembang dan tidak ikut repo.
 
 Brankas dan cadangan web memakai skema 4. APK Android `v0.1.0` tidak diubah pada fase web dan belum bisa membuka brankas skema 4. Sinkronisasi Android–web menyusul di tahap terpisah, dan aplikasi iOS belum tersedia.
 
@@ -57,7 +57,7 @@ npm run build
 
 ## Menjalankan versi web
 
-Dari root repo, setelah `npm install`:
+Versi live ada di https://kuroveil.dawnnobility.workers.dev. Untuk pengembangan lokal, dari root repo setelah `npm install`:
 
 ```powershell
 npm run dev:web
@@ -80,7 +80,8 @@ Perintah pemeriksaan dan tes web:
 - `npm run test:e2e` membangun `dist-web/` lalu menjalankan Playwright untuk alur lokal (`e2e/web-local.spec.ts`) terhadap `preview:web`.
 - `npm run test:e2e:sync` membangun `dist-web/` lalu menjalankan Playwright untuk sinkronisasi dua browser (`e2e-sync/web-sync.spec.ts`) terhadap `wrangler dev`.
 - `npm run test:pwa` menjalankan Playwright untuk audit PWA, offline, header, dan keamanan penyimpanan (`e2e/web-pwa.spec.ts`) terhadap build di `wrangler dev`.
-- `npm run audit:web` mencetak laporan ukuran bundel `dist-web/` dan batas precache; jalankan setelah `npm run build:web`.
+- `npm run test:e2e:prod` menjalankan asap produksi (`e2e-prod/web-prod.spec.ts`) terhadap alamat live: header dan CSP, manifest dan ikon, PWA, alur lokal dan ekspor cadangan, sinkronisasi dua browser, serta offline setelah kunjungan pertama. Isi `KUROVEIL_E2E_BASE` lebih dulu, misalnya `$env:KUROVEIL_E2E_BASE = "https://kuroveil.dawnnobility.workers.dev"`; tanpa itu perintah berhenti dengan galat.
+- `npm run audit:web` mencetak tabel ukuran bundel dan total precache `dist-web/`, lalu gagal bila total melebihi 10 MiB, satu berkas melebihi 6 MiB, ada source map atau `eval(`, atau manifest tidak valid; jalankan setelah `npm run build:web`.
 - `npm run icons:web` membuat ulang ikon PWA dari ikon aplikasi.
 
 Tes Playwright membutuhkan Chromium Playwright; pasang sekali dengan `npx playwright install chromium`.
@@ -89,9 +90,11 @@ Tes Playwright membutuhkan Chromium Playwright; pasang sekali dengan `npx playwr
 
 ## PWA dan sinkronisasi web
 
+Bagian ini berlaku untuk versi live di https://kuroveil.dawnnobility.workers.dev.
+
 - **Memasang PWA.** Buka aplikasi di browser yang mendukung service worker, lalu pilih menu pasang aplikasi dari browser (biasanya "Pasang aplikasi" atau "Tambahkan ke layar utama"). Service worker hanya menyimpan kerangka aplikasi (HTML, JavaScript, CSS, font, ikon, dan WASM ber-hash); permintaan `/api/*` tidak pernah di-cache dan tidak dialihkan ke `index.html`.
 - **Penyimpanan browser.** Brankas tersimpan di IndexedDB `kuroveil-web` sebagai Envelope terenkripsi bersama `syncMeta` dan keadaan jeda; `localStorage` hanya berisi preferensi tampilan `kuroveil-prefs`. Data tersimpan di browser yang dipakai dan bisa hilang bila data situs atau penyimpanan browser dibersihkan. Simpan cadangan terenkripsi secara berkala dan jangan hanya bergantung pada satu browser.
-- **Sinkronisasi opsional.** Tanpa akun. Aktifkan sinkronisasi di Pengaturan setelah verifikasi kata sandi induk, lalu bagikan Kode Penghubung (`KV1.<roomId>.<kunci>`) ke browser baru lewat "Punya Kode Penghubung?" sebelum membuat brankas lokal. Kode bersifat rahasia: siapa pun yang memegangnya bisa membaca ciphertext dan menghapus ruang cloud, tetapi tetap butuh kata sandi induk untuk membuka brankas. Server Cloudflare hanya menyimpan Envelope terenkripsi dan tidak bisa memulihkan kata sandi induk maupun Kode Penghubung. Sinkronisasi hanya berjalan saat brankas terbuka; tidak ada sinkronisasi latar saat terkunci.
+- **Sinkronisasi opsional.** Tanpa akun. Aktifkan sinkronisasi di Pengaturan setelah verifikasi kata sandi induk, lalu bagikan Kode Penghubung (`KV1.<roomId>.<kunci>`) ke browser baru lewat "Punya Kode Penghubung?" di layar awal. Kode bersifat rahasia: siapa pun yang memegangnya bisa membaca ciphertext dan menghapus ruang cloud, tetapi tetap butuh kata sandi induk untuk membuka brankas. Server Cloudflare hanya menyimpan Envelope terenkripsi dan tidak bisa memulihkan kata sandi induk maupun Kode Penghubung. Sinkronisasi hanya berjalan saat brankas terbuka; tidak ada sinkronisasi latar saat terkunci.
 - **Satu tab aktif.** Brankas hanya bisa terbuka di satu tab pada browser yang sama. Tab kedua menampilkan pilihan untuk mengambil alih; tab lama langsung terkunci dan berhenti menyinkronkan. Browser tanpa Web Locks belum didukung.
 - **Khusus web.** Tidak ada sidik jari atau isi otomatis di web. Papan klip dibersihkan otomatis setelah 20 detik selama tab hidup, dengan batas izin browser; bila browser menolak akses papan klip atau tab ditutup, pembersihan tidak bisa dijamin dan UI memberi tahu pengguna.
 - **Skema dan kompatibilitas.** Brankas dan cadangan web memakai skema 4 (dengan Penanda Hapus dan data sinkronisasi), belum terbaca Android `v0.1.0`. Sinkronisasi Android menyusul di tahap terpisah.
@@ -196,7 +199,7 @@ Jalankan di emulator API 24 atau perangkat fisik:
 - Satu tab aktif per browser; browser tanpa Web Locks belum didukung.
 - Tidak ada sidik jari atau isi otomatis di web. Papan klip dibersihkan 20 detik selama tab hidup, dengan batas izin browser; bila browser menolak akses papan klip, pembersihan tidak bisa dijamin.
 - Iklan, analitik, dan CDN tidak dipakai; semua aset dan font disajikan dari origin sendiri, dan tanpa sinkronisasi aktif tidak ada permintaan `/api/*`.
-- Versi web belum tersedia di alamat publik; alamat rilis dicatat setelah verifikasi produksi.
+- Versi web live di https://kuroveil.dawnnobility.workers.dev; laporan rilis dan auditnya hanya disimpan lokal di mesin pengembang.
 
 ## Struktur repo
 
@@ -214,6 +217,7 @@ kuroveil/
 ├── scripts/               pemeriksa build web, laporan bundel, pembuat ikon
 ├── e2e/                   tes Playwright alur lokal dan audit PWA
 ├── e2e-sync/              tes Playwright sinkronisasi dua browser
+├── e2e-prod/              tes Playwright asap produksi
 ├── docs/                  panduan rak dokumen produk
 ├── stages/                kontrak tahap kerja
 ├── _shared/               stack dan konvensi proyek

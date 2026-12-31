@@ -3,7 +3,7 @@ import react from "@vitejs/plugin-react";
 
 export default defineConfig({
   test: {
-    exclude: ["e2e/**", "e2e-sync/**", ...configDefaults.exclude],
+    exclude: ["e2e/**", "e2e-sync/**", "e2e-prod/**", ...configDefaults.exclude],
     projects: [
       {
         plugins: [react()],

@@ -20,15 +20,19 @@ Isi `superpowers/` disimpan lokal dan tidak ikut repo.
 
 Aktif:
 
-- `superpowers/specs/2026-12-30-kuroveil-web-design.md` — design doc fase web, WASM, dan sinkronisasi Cloudflare (`approved`)
-- `superpowers/plans/2026-12-30-kuroveil-web-w1.md` — rencana W1: inti bersama dan web lokal (`approved`)
-- `superpowers/plans/2026-12-30-kuroveil-web-w2.md` — rencana W2: model sinkronisasi dan Cloudflare (`review`)
-- `superpowers/plans/2026-12-30-kuroveil-web-w3.md` — rencana W3: pengerasan, rilis, dan verifikasi produksi (`review`)
 - `superpowers/specs/2026-12-29-kuroveil-alur-harian-design.md` — design doc fase alur harian, isi brankas, dan cadangan (`approved`)
 - `superpowers/plans/2026-12-29-kuroveil-alur-harian.md` — rencana implementasi fase alur harian, isi brankas, dan cadangan (`approved`)
 
-Arsip:
+Sudah diimplementasikan:
 
+- `superpowers/specs/2026-12-30-kuroveil-web-design.md` — design doc fase web, WASM, dan sinkronisasi Cloudflare (`approved`, sudah diimplementasikan)
+- `superpowers/plans/2026-12-30-kuroveil-web-w1.md` — rencana W1: inti bersama dan web lokal (`approved`, sudah diimplementasikan)
+- `superpowers/plans/2026-12-30-kuroveil-web-w2.md` — rencana W2: model sinkronisasi dan Cloudflare (`approved`, sudah diimplementasikan)
+- `superpowers/plans/2026-12-30-kuroveil-web-w3.md` — rencana W3: pengerasan, rilis, dan verifikasi produksi (`approved`, sudah diimplementasikan)
 - `superpowers/specs/2026-12-29-kuroveil-enam-fitur-design.md` — design doc enam fitur brankas (`approved`, sudah diimplementasikan)
 - `superpowers/specs/2026-12-28-kuroveil-android-design.md` — design doc fase Android awal (`approved`, sudah diimplementasikan)
 - `superpowers/plans/2026-12-28-kuroveil-android.md` — rencana implementasi fase Android awal (`approved`, sudah diimplementasikan)
+
+Belum direncanakan:
+
+- W4: sinkronisasi Android–web. Rencananya belum dibuat; Android `v0.1.0` tidak diubah pada fase web.
