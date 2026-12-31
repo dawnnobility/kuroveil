@@ -485,6 +485,8 @@ impl Vault {
     }
 
     pub fn remove(&mut self, id: &str, now_ms: u64) -> Result<(), VaultError> {
+        // Jam sebelum epoch bisa menghasilkan 0, padahal tombstone 0 ditolak validasi.
+        let now_ms = now_ms.max(1);
         let index = self
             .entries
             .iter()
@@ -1582,6 +1584,21 @@ mod tests {
             json!([{"id": "a", "deletedAt": 1_500}])
         );
         assert_eq!(value_vault["sync"], json!(null));
+    }
+
+    #[test]
+    fn remove_dengan_waktu_nol_tetap_menghasilkan_brankas_valid() {
+        let mut vault = Vault::empty();
+        vault.entries.push(entry("a", "Bank", "budi", "rahasia", ""));
+        assert_eq!(vault.remove("a", 0), Ok(()));
+        assert_eq!(vault.validate(), Ok(()));
+        assert_eq!(
+            vault.tombstones,
+            vec![Tombstone {
+                id: "a".to_string(),
+                deleted_at: 1,
+            }]
+        );
     }
 
     #[test]
