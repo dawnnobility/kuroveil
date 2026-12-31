@@ -161,13 +161,28 @@ impl Engine {
         let meta = effective_meta(host.sync_meta.as_ref());
         let auth = auth_key(config.key.as_str(), &config.room_id).map_err(CommandError::from_sync)?;
         if meta.dirty || meta.revision.is_none() {
-            let envelope_json = self
-                .session
-                .current_envelope_json()
-                .map_err(CommandError::from_vault)?;
-            let request = put_request(&config.room_id, &auth, &envelope_json, meta.revision);
-            self.pending_sync = Some(SyncFlow::PushHttp { attempts: 1 });
-            Ok(SyncAction::Http(request))
+            let local_wrap_hash = {
+                let envelope = self.session.current_envelope().ok_or_else(locked)?;
+                wrap_hash_of(envelope)
+            };
+            let wrap_matches_base = meta.revision.is_none()
+                || meta.base_wrap_hash.as_deref() == Some(local_wrap_hash.as_str());
+            if wrap_matches_base {
+                let envelope_json = self
+                    .session
+                    .current_envelope_json()
+                    .map_err(CommandError::from_vault)?;
+                let request = put_request(&config.room_id, &auth, &envelope_json, meta.revision);
+                self.pending_sync = Some(SyncFlow::PushHttp { attempts: 1 });
+                Ok(SyncAction::Http(request))
+            } else {
+                // Pembungkus lokal berbeda dari base (mis. sisa konflik pilihan pembungkus
+                // yang dibatalkan atau dimuat ulang): tarik cloud dulu tanpa If-None-Match
+                // agar aturan merge/konflik yang sama yang memutuskan, bukan menimpa cloud.
+                let request = get_request(&config.room_id, &auth, None);
+                self.pending_sync = Some(SyncFlow::Pull);
+                Ok(SyncAction::Http(request))
+            }
         } else {
             let request = get_request(&config.room_id, &auth, meta.revision);
             self.pending_sync = Some(SyncFlow::Pull);

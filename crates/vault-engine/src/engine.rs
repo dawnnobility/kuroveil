@@ -101,10 +101,10 @@ impl Engine {
     }
 
     pub(crate) fn ensure_no_pending_write(&self) -> Result<(), CommandError> {
-        if self.pending_write.is_some() {
-            return Err(CommandError::internal());
-        }
-        if self.pending_sync.is_some() || self.pending_sync_write.is_some() {
+        if self.pending_write.is_some()
+            || self.pending_sync.is_some()
+            || self.pending_sync_write.is_some()
+        {
             return Err(CommandError::sync_busy());
         }
         Ok(())
