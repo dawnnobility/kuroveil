@@ -46,6 +46,10 @@ export default defineConfig({
     }),
   ],
   build: { outDir: "dist-web", emptyOutDir: true },
-  server: { port: 5174, strictPort: true },
+  server: {
+    port: 5174,
+    strictPort: true,
+    proxy: { "/api": "http://127.0.0.1:8787" },
+  },
   clearScreen: false,
 });

@@ -6,13 +6,16 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -p tsconfig.json --noEmit && vite build",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.worker.json --noEmit",
+    "typecheck:worker": "tsc -p tsconfig.worker.json --noEmit",
     "build:wasm": "wasm-pack build crates/vault-wasm --target web --out-dir ../../src/wasm/pkg --out-name vault_wasm --release",
     "build:web": "npm run build:wasm && vite build --config vite.web.config.ts",
     "preview:web": "vite preview --config vite.web.config.ts --port 4173 --strictPort",
-    "dev:web": "vite --config vite.web.config.ts",
+    "dev:api": "wrangler dev --port 8787 --ip 127.0.0.1",
+    "dev:web": "concurrently -k -n api,web \"npm run dev:api\" \"vite --config vite.web.config.ts\"",
     "icons:web": "node scripts/make-web-icons.mjs",
     "test": "vitest run",
+    "test:worker": "vitest run --config vitest.workers.config.ts",
     "test:e2e": "npm run build:web && playwright test",
     "tauri": "tauri"
   },
@@ -28,15 +31,18 @@
     "zustand": "^5.1.1"
   },
   "devDependencies": {
+    "@cloudflare/vitest-pool-workers": "^0.23.0",
+    "@cloudflare/workers-types": "^5.20261223.1",
     "@playwright/test": "^1.66.1",
     "@tailwindcss/vite": "^4.3.5",
     "@tauri-apps/cli": "^2.13.1",
-    "@testing-library/jest-dom": "^8.0.0",
+    "@testing-library/jest-dom": "^7.0.1",
     "@testing-library/react": "^16.3.3",
     "@testing-library/user-event": "^14.6.15",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.4.0",
+    "concurrently": "^10.1.0",
     "fake-indexeddb": "^6.2.9",
     "jsdom": "^31.3.0",
     "sharp": "^0.35.6",
@@ -44,7 +50,8 @@
     "typescript": "~5.9",
     "vite": "^8.4.6",
     "vite-plugin-pwa": "^2.0.0",
-    "vitest": "^5.1.2",
-    "wasm-pack": "^0.15.2"
+    "vitest": "^4.1.0",
+    "wasm-pack": "^0.15.2",
+    "wrangler": "^4.177.0"
   }
 }

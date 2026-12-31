@@ -1,0 +1,22 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "kuroveil-web",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-08-15",
+  "assets": {
+    "directory": "./dist-web",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  "durable_objects": {
+    "bindings": [{ "name": "VAULTS", "class_name": "VaultRoom" }]
+  },
+  "ratelimits": [
+    {
+      "name": "PEMBATAS",
+      "namespace_id": "1002",
+      "simple": { "limit": 120, "period": 60 }
+    }
+  ],
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["VaultRoom"] }]
+}
