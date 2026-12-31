@@ -443,9 +443,15 @@ test("sinkronisasi dua browser dan pembersihan ruang", async ({
   const sandiA = sandiEntriUnik("Sandi-A");
   const sandiB = sandiEntriUnik("Sandi-B");
 
-  const contextA = await konteksBaru(browser);
-  const contextB = await konteksBaru(browser);
+  let contextA: BrowserContext | null = null;
+  let contextB: BrowserContext | null = null;
+  let roomId: string | null = null;
+  let authKey: string | null = null;
+  let ruangTerhapus = false;
+
   try {
+    contextA = await konteksBaru(browser);
+    contextB = await konteksBaru(browser);
     const pageA = await contextA.newPage();
     const pageB = await contextB.newPage();
     const apiA = pantauApi(contextA);
@@ -461,9 +467,13 @@ test("sinkronisasi dua browser dan pembersihan ruang", async ({
     });
     const kode = await aktifkanSinkronisasi(pageA, master);
     const cocok = CODE_PATTERN.exec(kode);
+    if (cocok !== null) {
+      roomId = cocok[1];
+      authKey = kunciAuth(cocok[2], roomId);
+    }
     expect(cocok, "format Kode Penghubung").not.toBeNull();
-    const roomId = (cocok as RegExpExecArray)[1];
-    const keyCode = (cocok as RegExpExecArray)[2];
+    const idRuang = roomId as string;
+    const kunciAuthRuang = authKey as string;
 
     await pageB.goto("/");
     await gabungBrankas(pageB, kode, master);
@@ -480,9 +490,8 @@ test("sinkronisasi dua browser dan pembersihan ruang", async ({
     await expect(kartuBerjudul(pageA, judulB)).toHaveCount(1, SLOW);
     await expect(kartu(pageA)).toHaveCount(2, SLOW);
 
-    const authKey = kunciAuth(keyCode, roomId);
-    const sebelum = await request.get(`/api/v1/vault/${roomId}`, {
-      headers: { Authorization: `Bearer ${authKey}` },
+    const sebelum = await request.get(`/api/v1/vault/${idRuang}`, {
+      headers: { Authorization: `Bearer ${kunciAuthRuang}` },
     });
     expect(sebelum.status()).toBe(200);
     await sebelum.dispose();
@@ -503,11 +512,12 @@ test("sinkronisasi dua browser dan pembersihan ruang", async ({
     await expect(kartuBerjudul(pageA, judulB)).toHaveCount(1, FAST);
     await expect(kartu(pageA)).toHaveCount(2, FAST);
 
-    const sesudah = await request.get(`/api/v1/vault/${roomId}`, {
-      headers: { Authorization: `Bearer ${authKey}` },
+    const sesudah = await request.get(`/api/v1/vault/${idRuang}`, {
+      headers: { Authorization: `Bearer ${kunciAuthRuang}` },
     });
     expect(sesudah.status()).toBe(401);
     expect(sesudah.headers()["cache-control"]).toBe("no-store");
+    ruangTerhapus = true;
 
     const semuaPermintaan = [...apiA.requests, ...apiB.requests];
     const semuaRespons = [...apiA.responses, ...apiB.responses];
@@ -534,9 +544,30 @@ test("sinkronisasi dua browser dan pembersihan ruang", async ({
     }
   } finally {
     await Promise.all([
-      contextA.close().catch(() => undefined),
-      contextB.close().catch(() => undefined),
+      contextA?.close().catch(() => undefined),
+      contextB?.close().catch(() => undefined),
     ]);
+    if (roomId !== null && authKey !== null && !ruangTerhapus) {
+      try {
+        const sebelumHapus = await request.get(`/api/v1/vault/${roomId}`, {
+          headers: { Authorization: `Bearer ${authKey}` },
+        });
+        const statusHapus = sebelumHapus.status();
+        // Cloudflare bisa mengirim ETag lemah (W/"N"); server hanya menerima "N".
+        const etag = (sebelumHapus.headers()["etag"] ?? "").replace(/^W\//, "");
+        await sebelumHapus.dispose();
+        if (statusHapus === 200 && /^"\d+"$/.test(etag)) {
+          await request.delete(`/api/v1/vault/${roomId}`, {
+            headers: {
+              Authorization: `Bearer ${authKey}`,
+              "If-Match": etag,
+            },
+          });
+        }
+      } catch {
+        // Pembersihan upaya terbaik tidak boleh menutupi galat tes.
+      }
+    }
   }
 });
 

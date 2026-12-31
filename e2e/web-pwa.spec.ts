@@ -277,9 +277,10 @@ test("WASM berjalan tanpa pelanggaran CSP", async ({ page }) => {
 
 test("tidak ada plaintext atau origin eksternal saat sinkronisasi belum aktif", async ({
   page,
+  context,
 }) => {
   const permintaan: string[] = [];
-  page.on("request", (req) => permintaan.push(req.url()));
+  context.on("request", (req) => permintaan.push(req.url()));
 
   const suffix = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
   const judul = `Rahasia ${suffix}`;

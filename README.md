@@ -63,6 +63,8 @@ Versi live ada di https://kuroveil.dawnnobility.workers.dev. Untuk pengembangan 
 npm run dev:web
 ```
 
+Pada klon baru, jalankan `npm run build:wasm` (atau `npm run build:web`) sekali sebelum `npm run dev:web`, karena `npm run dev:web` tidak membangun WASM dan `src/wasm/pkg/` tidak ikut repo.
+
 `npm run dev:web` menjalankan Worker lokal di `127.0.0.1:8787` dan Vite web di `http://localhost:5174` dengan `/api` diproksi ke `127.0.0.1:8787`, jadi sinkronisasi bisa diuji secara lokal.
 
 ```powershell
@@ -81,7 +83,7 @@ Perintah pemeriksaan dan tes web:
 - `npm run test:e2e:sync` membangun `dist-web/` lalu menjalankan Playwright untuk sinkronisasi dua browser (`e2e-sync/web-sync.spec.ts`) terhadap `wrangler dev`.
 - `npm run test:pwa` menjalankan Playwright untuk audit PWA, offline, header, dan keamanan penyimpanan (`e2e/web-pwa.spec.ts`) terhadap build di `wrangler dev`.
 - `npm run test:e2e:prod` menjalankan asap produksi (`e2e-prod/web-prod.spec.ts`) terhadap alamat live: header dan CSP, manifest dan ikon, PWA, alur lokal dan ekspor cadangan, sinkronisasi dua browser, serta offline setelah kunjungan pertama. Isi `KUROVEIL_E2E_BASE` lebih dulu, misalnya `$env:KUROVEIL_E2E_BASE = "https://kuroveil.dawnnobility.workers.dev"`; tanpa itu perintah berhenti dengan galat.
-- `npm run audit:web` mencetak tabel ukuran bundel dan total precache `dist-web/`, lalu gagal bila total melebihi 10 MiB, satu berkas melebihi 6 MiB, ada source map atau `eval(`, atau manifest tidak valid; jalankan setelah `npm run build:web`.
+- `npm run audit:web` mencetak tabel ukuran bundel dan total precache `dist-web/`, lalu gagal bila total melebihi 10 MiB, satu berkas melebihi 6 MiB, ada source map, `eval(`, atau `new Function(`, atau manifest tidak valid; jalankan setelah `npm run build:web`.
 - `npm run icons:web` membuat ulang ikon PWA dari ikon aplikasi.
 
 Tes Playwright membutuhkan Chromium Playwright; pasang sekali dengan `npx playwright install chromium`.
