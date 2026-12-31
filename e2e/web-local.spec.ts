@@ -448,7 +448,18 @@ test.describe.serial("web lokal", () => {
       .getByRole("button", { name: "Ambil alih di tab ini" })
       .click();
 
-    await expect(first.getByTestId("layar-kunci")).toBeVisible(SLOW);
+    const superseded = first.getByTestId("layar-tab-terblokir");
+    await expect(superseded).toBeVisible(SLOW);
+    await expect(superseded).toHaveAttribute("data-state", "superseded");
+    await expect(
+      superseded.getByRole("heading", {
+        name: "Tab ini diambil alih tab lain",
+      }),
+    ).toBeVisible();
+    await expect(
+      superseded.getByRole("button", { name: "Muat ulang halaman" }),
+    ).toBeVisible();
+    await expect(first.getByTestId("layar-kunci")).toHaveCount(0);
     await expect(first.getByTestId("layar-brankas")).toHaveCount(0);
     await expect(second.getByTestId("layar-kunci")).toBeVisible(SLOW);
     await unlockWith(second, NEW_MASTER, 4);
