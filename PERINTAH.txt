@@ -1,0 +1,94 @@
+DAFTAR PERINTAH KUROVEIL
+========================
+
+Semua perintah dijalankan dari root repo, kecuali disebut lain.
+
+
+1. INSTALL DAN PEMULIHAN SETELAH BERSIH-BERSIH
+----------------------------------------------
+npm install                         # pasang dependensi Node dan wasm-pack
+rustup target add wasm32-unknown-unknown
+rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
+npm run build:wasm                  # bangun WASM ke src/wasm/pkg; wajib sekali di klon baru sebelum dev:web
+npx playwright install chromium     # sekali, untuk tes Playwright
+npx wrangler login                  # sekali, untuk deploy dan dev Cloudflare
+
+
+2. FRONTEND DAN APLIKASI TAURI
+------------------------------
+npm run dev                         # jalankan Vite frontend
+npx tauri dev                       # jalankan shell Tauri di desktop
+npm run build                       # build frontend ke dist/ untuk shell Tauri
+npm run typecheck                   # periksa TypeScript aplikasi dan Worker
+npm run typecheck:worker            # periksa TypeScript Worker saja
+
+
+3. WEB LOKAL DAN PRODUKSI
+-------------------------
+npm run dev:web                     # Worker lokal 127.0.0.1:8787 + Vite http://localhost:5174
+npm run dev:api                     # Worker lokal saja
+npm run build:web                   # build WASM + dist-web/ + pemeriksaan keamanan
+npm run preview:web                 # sajikan dist-web/ di port 4173
+npm run deploy:web                  # build ulang + deploy Worker kuroveil ke Cloudflare
+npm run icons:web                   # buat ulang ikon PWA dari ikon aplikasi
+npx wrangler dev                    # jalankan Worker lokal untuk uji sinkronisasi
+
+
+4. TES
+------
+cargo test --workspace              # tes Rust (di Windows butuh env MSVC, lihat bagian 6)
+npm test                            # tes UI dan Web Worker dengan Vitest
+npm run typecheck                   # TypeScript aplikasi dan Worker
+npm run test:worker                 # tes integrasi Worker dan Durable Object
+npm run test:e2e                    # Playwright alur lokal web
+npm run test:e2e:sync               # Playwright sinkronisasi dua browser
+npm run test:pwa                    # audit PWA, offline, header, dan penyimpanan
+npm run test:e2e:prod               # asap produksi ke alamat live
+npm run audit:web                   # cek ukuran bundel; jalankan setelah build:web
+python -I _tools/links.py           # cek tautan dan input dokumen
+
+Asap produksi:
+
+$env:KUROVEIL_E2E_BASE = "https://kuroveil.dawnnobility.workers.dev"; npm run test:e2e:prod
+
+
+5. APK ANDROID
+--------------
+npx tauri android build --debug --apk                # debug, APK universal
+npx tauri android build --apk --split-per-abi        # rilis split per arsitektur
+npx tauri android build --apk                        # rilis APK universal
+
+Lokasi hasil:
+
+- Debug universal: src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
+- Rilis arm64: src-tauri/gen/android/app/build/outputs/apk/arm64/release/app-arm64-release.apk
+- Rilis arm: src-tauri/gen/android/app/build/outputs/apk/arm/release/app-arm-release.apk
+- Rilis x86: src-tauri/gen/android/app/build/outputs/apk/x86/release/app-x86-release.apk
+- Rilis x86_64: src-tauri/gen/android/app/build/outputs/apk/x86_64/release/app-x86_64-release.apk
+- Rilis universal: src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk
+
+Pasang APK ke perangkat atau emulator:
+
+adb install -r src-tauri/gen/android/app/build/outputs/apk/arm64/release/app-arm64-release.apk
+# ganti arm64 dengan arm, x86, atau x86_64 sesuai arsitektur perangkat
+
+Build rilis membaca src-tauri/gen/android/keystore.properties. Kalau file itu
+tidak ada, build rilis berhenti dengan pesan galat. File keystore dan sandinya
+tidak boleh di-commit.
+
+
+6. CATATAN BUILD ANDROID DI WINDOWS
+-----------------------------------
+Jalankan dari cmd yang sudah memuat vcvars64.bat, lalu set env sebelum build:
+
+call "<path>\VC\Auxiliary\Build\vcvars64.bat"
+set JAVA_HOME=<path JDK 17>
+set ANDROID_HOME=<path Android SDK>
+set NDK_HOME=<path Android NDK>
+set RC=<path NDK>\toolchains\llvm\prebuilt\windows-x86_64\bin\llvm-rc.exe
+set INCLUDE=<header MSVC dan Windows SDK>
+set LIB=<lib MSVC dan Windows SDK>
+set PATH=%JAVA_HOME%\bin;%ANDROID_HOME%\platform-tools;%PATH%
+
+Sesudah build Android, cek git diff src-tauri/Cargo.toml. Kalau Tauri CLI
+menambah baris "features = []" sementara, kembalikan file itu sebelum commit.
