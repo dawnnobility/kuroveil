@@ -391,6 +391,18 @@ impl Session {
         Ok(())
     }
 
+    pub fn current_envelope(&self) -> Option<&Envelope> {
+        self.envelope.as_ref()
+    }
+
+    pub fn current_vault(&self) -> Option<&Vault> {
+        self.vault.as_ref()
+    }
+
+    pub fn current_dek(&self) -> Option<&Key> {
+        self.dek.as_ref()
+    }
+
     pub fn current_envelope_json(&self) -> Result<String, VaultError> {
         if !self.is_unlocked() {
             return Err(VaultError::Locked);
@@ -552,8 +564,18 @@ impl Session {
         envelope: Envelope,
         now_ms: u64,
     ) -> Result<bool, VaultError> {
+        self.commit_merged_with(vault, envelope, now_ms)
+    }
+
+    /// Mengganti isi dan envelope aktif tanpa mengubah DEK; pembungkus kunci boleh berbeda.
+    pub fn commit_merged_with(
+        &mut self,
+        merged: Vault,
+        envelope: Envelope,
+        now_ms: u64,
+    ) -> Result<bool, VaultError> {
         self.require_unlocked(now_ms)?;
-        self.vault = Some(vault);
+        self.vault = Some(merged);
         self.envelope = Some(envelope);
         let clipboard_lease_was_active = self.clear_grants_and_clipboard_lease();
         self.touch_activity(now_ms);

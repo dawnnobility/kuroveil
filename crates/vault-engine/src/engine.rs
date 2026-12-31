@@ -13,6 +13,7 @@ use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use crate::clock::Clock;
 use crate::error::CommandError;
+use crate::sync_flow::{PendingSyncWrite, SyncFlow};
 use crate::types::{KdfChoice, Prepared, PreparedWrite};
 
 #[derive(Zeroize, ZeroizeOnDrop)]
@@ -51,7 +52,7 @@ pub(crate) enum PendingCommit {
 }
 
 impl PendingCommit {
-    fn tx_id(&self) -> u64 {
+    pub(crate) fn tx_id(&self) -> u64 {
         match self {
             Self::Create { tx_id, .. }
             | Self::Staged { tx_id, .. }
@@ -66,6 +67,8 @@ pub struct Engine {
     pub(crate) session: Session,
     pub(crate) pending_import: Option<PendingImport>,
     pub(crate) pending_write: Option<PendingCommit>,
+    pub(crate) pending_sync_write: Option<PendingSyncWrite>,
+    pub(crate) pending_sync: Option<SyncFlow>,
     pub(crate) clipboard_clear_requested: bool,
     pub(crate) kdf: KdfChoice,
     pub(crate) kdf_cost: Option<KdfCost>,
@@ -80,6 +83,8 @@ impl Engine {
             session: Session::new(),
             pending_import: None,
             pending_write: None,
+            pending_sync_write: None,
+            pending_sync: None,
             clipboard_clear_requested: false,
             kdf,
             kdf_cost: None,
@@ -98,6 +103,9 @@ impl Engine {
     pub(crate) fn ensure_no_pending_write(&self) -> Result<(), CommandError> {
         if self.pending_write.is_some() {
             return Err(CommandError::internal());
+        }
+        if self.pending_sync.is_some() || self.pending_sync_write.is_some() {
+            return Err(CommandError::sync_busy());
         }
         Ok(())
     }
@@ -170,6 +178,7 @@ impl Engine {
         let now = self.clock.now_ms();
         if let Some(outcome) = self.session.enforce_lock(now) {
             self.clear_pending_import();
+            self.clear_pending_sync();
             if outcome.clipboard_lease_was_active {
                 self.clipboard_clear_requested = true;
             }

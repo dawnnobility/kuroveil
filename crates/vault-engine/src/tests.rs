@@ -1,5 +1,6 @@
-use std::sync::Arc;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 
 use secrecy::ExposeSecret;
 use serde_json::json;
@@ -13,15 +14,20 @@ use vault_core::crypto::KdfCost;
 use vault_core::envelope::Envelope;
 use vault_core::key::RandomSource;
 use vault_core::model::{
-    CardFields, Entry, EntryFilter, EntryInput, EntryKind, EntrySort, SecretField, Tombstone,
-    TotpChange, TotpInput, Vault, VaultSettings,
+    CardFields, Entry, EntryFilter, EntryInput, EntryKind, EntrySort, SecretField, SyncConfig,
+    Tombstone, TotpChange, TotpInput, Vault, VaultSettings,
+};
+use vault_core::sync::{
+    ConnectCode, auth_hash, auth_key, format_connect_code, wrap_hash,
 };
 use vault_core::throttle::UnlockThrottle;
+use zeroize::Zeroizing;
 
 use crate::{
     BackupCheck, Clock, CommandError, CoreStatus, Engine, EnvelopeCandidate, HostState,
     ImportPreview, ImportResult, KdfChoice, Prepared, PreparedWrite, RestoreMode, RestoreOutcome,
-    parse_backup_envelope, parse_otpauth, sanitize_backup_name,
+    SYNC_MAX_ATTEMPTS, SyncAction, SyncHttpMethod, SyncHttpRequest, SyncMeta, SyncReply, SyncStatus,
+    WrapChoice, parse_backup_envelope, parse_otpauth, sanitize_backup_name,
 };
 
 const MASTER: &str = "KataSandiInduk!1";
@@ -111,6 +117,7 @@ fn buat_dan_commit(engine: &mut Engine, throttle: &mut UnlockThrottle) -> String
                 has_vault: false,
                 candidates: &[],
                 throttle,
+                sync_meta: None,
             },
         )
         .unwrap();
@@ -181,7 +188,7 @@ fn create_simpan_lalu_buka_dan_kunci() {
     let clock = Arc::new(TestClock::new(1_000));
     let mut engine = test_engine(clock.clone());
     let mut throttle = UnlockThrottle::new();
-    let mut host = HostState { has_vault: false, candidates: &[], throttle: &mut throttle };
+    let mut host = HostState { has_vault: false, candidates: &[], throttle: &mut throttle, sync_meta: None };
     let prepared = engine.create_vault("KataSandiInduk!1", &mut host).unwrap();
     let Prepared::Write(write) = prepared else { panic!("harus Write") };
     assert_eq!(write.result, CoreStatus { has_vault: true, unlocked: false });
@@ -193,7 +200,7 @@ fn create_simpan_lalu_buka_dan_kunci() {
 
     let env = Envelope::from_json(&envelope_json).unwrap();
     let candidates = [EnvelopeCandidate { envelope: env, from_backup: false }];
-    let mut host = HostState { has_vault: true, candidates: &candidates, throttle: &mut throttle };
+    let mut host = HostState { has_vault: true, candidates: &candidates, throttle: &mut throttle, sync_meta: None };
     let outcome = engine.unlock("KataSandiInduk!1", &mut host).unwrap();
     assert!(!outcome.restored_from_backup);
     assert!(outcome.restore_envelope_json.is_none());
@@ -222,7 +229,7 @@ fn export_dek_base64_dan_vault_id_mengikuti_status_sesi() {
 fn create_dibatalkan_tidak_membuka_sesi() {
     let mut engine = test_engine(Arc::new(TestClock::new(1_000)));
     let mut throttle = UnlockThrottle::new();
-    let mut host = HostState { has_vault: false, candidates: &[], throttle: &mut throttle };
+    let mut host = HostState { has_vault: false, candidates: &[], throttle: &mut throttle, sync_meta: None };
     let Prepared::Write(write) = engine.create_vault("KataSandiInduk!1", &mut host).unwrap() else {
         panic!("harus Write");
     };
@@ -235,7 +242,7 @@ fn unlock_dari_kandidat_cadangan_mengembalikan_envelope_pemulihan() {
     let clock = Arc::new(TestClock::new(1_000));
     let mut engine = test_engine(clock.clone());
     let mut throttle = UnlockThrottle::new();
-    let mut host = HostState { has_vault: false, candidates: &[], throttle: &mut throttle };
+    let mut host = HostState { has_vault: false, candidates: &[], throttle: &mut throttle, sync_meta: None };
     let Prepared::Write(write) = engine.create_vault("KataSandiInduk!1", &mut host).unwrap() else {
         panic!("harus Write");
     };
@@ -245,7 +252,7 @@ fn unlock_dari_kandidat_cadangan_mengembalikan_envelope_pemulihan() {
 
     let env = Envelope::from_json(&envelope_json).unwrap();
     let candidates = [EnvelopeCandidate { envelope: env, from_backup: true }];
-    let mut host = HostState { has_vault: true, candidates: &candidates, throttle: &mut throttle };
+    let mut host = HostState { has_vault: true, candidates: &candidates, throttle: &mut throttle, sync_meta: None };
     let outcome = engine.unlock("KataSandiInduk!1", &mut host).unwrap();
     assert!(outcome.restored_from_backup);
     assert_eq!(outcome.restore_envelope_json, Some(envelope_json));
@@ -256,7 +263,7 @@ fn commit_dengan_tx_id_salah_ditolak_tanpa_mengubah_sesi() {
     let clock = Arc::new(TestClock::new(1_000));
     let mut engine = test_engine(clock);
     let mut throttle = UnlockThrottle::new();
-    let mut host = HostState { has_vault: false, candidates: &[], throttle: &mut throttle };
+    let mut host = HostState { has_vault: false, candidates: &[], throttle: &mut throttle, sync_meta: None };
     let Prepared::Write(write) = engine.create_vault("KataSandiInduk!1", &mut host).unwrap() else {
         panic!("harus Write");
     };
@@ -275,7 +282,7 @@ fn lock_dan_background_mengaktifkan_permintaan_bersihkan_klip_hanya_saat_sewa_ak
     let envelope_json = buat_dan_commit(&mut engine, &mut throttle);
     let env = Envelope::from_json(&envelope_json).unwrap();
     let candidates = [EnvelopeCandidate { envelope: env, from_backup: false }];
-    let mut host = HostState { has_vault: true, candidates: &candidates, throttle: &mut throttle };
+    let mut host = HostState { has_vault: true, candidates: &candidates, throttle: &mut throttle, sync_meta: None };
     engine.unlock(MASTER, &mut host).unwrap();
     engine.lock().unwrap();
     assert!(!engine.take_clipboard_clear_request());
@@ -310,12 +317,12 @@ fn unlock_menolak_kandidat_kosong_dan_mencatat_kegagalan_throttle() {
     let mut throttle = UnlockThrottle::new();
     let empty: [EnvelopeCandidate; 0] = [];
     {
-        let mut host = HostState { has_vault: false, candidates: &empty, throttle: &mut throttle };
+        let mut host = HostState { has_vault: false, candidates: &empty, throttle: &mut throttle, sync_meta: None };
         let error = engine.unlock(MASTER, &mut host).unwrap_err();
         assert_eq!(error.code, "NOT_FOUND");
     }
     {
-        let mut host = HostState { has_vault: true, candidates: &empty, throttle: &mut throttle };
+        let mut host = HostState { has_vault: true, candidates: &empty, throttle: &mut throttle, sync_meta: None };
         let error = engine.unlock(MASTER, &mut host).unwrap_err();
         assert_eq!(error.code, "INVALID_CREDENTIALS");
     }
@@ -325,11 +332,11 @@ fn unlock_menolak_kandidat_kosong_dan_mencatat_kegagalan_throttle() {
     let env = Envelope::from_json(&envelope_json).unwrap();
     let candidates = [EnvelopeCandidate { envelope: env, from_backup: false }];
     for _ in 0..3 {
-        let mut host = HostState { has_vault: true, candidates: &candidates, throttle: &mut throttle };
+        let mut host = HostState { has_vault: true, candidates: &candidates, throttle: &mut throttle, sync_meta: None };
         let error = engine.unlock("KataSandiSalah!1", &mut host).unwrap_err();
         assert_eq!(error.code, "INVALID_CREDENTIALS");
     }
-    let mut host = HostState { has_vault: true, candidates: &candidates, throttle: &mut throttle };
+    let mut host = HostState { has_vault: true, candidates: &candidates, throttle: &mut throttle, sync_meta: None };
     let error = engine.unlock(MASTER, &mut host).unwrap_err();
     assert_eq!(error.code, "TOO_MANY_ATTEMPTS");
     assert_eq!(error.retry_after_seconds, Some(2));
@@ -341,7 +348,7 @@ fn pending_write_menolak_penulisan_lain_dan_abort_salah_tidak_menghapusnya() {
     let clock = Arc::new(TestClock::new(1_000));
     let mut engine = test_engine(clock);
     let mut throttle = UnlockThrottle::new();
-    let mut host = HostState { has_vault: false, candidates: &[], throttle: &mut throttle };
+    let mut host = HostState { has_vault: false, candidates: &[], throttle: &mut throttle, sync_meta: None };
     let Prepared::Write(first) = engine.create_vault(MASTER, &mut host).unwrap() else {
         panic!("harus Write");
     };
@@ -412,7 +419,7 @@ fn simpan_entri_baru_menjadi_write_dan_terlihat_setelah_commit() {
     // Envelope yang diserahkan ke host berisi entri baru setelah dibuka ulang.
     engine.lock().unwrap();
     let candidates = [EnvelopeCandidate { envelope: saved_envelope, from_backup: false }];
-    let mut host = HostState { has_vault: true, candidates: &candidates, throttle: &mut throttle };
+    let mut host = HostState { has_vault: true, candidates: &candidates, throttle: &mut throttle, sync_meta: None };
     engine.unlock(MASTER, &mut host).unwrap();
     assert_eq!(
         engine
@@ -904,6 +911,7 @@ fn verifikasi_kata_sandi_induk_memberi_izin_dan_throttle_milik_host() {
             has_vault: true,
             candidates: &candidates,
             throttle: &mut throttle,
+            sync_meta: None,
         };
         let error = engine
             .verify_master_password(&id, "KataSandiSalah!1", &mut host)
@@ -916,6 +924,7 @@ fn verifikasi_kata_sandi_induk_memberi_izin_dan_throttle_milik_host() {
             has_vault: true,
             candidates: &candidates,
             throttle: &mut throttle,
+            sync_meta: None,
         };
         let error = engine.verify_master_password(&id, MASTER, &mut host).unwrap_err();
         assert_eq!(error.code, "TOO_MANY_ATTEMPTS");
@@ -932,6 +941,7 @@ fn verifikasi_kata_sandi_induk_memberi_izin_dan_throttle_milik_host() {
             has_vault: true,
             candidates: &candidates,
             throttle: &mut throttle,
+            sync_meta: None,
         };
         engine.verify_master_password(&id, MASTER, &mut host).unwrap();
     }
@@ -945,6 +955,7 @@ fn verifikasi_kata_sandi_induk_memberi_izin_dan_throttle_milik_host() {
         has_vault: true,
         candidates: &candidates,
         throttle: &mut throttle,
+        sync_meta: None,
     };
     assert_eq!(
         engine
@@ -1008,6 +1019,7 @@ fn buat_dengan(engine: &mut Engine, throttle: &mut UnlockThrottle, master: &str)
                 has_vault: false,
                 candidates: &[],
                 throttle,
+                sync_meta: None,
             },
         )
         .unwrap();
@@ -1030,6 +1042,7 @@ fn host(throttle: &mut UnlockThrottle) -> HostState<'_> {
         has_vault: true,
         candidates: &[],
         throttle,
+        sync_meta: None,
     }
 }
 
@@ -1125,6 +1138,7 @@ fn buka_dengan(
         has_vault: true,
         candidates: &candidates,
         throttle,
+        sync_meta: None,
     };
     engine.unlock(master, &mut host).unwrap();
 }
@@ -1183,6 +1197,7 @@ fn source_backup(master_password: &str, entries: &[(&str, &str, &str)]) -> Strin
         has_vault: true,
         candidates: &[],
         throttle: &mut throttle,
+        sync_meta: None,
     };
     engine.export_backup(master_password, &mut host).unwrap()
 }
@@ -2325,6 +2340,7 @@ fn ganti_kata_sandi_mengembalikan_write_dan_reset_jeda_setelah_commit() {
             has_vault: true,
             candidates: &candidates,
             throttle: &mut throttle,
+            sync_meta: None,
         };
         assert_eq!(
             engine.unlock(MASTER, &mut host).unwrap_err().code,
@@ -2336,6 +2352,7 @@ fn ganti_kata_sandi_mengembalikan_write_dan_reset_jeda_setelah_commit() {
             has_vault: true,
             candidates: &candidates,
             throttle: &mut throttle,
+            sync_meta: None,
         };
         engine.unlock(NEW_MASTER, &mut host).unwrap();
     }
@@ -2419,4 +2436,1862 @@ fn perintah_cadangan_impor_dan_ganti_sandi_menolak_pending_write() {
         .unwrap(),
     );
     engine.abort_write(write.tx_id);
+}
+
+const KUNCI_LAIN: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
+const SANDI_AWAN: &str = "KataSandiAwan!7";
+
+fn failed_attempts(throttle: &UnlockThrottle) -> u64 {
+    serde_json::to_value(throttle).unwrap()["failedAttempts"]
+        .as_u64()
+        .unwrap()
+}
+
+fn wrap_hash_of_envelope(envelope: &Envelope) -> String {
+    wrap_hash(&envelope.kdf, &envelope.key_wrap)
+}
+
+fn http_error(status: u16, body: &str) -> SyncReply {
+    SyncReply::Http {
+        status,
+        body: Some(body.to_string()),
+    }
+}
+
+fn json_body(value: serde_json::Value) -> Option<String> {
+    Some(value.to_string())
+}
+
+struct FakeCloud {
+    envelope: Option<String>,
+    revision: u64,
+    auth_hash: Option<String>,
+    offline: bool,
+    force_status: Option<u16>,
+    always_conflict: bool,
+    conflict_envelopes: Vec<String>,
+    conflict_index: usize,
+    puts: usize,
+    gets: usize,
+    requests: Vec<SyncHttpRequest>,
+}
+
+impl FakeCloud {
+    fn new() -> Self {
+        Self {
+            envelope: None,
+            revision: 0,
+            auth_hash: None,
+            offline: false,
+            force_status: None,
+            always_conflict: false,
+            conflict_envelopes: Vec::new(),
+            conflict_index: 0,
+            puts: 0,
+            gets: 0,
+            requests: Vec::new(),
+        }
+    }
+
+    fn conflict(&self) -> SyncReply {
+        SyncReply::Http {
+            status: 409,
+            body: json_body(json!({
+                "revision": self.revision,
+                "updatedAt": 1,
+                "envelope": self.envelope.clone().unwrap_or_default(),
+            })),
+        }
+    }
+
+    fn unauthorized() -> SyncReply {
+        http_error(401, r#"{"error":"UNAUTHORIZED"}"#)
+    }
+
+    fn respond(&mut self, request: &SyncHttpRequest) -> SyncReply {
+        self.requests.push(request.clone());
+        if self.offline {
+            return SyncReply::Http {
+                status: 0,
+                body: None,
+            };
+        }
+        let Some(token) = request
+            .headers
+            .get("Authorization")
+            .and_then(|value| value.strip_prefix("Bearer "))
+        else {
+            return Self::unauthorized();
+        };
+        let token_hash = auth_hash(token);
+        match request.method {
+            SyncHttpMethod::Get => {
+                self.gets += 1;
+                let Some(stored_hash) = self.auth_hash.as_deref() else {
+                    return Self::unauthorized();
+                };
+                if stored_hash != token_hash || self.envelope.is_none() {
+                    return Self::unauthorized();
+                }
+                if let Some(if_none_match) = request.headers.get("If-None-Match") {
+                    if *if_none_match == format!("\"{}\"", self.revision) {
+                        return SyncReply::Http {
+                            status: 304,
+                            body: None,
+                        };
+                    }
+                }
+                SyncReply::Http {
+                    status: 200,
+                    body: json_body(json!({
+                        "revision": self.revision,
+                        "updatedAt": 1,
+                        "envelope": self.envelope.clone().unwrap(),
+                    })),
+                }
+            }
+            SyncHttpMethod::Put => {
+                self.puts += 1;
+                let Some(body) = request.body.clone() else {
+                    return http_error(400, r#"{"error":"BAD_REQUEST"}"#);
+                };
+                if let Some(status) = self.force_status {
+                    return http_error(status, r#"{"error":"TEST"}"#);
+                }
+                if let Some(if_none_match) = request.headers.get("If-None-Match") {
+                    if if_none_match != "*" || request.headers.contains_key("If-Match") {
+                        return http_error(400, r#"{"error":"BAD_REQUEST"}"#);
+                    }
+                    if self.envelope.is_none() {
+                        self.envelope = Some(body);
+                        self.revision = 1;
+                        self.auth_hash = Some(token_hash);
+                        return SyncReply::Http {
+                            status: 201,
+                            body: json_body(json!({ "revision": 1 })),
+                        };
+                    }
+                    if self.auth_hash.as_deref() != Some(token_hash.as_str()) {
+                        return Self::unauthorized();
+                    }
+                    return self.conflict();
+                }
+                let Some(if_match) = request.headers.get("If-Match") else {
+                    return http_error(400, r#"{"error":"BAD_REQUEST"}"#);
+                };
+                if self.auth_hash.as_deref() != Some(token_hash.as_str())
+                    || self.envelope.is_none()
+                {
+                    return Self::unauthorized();
+                }
+                if self.always_conflict {
+                    self.revision += 1;
+                    if !self.conflict_envelopes.is_empty() {
+                        let index = self.conflict_index % self.conflict_envelopes.len();
+                        self.conflict_index += 1;
+                        self.envelope = Some(self.conflict_envelopes[index].clone());
+                    }
+                    return self.conflict();
+                }
+                let expected: Option<u64> = if_match
+                    .trim()
+                    .trim_matches('"')
+                    .parse::<u64>()
+                    .ok();
+                if expected != Some(self.revision) {
+                    return self.conflict();
+                }
+                self.envelope = Some(body);
+                self.revision += 1;
+                SyncReply::Http {
+                    status: 200,
+                    body: json_body(json!({ "revision": self.revision })),
+                }
+            }
+            _ => http_error(405, r#"{"error":"METHOD_NOT_ALLOWED"}"#),
+        }
+    }
+}
+
+fn drive(
+    engine: &mut Engine,
+    cloud: &mut FakeCloud,
+    host: &mut HostState<'_>,
+    mut action: SyncAction,
+    stored: &mut Option<String>,
+    choices: &mut VecDeque<WrapChoice>,
+) -> Result<SyncAction, CommandError> {
+    loop {
+        match action {
+            SyncAction::Http(request) => {
+                let reply = cloud.respond(&request);
+                action = engine.sync_resume(reply, host)?;
+            }
+            SyncAction::Write {
+                tx_id,
+                envelope_json,
+                sync_meta,
+            } => {
+                *stored = Some(envelope_json);
+                host.has_vault = true;
+                host.sync_meta = sync_meta;
+                let next = engine
+                    .commit_any_write(tx_id, host)?
+                    .expect("tulis sinkron harus mengembalikan langkah");
+                action = next;
+            }
+            SyncAction::AskWrapChoice { .. } => {
+                if let Some(choice) = choices.pop_front() {
+                    action = engine.sync_resume(SyncReply::WrapChoice(choice), host)?;
+                } else {
+                    return Ok(action);
+                }
+            }
+            SyncAction::AskPassword => return Ok(action),
+            SyncAction::Done { .. } => return Ok(action),
+        }
+    }
+}
+
+fn simpan_ke(
+    engine: &mut Engine,
+    throttle: &mut UnlockThrottle,
+    title: &str,
+    stored: &mut Option<String>,
+) -> String {
+    let write = write_dari(
+        engine
+            .save_entry(input_login(title, "budi", "sandi-rahasia"))
+            .unwrap(),
+    );
+    let id = write.result.id.clone();
+    *stored = Some(write.envelope_json.clone());
+    engine.commit_write(write.tx_id, throttle).unwrap();
+    id
+}
+
+fn tambah_lokal(
+    engine: &mut Engine,
+    throttle: &mut UnlockThrottle,
+    stored: &mut String,
+    title: &str,
+) {
+    let write = write_dari(
+        engine
+            .save_entry(input_login(title, "lokal", "sandi-lokal"))
+            .unwrap(),
+    );
+    *stored = write.envelope_json.clone();
+    engine.commit_write(write.tx_id, throttle).unwrap();
+}
+
+fn samakan_sandi_lokal(
+    engine: &mut Engine,
+    throttle: &mut UnlockThrottle,
+    stored: &mut String,
+    current: &str,
+    new: &str,
+) {
+    let write = write_dari(ganti_sandi(engine, throttle, current, new).unwrap());
+    *stored = write.envelope_json.clone();
+    engine.commit_write(write.tx_id, throttle).unwrap();
+}
+
+fn segel_dengan_entri(
+    template_json: &str,
+    master: &str,
+    titles: &[&str],
+    now: u64,
+    rng: &mut TestRng,
+) -> String {
+    let template = Envelope::from_json(template_json).unwrap();
+    let (mut vault, dek) = template.unlock(master).unwrap();
+    for title in titles {
+        vault
+            .upsert(input_login(title, "awan", "sandi-awan"), now, rng)
+            .unwrap();
+    }
+    template
+        .seal_payload(&dek, &vault, rng)
+        .unwrap()
+        .to_json()
+        .unwrap()
+}
+
+fn segel_dengan_sandi_baru(
+    template_json: &str,
+    old_master: &str,
+    new_master: &str,
+    titles: &[&str],
+    now: u64,
+    rng: &mut TestRng,
+) -> (String, Envelope) {
+    let template = Envelope::from_json(template_json).unwrap();
+    let (mut vault, dek) = template.unlock(old_master).unwrap();
+    for title in titles {
+        vault
+            .upsert(input_login(title, "awan", "sandi-awan"), now, rng)
+            .unwrap();
+    }
+    let wrapped = template
+        .rewrap_with_password(&dek, new_master, cost_kecil(), rng)
+        .unwrap();
+    let sealed = wrapped.seal_payload(&dek, &vault, rng).unwrap();
+    let json = sealed.to_json().unwrap();
+    (json, sealed)
+}
+
+fn rusakkan_tag(json: &str) -> String {
+    let mut envelope = Envelope::from_json(json).unwrap();
+    let mut chars: Vec<char> = envelope.payload.ciphertext.chars().collect();
+    let middle = chars.len() / 2;
+    chars[middle] = if chars[middle] == 'A' { 'B' } else { 'A' };
+    envelope.payload.ciphertext = chars.into_iter().collect();
+    envelope.to_json().unwrap()
+}
+
+struct Rig {
+    engine: Engine,
+    clock: Arc<TestClock>,
+    cloud: FakeCloud,
+    stored: String,
+    meta: SyncMeta,
+    code: ConnectCode,
+}
+
+fn sync_aktif() -> Rig {
+    let clock = Arc::new(TestClock::new(10_000));
+    let mut engine = test_engine(clock.clone());
+    let mut throttle = UnlockThrottle::new();
+    let mut stored = Some(buat_dan_commit(&mut engine, &mut throttle));
+    simpan_ke(&mut engine, &mut throttle, "awal", &mut stored);
+    let mut cloud = FakeCloud::new();
+    let mut host = self::host(&mut throttle);
+    let action = engine.sync_enable(MASTER, &mut host).unwrap();
+    let SyncAction::Write { envelope_json, .. } = &action else {
+        panic!("harus Write");
+    };
+    let envelope = Envelope::from_json(envelope_json).unwrap();
+    let (vault, _) = envelope.unlock(MASTER).unwrap();
+    let config = vault.sync.clone().expect("config sync harus ada");
+    let code = ConnectCode {
+        room_id: config.room_id.clone(),
+        key: config.key.clone(),
+    };
+    let mut choices = VecDeque::new();
+    let done = drive(
+        &mut engine,
+        &mut cloud,
+        &mut host,
+        action,
+        &mut stored,
+        &mut choices,
+    )
+    .unwrap();
+    assert_eq!(done, SyncAction::Done { changed: true });
+    let meta = host.sync_meta.clone().unwrap();
+    assert_eq!(meta.revision, Some(1));
+    assert!(!meta.dirty);
+    drop(host);
+    Rig {
+        engine,
+        clock,
+        cloud,
+        stored: stored.unwrap(),
+        meta,
+        code,
+    }
+}
+
+#[test]
+fn aktifkan_sinkronisasi_menulis_config_lalu_push_pertama_201() {
+    let clock = Arc::new(TestClock::new(10_000));
+    let mut engine = test_engine(clock.clone());
+    let mut throttle = UnlockThrottle::new();
+    let mut stored = Some(buat_dan_commit(&mut engine, &mut throttle));
+    simpan_ke(&mut engine, &mut throttle, "awal", &mut stored);
+    let mut cloud = FakeCloud::new();
+    let mut host = self::host(&mut throttle);
+    clock.advance(500);
+    let now = clock.now_ms();
+
+    let action = engine.sync_enable(MASTER, &mut host).unwrap();
+    let SyncAction::Write {
+        envelope_json,
+        sync_meta,
+        ..
+    } = &action
+    else {
+        panic!("enable harus menghasilkan Write");
+    };
+    assert_eq!(
+        sync_meta,
+        &Some(SyncMeta {
+            revision: None,
+            dirty: true,
+            last_synced_at: None,
+            base_wrap_hash: None,
+        })
+    );
+    let envelope = Envelope::from_json(envelope_json).unwrap();
+    let (vault, _) = envelope.unlock(MASTER).unwrap();
+    assert_eq!(vault.entries.len(), 1);
+    let config = vault.sync.clone().expect("sync harus tersimpan di payload");
+    assert_eq!(config.room_id.len(), 32);
+    assert!(
+        config
+            .room_id
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    );
+    assert_eq!(config.key.len(), 43);
+    assert!(!config.key.contains('='));
+    assert!(config.pending_key.is_none());
+    assert!(!envelope_json.contains(MASTER));
+    assert!(!envelope_json.contains("sandi-rahasia"));
+    assert!(!envelope_json.contains(config.key.as_str()));
+
+    let mut choices = VecDeque::new();
+    let done = drive(
+        &mut engine,
+        &mut cloud,
+        &mut host,
+        action,
+        &mut stored,
+        &mut choices,
+    )
+    .unwrap();
+    assert_eq!(done, SyncAction::Done { changed: true });
+    assert_eq!(cloud.puts, 1);
+    assert_eq!(cloud.gets, 0);
+    assert_eq!(cloud.revision, 1);
+    assert_eq!(cloud.envelope.as_deref(), stored.as_deref());
+
+    let request = &cloud.requests[0];
+    assert_eq!(request.method, SyncHttpMethod::Put);
+    assert_eq!(request.path, format!("/api/v1/vault/{}", config.room_id));
+    assert_eq!(
+        request.headers.get("If-None-Match").map(String::as_str),
+        Some("*")
+    );
+    assert_eq!(
+        request.headers.get("Content-Type").map(String::as_str),
+        Some("application/json")
+    );
+    let bearer = auth_key(config.key.as_str(), &config.room_id).unwrap();
+    let expected_authorization = format!("Bearer {}", bearer.as_str());
+    assert_eq!(
+        request.headers.get("Authorization").map(String::as_str),
+        Some(expected_authorization.as_str())
+    );
+    assert_eq!(request.body.as_deref(), stored.as_deref());
+    let printed = format!("{request:?}");
+    assert!(!printed.contains(bearer.as_str()));
+    assert!(printed.contains("<disamarkan>"));
+    for secret in [MASTER, "sandi-rahasia", config.key.as_str()] {
+        assert!(!request.body.as_deref().unwrap().contains(secret));
+        assert!(!printed.contains(secret));
+    }
+
+    let expected_hash = wrap_hash_of_envelope(&envelope);
+    let final_meta = SyncMeta {
+        revision: Some(1),
+        dirty: false,
+        last_synced_at: Some(now),
+        base_wrap_hash: Some(expected_hash),
+    };
+    assert_eq!(host.sync_meta.as_ref(), Some(&final_meta));
+    let status = engine.sync_status(&host);
+    assert_eq!(
+        status,
+        SyncStatus {
+            active: true,
+            revision: Some(1),
+            dirty: false,
+            last_synced_at: Some(now),
+            pending_key: false,
+            needs_wrap_choice: false,
+        }
+    );
+    let status_json = serde_json::to_value(&status).unwrap();
+    assert_eq!(status_json["lastSyncedAt"], now);
+    assert_eq!(status_json["needsWrapChoice"], false);
+
+    let code = engine.sync_connect_code(MASTER, &mut host).unwrap();
+    let expected_code = format_connect_code(&ConnectCode {
+        room_id: config.room_id.clone(),
+        key: config.key.clone(),
+    });
+    assert_eq!(code, expected_code.as_str());
+    assert_eq!(failed_attempts(host.throttle), 0);
+    assert_eq!(code.matches('.').count(), 2);
+    assert!(!code.contains(MASTER));
+
+    let error = engine.sync_connect_code(WRONG_MASTER, &mut host).unwrap_err();
+    assert_eq!(error.code, "INVALID_CREDENTIALS");
+    assert_eq!(failed_attempts(host.throttle), 1);
+    engine.sync_connect_code(MASTER, &mut host).unwrap();
+    assert_eq!(failed_attempts(host.throttle), 0);
+    let error = engine.sync_connect_code(WRONG_MASTER, &mut host).unwrap_err();
+    assert_eq!(error.code, "INVALID_CREDENTIALS");
+    assert_eq!(failed_attempts(host.throttle), 1);
+}
+
+#[test]
+fn aktifkan_saat_jaringan_gagal_mempertahankan_room_dan_kunci_untuk_diulang() {
+    let clock = Arc::new(TestClock::new(10_000));
+    let mut engine = test_engine(clock.clone());
+    let mut throttle = UnlockThrottle::new();
+    let mut stored = Some(buat_dan_commit(&mut engine, &mut throttle));
+    simpan_ke(&mut engine, &mut throttle, "awal", &mut stored);
+    let mut cloud = FakeCloud::new();
+    cloud.offline = true;
+    let mut host = self::host(&mut throttle);
+
+    let action = engine.sync_enable(MASTER, &mut host).unwrap();
+    let configured = {
+        let SyncAction::Write { envelope_json, .. } = &action else {
+            panic!("harus Write");
+        };
+        Envelope::from_json(envelope_json).unwrap().unlock(MASTER).unwrap()
+    };
+    let config = configured.0.sync.clone().unwrap();
+
+    let mut choices = VecDeque::new();
+    let error = drive(
+        &mut engine,
+        &mut cloud,
+        &mut host,
+        action,
+        &mut stored,
+        &mut choices,
+    )
+    .unwrap_err();
+    assert_eq!(error.code, "SYNC_OFFLINE");
+    assert!(cloud.envelope.is_none());
+    assert_eq!(cloud.revision, 0);
+    assert_eq!(cloud.requests.len(), 1);
+    assert_eq!(
+        cloud.requests[0]
+            .headers
+            .get("If-None-Match")
+            .map(String::as_str),
+        Some("*")
+    );
+    assert_eq!(
+        cloud.requests[0].path,
+        format!("/api/v1/vault/{}", config.room_id)
+    );
+    assert_eq!(
+        host.sync_meta,
+        Some(SyncMeta {
+            revision: None,
+            dirty: true,
+            last_synced_at: None,
+            base_wrap_hash: None,
+        })
+    );
+    assert!(engine.sync_status(&host).active);
+    assert!(engine.sync_status(&host).dirty);
+    let persisted_json = stored.clone().unwrap();
+    let persisted = Envelope::from_json(&persisted_json).unwrap();
+    let (persisted_vault, _) = persisted.unlock(MASTER).unwrap();
+    let persisted_config = persisted_vault.sync.clone().unwrap();
+    assert_eq!(persisted_config.room_id, config.room_id);
+    assert_eq!(persisted_config.key.as_str(), config.key.as_str());
+    let persisted_meta = host.sync_meta.clone();
+    drop(host);
+
+    let mut engine2 = test_engine(clock.clone());
+    let mut throttle2 = UnlockThrottle::new();
+    let candidates = [EnvelopeCandidate {
+        envelope: persisted,
+        from_backup: false,
+    }];
+    let mut host2 = HostState {
+        has_vault: true,
+        candidates: &candidates,
+        throttle: &mut throttle2,
+        sync_meta: persisted_meta,
+    };
+    engine2.unlock(MASTER, &mut host2).unwrap();
+    let retry = engine2.sync_start(&mut host2).unwrap();
+    let SyncAction::Http(request) = &retry else {
+        panic!("harus Http");
+    };
+    assert_eq!(request.method, SyncHttpMethod::Put);
+    assert_eq!(request.path, format!("/api/v1/vault/{}", config.room_id));
+    assert_eq!(
+        request.headers.get("If-None-Match").map(String::as_str),
+        Some("*")
+    );
+    assert_eq!(request.body.as_deref(), Some(persisted_json.as_str()));
+    let retried_auth = auth_key(config.key.as_str(), &config.room_id).unwrap();
+    let expected_authorization = format!("Bearer {}", retried_auth.as_str());
+    assert_eq!(
+        request.headers.get("Authorization").map(String::as_str),
+        Some(expected_authorization.as_str())
+    );
+
+    cloud.offline = false;
+    let mut stored2 = Some(persisted_json.clone());
+    let done = drive(
+        &mut engine2,
+        &mut cloud,
+        &mut host2,
+        retry,
+        &mut stored2,
+        &mut choices,
+    )
+    .unwrap();
+    assert_eq!(done, SyncAction::Done { changed: true });
+    assert_eq!(cloud.revision, 1);
+    assert_eq!(cloud.envelope, stored2);
+    assert_eq!(host2.sync_meta.as_ref().unwrap().revision, Some(1));
+    assert!(!host2.sync_meta.as_ref().unwrap().dirty);
+    let final_env = Envelope::from_json(stored2.as_ref().unwrap()).unwrap();
+    let (final_vault, _) = final_env.unlock(MASTER).unwrap();
+    let final_config = final_vault.sync.clone().unwrap();
+    assert_eq!(final_config.room_id, config.room_id);
+    assert_eq!(final_config.key.as_str(), config.key.as_str());
+}
+
+#[test]
+fn sync_bersih_tanpa_perubahan_cloud_selesai_tanpa_push() {
+    let Rig {
+        mut engine,
+        clock,
+        mut cloud,
+        stored,
+        meta,
+        code,
+    } = sync_aktif();
+    let mut throttle = UnlockThrottle::new();
+    let mut host = self::host(&mut throttle);
+    host.sync_meta = Some(meta.clone());
+    let stored_before = stored;
+
+    let action = engine.sync_start(&mut host).unwrap();
+    let SyncAction::Http(request) = &action else {
+        panic!("harus Http");
+    };
+    assert_eq!(request.method, SyncHttpMethod::Get);
+    assert_eq!(request.path, format!("/api/v1/vault/{}", code.room_id));
+    assert_eq!(
+        request.headers.get("If-None-Match").map(String::as_str),
+        Some("\"1\"")
+    );
+    assert!(request.body.is_none());
+    assert!(!request.headers.contains_key("Content-Type"));
+
+    clock.advance(100);
+    let mut stored_after = Some(stored_before.clone());
+    let mut choices = VecDeque::new();
+    let done = drive(
+        &mut engine,
+        &mut cloud,
+        &mut host,
+        action,
+        &mut stored_after,
+        &mut choices,
+    )
+    .unwrap();
+    assert_eq!(done, SyncAction::Done { changed: false });
+    assert_eq!(cloud.gets, 1);
+    assert_eq!(cloud.puts, 1);
+    assert_eq!(stored_after.as_deref(), Some(stored_before.as_str()));
+    assert_eq!(host.sync_meta.as_ref(), Some(&meta));
+    assert_eq!(judul(&mut engine), vec!["awal".to_string()]);
+}
+
+#[test]
+fn push_409_menggabung_entri_cloud_dan_lokal_lalu_push_ulang() {
+    let Rig {
+        mut engine,
+        clock,
+        mut cloud,
+        mut stored,
+        meta,
+        code,
+    } = sync_aktif();
+    let mut throttle = UnlockThrottle::new();
+    let base_json = stored.clone();
+    tambah_lokal(&mut engine, &mut throttle, &mut stored, "a");
+    let mut rng = TestRng::with_seed(11);
+    let cloud_json = segel_dengan_entri(&base_json, MASTER, &["b"], clock.now_ms(), &mut rng);
+    cloud.envelope = Some(cloud_json);
+    cloud.revision = 2;
+
+    let mut host = self::host(&mut throttle);
+    host.sync_meta = Some(SyncMeta {
+        revision: Some(1),
+        dirty: true,
+        last_synced_at: meta.last_synced_at,
+        base_wrap_hash: meta.base_wrap_hash.clone(),
+    });
+    let action = engine.sync_start(&mut host).unwrap();
+    let SyncAction::Http(request) = &action else {
+        panic!("harus Http");
+    };
+    assert_eq!(request.method, SyncHttpMethod::Put);
+    assert_eq!(
+        request.headers.get("If-Match").map(String::as_str),
+        Some("\"1\"")
+    );
+    assert_eq!(request.body.as_deref(), Some(stored.as_str()));
+
+    clock.advance(2_000);
+    let now = clock.now_ms();
+    let mut stored_now = Some(stored.clone());
+    let mut choices = VecDeque::new();
+    let done = drive(
+        &mut engine,
+        &mut cloud,
+        &mut host,
+        action,
+        &mut stored_now,
+        &mut choices,
+    )
+    .unwrap();
+    assert_eq!(done, SyncAction::Done { changed: true });
+    stored = stored_now.unwrap();
+    assert_eq!(cloud.puts, 3);
+    assert_eq!(cloud.revision, 3);
+    assert_eq!(cloud.envelope.as_deref(), Some(stored.as_str()));
+    assert_eq!(judul(&mut engine), vec!["a", "awal", "b"]);
+    let final_meta = host.sync_meta.clone().unwrap();
+    let expected_hash = wrap_hash_of_envelope(&Envelope::from_json(&stored).unwrap());
+    assert_eq!(final_meta.revision, Some(3));
+    assert!(!final_meta.dirty);
+    assert_eq!(final_meta.last_synced_at, Some(now));
+    assert_eq!(final_meta.base_wrap_hash.as_deref(), Some(expected_hash.as_str()));
+
+    let last_put = cloud
+        .requests
+        .iter()
+        .rev()
+        .find(|req| req.method == SyncHttpMethod::Put)
+        .unwrap();
+    assert_eq!(last_put.path, format!("/api/v1/vault/{}", code.room_id));
+    assert_eq!(
+        last_put.headers.get("If-Match").map(String::as_str),
+        Some("\"2\"")
+    );
+    let merged = Envelope::from_json(&stored).unwrap();
+    let (vault, _) = merged.unlock(MASTER).unwrap();
+    let mut titles: Vec<String> = vault.entries.iter().map(|entry| entry.title.clone()).collect();
+    titles.sort();
+    assert_eq!(titles, vec!["a", "awal", "b"]);
+}
+
+#[test]
+fn cloud_beda_vault_id_atau_tag_rusak_tidak_pernah_ditimpa() {
+    // Vault id asing.
+    let Rig {
+        mut engine,
+        clock: _,
+        mut cloud,
+        mut stored,
+        meta,
+        code,
+    } = sync_aktif();
+    let mut throttle = UnlockThrottle::new();
+    tambah_lokal(&mut engine, &mut throttle, &mut stored, "a");
+    let before_stored = stored.clone();
+    let mut rng = TestRng::with_seed(21);
+    let mut bad = Envelope::from_json(&segel_dengan_entri(
+        &before_stored,
+        MASTER,
+        &["b"],
+        20_000,
+        &mut rng,
+    ))
+    .unwrap();
+    bad.vault_id = "f".repeat(32);
+    let bad_json = bad.to_json().unwrap();
+    cloud.envelope = Some(bad_json.clone());
+    cloud.revision = 2;
+    let mut host = self::host(&mut throttle);
+    host.sync_meta = Some(SyncMeta {
+        revision: Some(1),
+        dirty: true,
+        last_synced_at: meta.last_synced_at,
+        base_wrap_hash: meta.base_wrap_hash.clone(),
+    });
+    let action = engine.sync_start(&mut host).unwrap();
+    let mut stored_now = Some(stored.clone());
+    let mut choices = VecDeque::new();
+    let error = drive(
+        &mut engine,
+        &mut cloud,
+        &mut host,
+        action,
+        &mut stored_now,
+        &mut choices,
+    )
+    .unwrap_err();
+    assert_eq!(error.code, "SYNC_CLOUD_MISMATCH");
+    assert_eq!(stored_now.as_deref(), Some(before_stored.as_str()));
+    assert_eq!(cloud.envelope.as_deref(), Some(bad_json.as_str()));
+    assert_eq!(cloud.revision, 2);
+    assert_eq!(cloud.puts, 2);
+    assert_eq!(judul(&mut engine), vec!["a", "awal"]);
+    let status = engine.sync_status(&host);
+    assert!(!status.needs_wrap_choice);
+    assert!(status.dirty);
+    assert_eq!(status.revision, Some(1));
+    assert_eq!(cloud.requests.last().unwrap().path, format!("/api/v1/vault/{}", code.room_id));
+    drop(host);
+
+    // Ciphertext payload dirusak (tag AEAD gagal).
+    let Rig {
+        mut engine,
+        clock,
+        mut cloud,
+        mut stored,
+        meta,
+        code: _,
+    } = sync_aktif();
+    let mut throttle = UnlockThrottle::new();
+    tambah_lokal(&mut engine, &mut throttle, &mut stored, "a");
+    let before_stored = stored.clone();
+    let mut rng = TestRng::with_seed(31);
+    let good_json = segel_dengan_entri(&before_stored, MASTER, &["b"], clock.now_ms(), &mut rng);
+    let corrupt_json = rusakkan_tag(&good_json);
+    assert!(Envelope::from_json(&corrupt_json).is_some());
+    cloud.envelope = Some(corrupt_json.clone());
+    cloud.revision = 2;
+    let mut host = self::host(&mut throttle);
+    host.sync_meta = Some(SyncMeta {
+        revision: Some(1),
+        dirty: true,
+        last_synced_at: meta.last_synced_at,
+        base_wrap_hash: meta.base_wrap_hash.clone(),
+    });
+    let action = engine.sync_start(&mut host).unwrap();
+    let mut stored_now = Some(stored.clone());
+    let error = drive(
+        &mut engine,
+        &mut cloud,
+        &mut host,
+        action,
+        &mut stored_now,
+        &mut choices,
+    )
+    .unwrap_err();
+    assert_eq!(error.code, "SYNC_CLOUD_UNREADABLE");
+    assert_eq!(stored_now.as_deref(), Some(before_stored.as_str()));
+    assert_eq!(cloud.envelope.as_deref(), Some(corrupt_json.as_str()));
+    assert_eq!(cloud.revision, 2);
+    assert_eq!(cloud.puts, 2);
+    assert_eq!(judul(&mut engine), vec!["a", "awal"]);
+    let status = engine.sync_status(&host);
+    assert!(!status.needs_wrap_choice);
+    assert_eq!(status.revision, Some(1));
+}
+
+#[test]
+fn konflik_409_terus_menerus_berhenti_setelah_tiga_percobaan_tanpa_loop() {
+    let Rig {
+        mut engine,
+        clock,
+        mut cloud,
+        mut stored,
+        meta,
+        code: _,
+    } = sync_aktif();
+    let mut throttle = UnlockThrottle::new();
+    let base_json = stored.clone();
+    tambah_lokal(&mut engine, &mut throttle, &mut stored, "a");
+    let mut rng = TestRng::with_seed(41);
+    let mut conflicts = Vec::new();
+    for (index, title) in ["awan-1", "awan-2", "awan-3", "awan-4"].iter().enumerate() {
+        conflicts.push(segel_dengan_entri(
+            &base_json,
+            MASTER,
+            &[title],
+            clock.now_ms() + index as u64,
+            &mut rng,
+        ));
+    }
+    cloud.always_conflict = true;
+    cloud.conflict_envelopes = conflicts;
+    let mut host = self::host(&mut throttle);
+    host.sync_meta = Some(SyncMeta {
+        revision: Some(1),
+        dirty: true,
+        last_synced_at: meta.last_synced_at,
+        base_wrap_hash: meta.base_wrap_hash.clone(),
+    });
+    let action = engine.sync_start(&mut host).unwrap();
+    let puts_before = cloud.puts;
+    let mut stored_now = Some(stored.clone());
+    let mut choices = VecDeque::new();
+    let error = drive(
+        &mut engine,
+        &mut cloud,
+        &mut host,
+        action,
+        &mut stored_now,
+        &mut choices,
+    )
+    .unwrap_err();
+    assert_eq!(error.code, "SYNC_CONFLICT");
+    assert_eq!(cloud.puts - puts_before, 3);
+    assert_eq!(cloud.revision, 4);
+    assert_eq!(
+        cloud.envelope.as_deref(),
+        Some(cloud.conflict_envelopes[2].as_str())
+    );
+    let status = engine.sync_status(&host);
+    assert!(!status.needs_wrap_choice);
+    assert!(status.active);
+    assert!(matches!(engine.sync_start(&mut host), Ok(SyncAction::Http(_))));
+    engine.sync_cancel();
+}
+
+#[test]
+fn status_401_menghasilkan_sync_unauthorized_dan_offline_sync_offline() {
+    let Rig {
+        mut engine,
+        clock,
+        mut cloud,
+        mut stored,
+        meta,
+        code,
+    } = sync_aktif();
+    let mut throttle = UnlockThrottle::new();
+    tambah_lokal(&mut engine, &mut throttle, &mut stored, "a");
+    let stored_before = stored.clone();
+    let dirty_meta = SyncMeta {
+        revision: Some(1),
+        dirty: true,
+        last_synced_at: meta.last_synced_at,
+        base_wrap_hash: meta.base_wrap_hash.clone(),
+    };
+    let good_hash = cloud.auth_hash.clone();
+    cloud.auth_hash = Some("0".repeat(64));
+    let mut host = self::host(&mut throttle);
+    host.sync_meta = Some(dirty_meta.clone());
+    let action = engine.sync_start(&mut host).unwrap();
+    let mut stored_now = Some(stored.clone());
+    let mut choices = VecDeque::new();
+    let error = drive(
+        &mut engine,
+        &mut cloud,
+        &mut host,
+        action,
+        &mut stored_now,
+        &mut choices,
+    )
+    .unwrap_err();
+    assert_eq!(error.code, "SYNC_UNAUTHORIZED");
+    assert_eq!(stored_now.as_deref(), Some(stored_before.as_str()));
+    assert_eq!(cloud.revision, 1);
+    assert_eq!(judul(&mut engine), vec!["a", "awal"]);
+    assert_eq!(host.sync_meta.as_ref(), Some(&dirty_meta));
+    assert_eq!(cloud.puts, 2);
+
+    cloud.auth_hash = good_hash;
+    cloud.offline = true;
+    let action = engine.sync_start(&mut host).unwrap();
+    assert!(matches!(&action, SyncAction::Http(req) if req.method == SyncHttpMethod::Put));
+    let error = drive(
+        &mut engine,
+        &mut cloud,
+        &mut host,
+        action,
+        &mut stored_now,
+        &mut choices,
+    )
+    .unwrap_err();
+    assert_eq!(error.code, "SYNC_OFFLINE");
+    assert_eq!(stored_now.as_deref(), Some(stored_before.as_str()));
+    assert_eq!(host.sync_meta.as_ref(), Some(&dirty_meta));
+    cloud.offline = false;
+
+    for status in [400u16, 413, 500] {
+        cloud.force_status = Some(status);
+        let action = engine.sync_start(&mut host).unwrap();
+        let error = drive(
+            &mut engine,
+            &mut cloud,
+            &mut host,
+            action,
+            &mut stored_now,
+            &mut choices,
+        )
+        .unwrap_err();
+        assert_eq!(error.code, "SYNC_REJECTED", "status {status}");
+        assert_eq!(stored_now.as_deref(), Some(stored_before.as_str()));
+        assert_eq!(cloud.revision, 1);
+    }
+    cloud.force_status = None;
+
+    clock.advance(1_500);
+    let now = clock.now_ms();
+    let action = engine.sync_start(&mut host).unwrap();
+    let done = drive(
+        &mut engine,
+        &mut cloud,
+        &mut host,
+        action,
+        &mut stored_now,
+        &mut choices,
+    )
+    .unwrap();
+    assert_eq!(done, SyncAction::Done { changed: true });
+    stored = stored_now.clone().unwrap();
+    assert_eq!(cloud.revision, 2);
+    let final_meta = host.sync_meta.clone().unwrap();
+    assert_eq!(final_meta.revision, Some(2));
+    assert!(!final_meta.dirty);
+    assert_eq!(final_meta.last_synced_at, Some(now));
+    assert!(!final_meta.base_wrap_hash.is_none());
+
+    // GET bersih dengan bearer ditolak juga menghasilkan SYNC_UNAUTHORIZED tanpa Write.
+    cloud.auth_hash = Some("0".repeat(64));
+    let action = engine.sync_start(&mut host).unwrap();
+    assert!(matches!(&action, SyncAction::Http(req) if req.method == SyncHttpMethod::Get));
+    let stored_clean = stored.clone();
+    let error = drive(
+        &mut engine,
+        &mut cloud,
+        &mut host,
+        action,
+        &mut stored_now,
+        &mut choices,
+    )
+    .unwrap_err();
+    assert_eq!(error.code, "SYNC_UNAUTHORIZED");
+    assert_eq!(cloud.requests.last().unwrap().path, format!("/api/v1/vault/{}", code.room_id));
+    assert_eq!(cloud.revision, 2);
+    assert_eq!(cloud.envelope.as_deref(), Some(stored_clean.as_str()));
+    assert_eq!(host.sync_meta.as_ref(), Some(&final_meta));
+}
+
+#[test]
+fn hanya_cloud_mengganti_kata_sandi_mengadopsi_kdf_dan_keywrap_cloud() {
+    // Skenario pull: lokal bersih, cloud berubah sandi di revisi 2.
+    let Rig {
+        mut engine,
+        clock,
+        mut cloud,
+        mut stored,
+        meta,
+        code,
+    } = sync_aktif();
+    let mut throttle = UnlockThrottle::new();
+    let mut host = self::host(&mut throttle);
+    host.sync_meta = Some(meta.clone());
+    let base_json = stored.clone();
+    let base_env = Envelope::from_json(&base_json).unwrap();
+    let base_hash = wrap_hash_of_envelope(&base_env);
+    let mut rng = TestRng::with_seed(51);
+    let (cloud_json, cloud_env) = segel_dengan_sandi_baru(
+        &base_json,
+        MASTER,
+        NEW_MASTER,
+        &["dari-cloud"],
+        clock.now_ms(),
+        &mut rng,
+    );
+    let cloud_hash = wrap_hash_of_envelope(&cloud_env);
+    assert_ne!(cloud_hash, base_hash);
+    cloud.envelope = Some(cloud_json);
+    cloud.revision = 2;
+    clock.advance(2_400);
+    let now = clock.now_ms();
+
+    let action = engine.sync_start(&mut host).unwrap();
+    assert!(matches!(&action, SyncAction::Http(req) if req.method == SyncHttpMethod::Get));
+    let mut stored_now = Some(stored.clone());
+    let mut choices = VecDeque::new();
+    let done = drive(
+        &mut engine,
+        &mut cloud,
+        &mut host,
+        action,
+        &mut stored_now,
+        &mut choices,
+    )
+    .unwrap();
+    assert_eq!(done, SyncAction::Done { changed: true });
+    stored = stored_now.unwrap();
+    assert_eq!(cloud.puts, 2);
+    assert_eq!(cloud.revision, 3);
+    assert_eq!(cloud.envelope.as_deref(), Some(stored.as_str()));
+    let final_env = Envelope::from_json(&stored).unwrap();
+    assert_eq!(wrap_hash_of_envelope(&final_env), cloud_hash);
+    assert_eq!(final_env.kdf, cloud_env.kdf);
+    assert_eq!(final_env.key_wrap, cloud_env.key_wrap);
+    let final_meta = host.sync_meta.clone().unwrap();
+    assert_eq!(final_meta.revision, Some(3));
+    assert!(!final_meta.dirty);
+    assert_eq!(final_meta.last_synced_at, Some(now));
+    assert_eq!(final_meta.base_wrap_hash.as_deref(), Some(cloud_hash.as_str()));
+    assert_eq!(judul(&mut engine), vec!["awal", "dari-cloud"]);
+    let (vault_new, _) = final_env.unlock(NEW_MASTER).unwrap();
+    let mut titles: Vec<String> = vault_new.entries.iter().map(|entry| entry.title.clone()).collect();
+    titles.sort();
+    assert_eq!(titles, vec!["awal", "dari-cloud"]);
+    assert!(final_env.unlock(MASTER).is_err());
+    let last_put = cloud
+        .requests
+        .iter()
+        .rev()
+        .find(|req| req.method == SyncHttpMethod::Put)
+        .unwrap();
+    assert_eq!(last_put.path, format!("/api/v1/vault/{}", code.room_id));
+    assert_eq!(
+        last_put.headers.get("If-Match").map(String::as_str),
+        Some("\"2\"")
+    );
+    assert_eq!(last_put.body.as_deref(), Some(stored.as_str()));
+    drop(host);
+
+    // Skenario push 409: lokal dirty, cloud berubah sandi di revisi 2.
+    let Rig {
+        mut engine,
+        clock,
+        mut cloud,
+        mut stored,
+        meta,
+        code: _,
+    } = sync_aktif();
+    let mut throttle = UnlockThrottle::new();
+    let base_json = stored.clone();
+    let base_hash = wrap_hash_of_envelope(&Envelope::from_json(&base_json).unwrap());
+    tambah_lokal(&mut engine, &mut throttle, &mut stored, "a");
+    let mut rng = TestRng::with_seed(61);
+    let (cloud_json, cloud_env) = segel_dengan_sandi_baru(
+        &base_json,
+        MASTER,
+        NEW_MASTER,
+        &["dari-cloud"],
+        clock.now_ms(),
+        &mut rng,
+    );
+    let cloud_hash = wrap_hash_of_envelope(&cloud_env);
+    assert_ne!(cloud_hash, base_hash);
+    cloud.envelope = Some(cloud_json);
+    cloud.revision = 2;
+    clock.advance(1_200);
+    let now = clock.now_ms();
+    let mut host = self::host(&mut throttle);
+    host.sync_meta = Some(SyncMeta {
+        revision: Some(1),
+        dirty: true,
+        last_synced_at: meta.last_synced_at,
+        base_wrap_hash: meta.base_wrap_hash.clone(),
+    });
+    let action = engine.sync_start(&mut host).unwrap();
+    let mut stored_now = Some(stored.clone());
+    let done = drive(
+        &mut engine,
+        &mut cloud,
+        &mut host,
+        action,
+        &mut stored_now,
+        &mut choices,
+    )
+    .unwrap();
+    assert_eq!(done, SyncAction::Done { changed: true });
+    stored = stored_now.unwrap();
+    assert_eq!(cloud.puts, 3);
+    assert_eq!(cloud.revision, 3);
+    assert_eq!(judul(&mut engine), vec!["a", "awal", "dari-cloud"]);
+    let final_env = Envelope::from_json(&stored).unwrap();
+    assert_eq!(wrap_hash_of_envelope(&final_env), cloud_hash);
+    assert_eq!(final_env.kdf, cloud_env.kdf);
+    assert_eq!(final_env.key_wrap, cloud_env.key_wrap);
+    let (vault_new, _) = final_env.unlock(NEW_MASTER).unwrap();
+    let mut titles: Vec<String> = vault_new.entries.iter().map(|entry| entry.title.clone()).collect();
+    titles.sort();
+    assert_eq!(titles, vec!["a", "awal", "dari-cloud"]);
+    assert!(final_env.unlock(MASTER).is_err());
+    let final_meta = host.sync_meta.clone().unwrap();
+    assert_eq!(final_meta.revision, Some(3));
+    assert!(!final_meta.dirty);
+    assert_eq!(final_meta.last_synced_at, Some(now));
+    assert_eq!(final_meta.base_wrap_hash.as_deref(), Some(cloud_hash.as_str()));
+}
+
+#[test]
+fn kedua_sisi_mengganti_kata_sandi_berhenti_di_ask_wrap_choice() {
+    // Skenario pilihan Cloud.
+    let Rig {
+        mut engine,
+        clock,
+        mut cloud,
+        mut stored,
+        meta,
+        code,
+    } = sync_aktif();
+    let mut throttle = UnlockThrottle::new();
+    let base_json = stored.clone();
+    let base_hash = wrap_hash_of_envelope(&Envelope::from_json(&base_json).unwrap());
+    samakan_sandi_lokal(&mut engine, &mut throttle, &mut stored, MASTER, NEW_MASTER);
+    let local_env = Envelope::from_json(&stored).unwrap();
+    let local_hash = wrap_hash_of_envelope(&local_env);
+    assert_ne!(local_hash, base_hash);
+    let mut rng = TestRng::with_seed(71);
+    let (cloud_json, cloud_env) = segel_dengan_sandi_baru(
+        &base_json,
+        MASTER,
+        SANDI_AWAN,
+        &["dari-cloud"],
+        clock.now_ms(),
+        &mut rng,
+    );
+    let cloud_hash = wrap_hash_of_envelope(&cloud_env);
+    assert_ne!(cloud_hash, base_hash);
+    assert_ne!(cloud_hash, local_hash);
+    cloud.envelope = Some(cloud_json);
+    cloud.revision = 2;
+    clock.advance(3_000);
+    let now = clock.now_ms();
+    let mut host = self::host(&mut throttle);
+    host.sync_meta = Some(SyncMeta {
+        revision: Some(1),
+        dirty: true,
+        last_synced_at: meta.last_synced_at,
+        base_wrap_hash: meta.base_wrap_hash.clone(),
+    });
+    let action = engine.sync_start(&mut host).unwrap();
+    let mut stored_now = Some(stored.clone());
+    let mut choices = VecDeque::new();
+    let stop = drive(
+        &mut engine,
+        &mut cloud,
+        &mut host,
+        action,
+        &mut stored_now,
+        &mut choices,
+    )
+    .unwrap();
+    let SyncAction::AskWrapChoice {
+        local_wrap_hash,
+        cloud_wrap_hash,
+    } = stop
+    else {
+        panic!("harus AskWrapChoice");
+    };
+    assert_eq!(local_wrap_hash, local_hash);
+    assert_eq!(cloud_wrap_hash, cloud_hash);
+    assert_eq!(cloud.puts, 2);
+    assert_eq!(cloud.revision, 2);
+    let ask_meta = host.sync_meta.clone().unwrap();
+    assert_eq!(ask_meta.revision, Some(2));
+    assert!(ask_meta.dirty);
+    assert_eq!(ask_meta.last_synced_at, Some(now));
+    assert_eq!(ask_meta.base_wrap_hash.as_deref(), Some(base_hash.as_str()));
+    assert!(engine.sync_status(&host).needs_wrap_choice);
+    let ask_stored = Envelope::from_json(stored_now.as_ref().unwrap()).unwrap();
+    assert_eq!(wrap_hash_of_envelope(&ask_stored), local_hash);
+    let (ask_vault, _) = ask_stored.unlock(NEW_MASTER).unwrap();
+    let mut ask_titles: Vec<String> = ask_vault.entries.iter().map(|entry| entry.title.clone()).collect();
+    ask_titles.sort();
+    assert_eq!(ask_titles, vec!["awal", "dari-cloud"]);
+
+    let chosen = engine
+        .sync_resume(SyncReply::WrapChoice(WrapChoice::Cloud), &mut host)
+        .unwrap();
+    let SyncAction::Write {
+        tx_id: _,
+        envelope_json,
+        sync_meta,
+    } = &chosen
+    else {
+        panic!("pilihan Cloud harus Write");
+    };
+    let chosen_envelope = Envelope::from_json(envelope_json).unwrap();
+    assert_eq!(wrap_hash_of_envelope(&chosen_envelope), cloud_hash);
+    assert_eq!(chosen_envelope.kdf, cloud_env.kdf);
+    assert_eq!(chosen_envelope.key_wrap, cloud_env.key_wrap);
+    assert_eq!(
+        sync_meta,
+        &Some(SyncMeta {
+            revision: Some(2),
+            dirty: true,
+            last_synced_at: Some(now),
+            base_wrap_hash: Some(base_hash.clone()),
+        })
+    );
+    let done = drive(
+        &mut engine,
+        &mut cloud,
+        &mut host,
+        chosen,
+        &mut stored_now,
+        &mut choices,
+    )
+    .unwrap();
+    assert_eq!(done, SyncAction::Done { changed: true });
+    stored = stored_now.unwrap();
+    assert_eq!(cloud.puts, 3);
+    assert_eq!(cloud.revision, 3);
+    assert_eq!(cloud.envelope.as_deref(), Some(stored.as_str()));
+    assert!(!engine.sync_status(&host).needs_wrap_choice);
+    let final_env = Envelope::from_json(&stored).unwrap();
+    assert_eq!(wrap_hash_of_envelope(&final_env), cloud_hash);
+    let (vault_new, _) = final_env.unlock(SANDI_AWAN).unwrap();
+    let mut titles: Vec<String> = vault_new.entries.iter().map(|entry| entry.title.clone()).collect();
+    titles.sort();
+    assert_eq!(titles, vec!["awal", "dari-cloud"]);
+    assert!(final_env.unlock(NEW_MASTER).is_err());
+    assert!(final_env.unlock(MASTER).is_err());
+    let final_meta = host.sync_meta.clone().unwrap();
+    assert_eq!(final_meta.revision, Some(3));
+    assert!(!final_meta.dirty);
+    assert_eq!(final_meta.last_synced_at, Some(now));
+    assert_eq!(final_meta.base_wrap_hash.as_deref(), Some(cloud_hash.as_str()));
+    assert_eq!(judul(&mut engine), vec!["awal", "dari-cloud"]);
+    let last_put = cloud
+        .requests
+        .iter()
+        .rev()
+        .find(|req| req.method == SyncHttpMethod::Put)
+        .unwrap();
+    assert_eq!(last_put.path, format!("/api/v1/vault/{}", code.room_id));
+    assert_eq!(
+        last_put.headers.get("If-Match").map(String::as_str),
+        Some("\"2\"")
+    );
+    assert_eq!(last_put.body.as_deref(), Some(stored.as_str()));
+    drop(host);
+
+    // Skenario pilihan Local.
+    let Rig {
+        mut engine,
+        clock,
+        mut cloud,
+        mut stored,
+        meta,
+        code: _,
+    } = sync_aktif();
+    let mut throttle = UnlockThrottle::new();
+    let base_json = stored.clone();
+    let base_hash = wrap_hash_of_envelope(&Envelope::from_json(&base_json).unwrap());
+    tambah_lokal(&mut engine, &mut throttle, &mut stored, "lokal-baru");
+    samakan_sandi_lokal(&mut engine, &mut throttle, &mut stored, MASTER, NEW_MASTER);
+    let local_env = Envelope::from_json(&stored).unwrap();
+    let local_hash = wrap_hash_of_envelope(&local_env);
+    assert_ne!(local_hash, base_hash);
+    let mut rng = TestRng::with_seed(81);
+    let (cloud_json, cloud_env) = segel_dengan_sandi_baru(
+        &base_json,
+        MASTER,
+        SANDI_AWAN,
+        &["dari-cloud"],
+        clock.now_ms(),
+        &mut rng,
+    );
+    let cloud_hash = wrap_hash_of_envelope(&cloud_env);
+    assert_ne!(cloud_hash, base_hash);
+    assert_ne!(cloud_hash, local_hash);
+    cloud.envelope = Some(cloud_json);
+    cloud.revision = 2;
+    clock.advance(2_200);
+    let now = clock.now_ms();
+    let mut host = self::host(&mut throttle);
+    host.sync_meta = Some(SyncMeta {
+        revision: Some(1),
+        dirty: true,
+        last_synced_at: meta.last_synced_at,
+        base_wrap_hash: meta.base_wrap_hash.clone(),
+    });
+    let action = engine.sync_start(&mut host).unwrap();
+    let mut stored_now = Some(stored.clone());
+    let mut choices = VecDeque::new();
+    let stop = drive(
+        &mut engine,
+        &mut cloud,
+        &mut host,
+        action,
+        &mut stored_now,
+        &mut choices,
+    )
+    .unwrap();
+    let SyncAction::AskWrapChoice {
+        local_wrap_hash,
+        cloud_wrap_hash,
+    } = stop
+    else {
+        panic!("harus AskWrapChoice");
+    };
+    assert_eq!(local_wrap_hash, local_hash);
+    assert_eq!(cloud_wrap_hash, cloud_hash);
+    assert_eq!(cloud.puts, 2);
+    assert!(engine.sync_status(&host).needs_wrap_choice);
+    let chosen = engine
+        .sync_resume(SyncReply::WrapChoice(WrapChoice::Local), &mut host)
+        .unwrap();
+    let SyncAction::Http(request) = &chosen else {
+        panic!("pilihan Local harus langsung Http");
+    };
+    assert_eq!(request.method, SyncHttpMethod::Put);
+    assert_eq!(
+        request.headers.get("If-Match").map(String::as_str),
+        Some("\"2\"")
+    );
+    let request_envelope = Envelope::from_json(request.body.as_deref().unwrap()).unwrap();
+    assert_eq!(wrap_hash_of_envelope(&request_envelope), local_hash);
+    let done = drive(
+        &mut engine,
+        &mut cloud,
+        &mut host,
+        chosen,
+        &mut stored_now,
+        &mut choices,
+    )
+    .unwrap();
+    assert_eq!(done, SyncAction::Done { changed: true });
+    stored = stored_now.unwrap();
+    assert_eq!(cloud.puts, 3);
+    assert_eq!(cloud.revision, 3);
+    let final_env = Envelope::from_json(&stored).unwrap();
+    assert_eq!(wrap_hash_of_envelope(&final_env), local_hash);
+    assert_eq!(final_env.kdf, local_env.kdf);
+    assert_eq!(final_env.key_wrap, local_env.key_wrap);
+    let (vault_new, _) = final_env.unlock(NEW_MASTER).unwrap();
+    let mut titles: Vec<String> = vault_new.entries.iter().map(|entry| entry.title.clone()).collect();
+    titles.sort();
+    assert_eq!(titles, vec!["awal", "dari-cloud", "lokal-baru"]);
+    assert!(final_env.unlock(SANDI_AWAN).is_err());
+    let (cloud_vault, _) = Envelope::from_json(cloud.envelope.as_ref().unwrap())
+        .unwrap()
+        .unlock(NEW_MASTER)
+        .unwrap();
+    let mut cloud_titles: Vec<String> = cloud_vault.entries.iter().map(|entry| entry.title.clone()).collect();
+    cloud_titles.sort();
+    assert_eq!(cloud_titles, vec!["awal", "dari-cloud", "lokal-baru"]);
+    let final_meta = host.sync_meta.clone().unwrap();
+    assert_eq!(final_meta.revision, Some(3));
+    assert!(!final_meta.dirty);
+    assert_eq!(final_meta.last_synced_at, Some(now));
+    assert_eq!(final_meta.base_wrap_hash.as_deref(), Some(local_hash.as_str()));
+    assert_eq!(judul(&mut engine), vec!["awal", "dari-cloud", "lokal-baru"]);
+}
+
+#[test]
+fn enable_ditolak_saat_sinkron_sudah_aktif_dan_password_salah_menambah_throttle() {
+    let Rig {
+        mut engine,
+        clock,
+        cloud: _,
+        stored: _,
+        meta,
+        code: _,
+    } = sync_aktif();
+    let mut throttle = UnlockThrottle::new();
+    let mut host = self::host(&mut throttle);
+    host.sync_meta = Some(meta);
+    let error = engine.sync_enable(MASTER, &mut host).unwrap_err();
+    assert_eq!(error.code, "SYNC_BUSY");
+    assert_eq!(failed_attempts(host.throttle), 0);
+    let error = engine.sync_enable(WRONG_MASTER, &mut host).unwrap_err();
+    assert_eq!(error.code, "SYNC_BUSY");
+    assert_eq!(failed_attempts(host.throttle), 0);
+    drop(host);
+
+    let mut engine2 = test_engine(clock);
+    let mut throttle2 = UnlockThrottle::new();
+    let stored = Some(buat_dan_commit(&mut engine2, &mut throttle2));
+    let before = stored.clone();
+    let mut host2 = self::host(&mut throttle2);
+    let error = engine2.sync_enable(WRONG_MASTER, &mut host2).unwrap_err();
+    assert_eq!(error.code, "INVALID_CREDENTIALS");
+    assert_eq!(failed_attempts(host2.throttle), 1);
+    assert_eq!(stored, before);
+    assert!(!engine2.sync_status(&host2).active);
+    let action = engine2.sync_enable(MASTER, &mut host2).unwrap();
+    assert!(matches!(action, SyncAction::Write { .. }));
+    assert_eq!(failed_attempts(host2.throttle), 0);
+    engine2.sync_cancel();
+    assert!(!engine2.sync_status(&host2).active);
+    assert_eq!(stored, before);
+    assert!(engine2.sync_start(&mut host2).is_ok());
+}
+
+#[test]
+fn join_kode_salah_ditolak_sebelum_http_dan_kode_benar_menyimpan_envelope_lalu_membuka_sesi() {
+    let Rig {
+        engine: mut source_engine,
+        clock: _,
+        mut cloud,
+        stored: _,
+        meta: source_meta,
+        code,
+    } = sync_aktif();
+    let mut source_throttle = UnlockThrottle::new();
+    let mut source_host = self::host(&mut source_throttle);
+    source_host.sync_meta = Some(source_meta);
+    let code_str = source_engine.sync_connect_code(MASTER, &mut source_host).unwrap();
+    let cloud_envelope_json = cloud.envelope.clone().unwrap();
+    let requests_before_join = cloud.requests.len();
+
+    let join_clock = Arc::new(TestClock::new(25_000));
+    let mut join_engine = test_engine(join_clock.clone());
+    let mut join_throttle = UnlockThrottle::new();
+    let mut host_join = HostState {
+        has_vault: false,
+        candidates: &[],
+        throttle: &mut join_throttle,
+        sync_meta: None,
+    };
+    let error = join_engine.sync_join_start("KV1.pendek", &mut host_join).unwrap_err();
+    assert_eq!(error.code, "SYNC_CODE_INVALID");
+    assert_eq!(cloud.requests.len(), requests_before_join);
+    assert!(!join_engine.status(false).unlocked);
+
+    let action = join_engine.sync_join_start(&code_str, &mut host_join).unwrap();
+    let SyncAction::Http(request) = action else {
+        panic!("join harus Http GET");
+    };
+    assert_eq!(request.method, SyncHttpMethod::Get);
+    assert_eq!(request.path, format!("/api/v1/vault/{}", code.room_id));
+    let expected_auth = auth_key(code.key.as_str(), &code.room_id).unwrap();
+    let expected_authorization = format!("Bearer {}", expected_auth.as_str());
+    assert_eq!(
+        request.headers.get("Authorization").map(String::as_str),
+        Some(expected_authorization.as_str())
+    );
+    assert!(request.headers.get("If-None-Match").is_none());
+    assert!(request.body.is_none());
+    let reply = cloud.respond(&request);
+    let next = join_engine.sync_resume(reply, &mut host_join).unwrap();
+    assert_eq!(next, SyncAction::AskPassword);
+    assert!(!join_engine.status(false).unlocked);
+    assert_eq!(failed_attempts(host_join.throttle), 0);
+
+    let requests_before_password = cloud.requests.len();
+    let error = join_engine
+        .sync_resume(SyncReply::Password(WRONG_MASTER.to_string()), &mut host_join)
+        .unwrap_err();
+    assert_eq!(error.code, "INVALID_CREDENTIALS");
+    assert_eq!(failed_attempts(host_join.throttle), 1);
+    assert_eq!(cloud.requests.len(), requests_before_password);
+    assert!(!join_engine.status(false).unlocked);
+    assert!(!host_join.has_vault);
+
+    let action = join_engine
+        .sync_resume(SyncReply::Password(MASTER.to_string()), &mut host_join)
+        .unwrap();
+    let SyncAction::Write {
+        tx_id,
+        envelope_json,
+        sync_meta,
+    } = action
+    else {
+        panic!("kata sandi benar harus Write");
+    };
+    assert_eq!(failed_attempts(host_join.throttle), 0);
+    assert_eq!(envelope_json, cloud_envelope_json);
+    let cloud_env = Envelope::from_json(&envelope_json).unwrap();
+    let cloud_wrap = wrap_hash_of_envelope(&cloud_env);
+    assert_eq!(
+        sync_meta,
+        Some(SyncMeta {
+            revision: Some(1),
+            dirty: false,
+            last_synced_at: Some(join_clock.now_ms()),
+            base_wrap_hash: Some(cloud_wrap.clone()),
+        })
+    );
+    let stored_join = Some(envelope_json.clone());
+    host_join.has_vault = true;
+    host_join.sync_meta = sync_meta;
+    let next = join_engine.commit_any_write(tx_id, &mut host_join).unwrap().unwrap();
+    assert_eq!(next, SyncAction::Done { changed: true });
+    assert!(join_engine.status(true).unlocked);
+    assert_eq!(judul(&mut join_engine), vec!["awal"]);
+    assert_eq!(
+        join_engine.sync_status(&host_join),
+        SyncStatus {
+            active: true,
+            revision: Some(1),
+            dirty: false,
+            last_synced_at: Some(join_clock.now_ms()),
+            pending_key: false,
+            needs_wrap_choice: false,
+        }
+    );
+    assert_eq!(stored_join.as_deref(), Some(cloud_envelope_json.as_str()));
+    drop(host_join);
+    drop(stored_join);
+
+    // GET 401 karena kunci turunan kode tidak cocok.
+    let mut cloud_401 = FakeCloud {
+        envelope: cloud.envelope.clone(),
+        revision: cloud.revision,
+        auth_hash: cloud.auth_hash.clone(),
+        offline: false,
+        force_status: None,
+        always_conflict: false,
+        conflict_envelopes: Vec::new(),
+        conflict_index: 0,
+        puts: 0,
+        gets: 0,
+        requests: Vec::new(),
+    };
+    let wrong_code = format!("KV1.{}.{}", code.room_id, KUNCI_LAIN);
+    let mut engine_401 = test_engine(join_clock.clone());
+    let mut throttle_401 = UnlockThrottle::new();
+    let mut host_401 = HostState {
+        has_vault: false,
+        candidates: &[],
+        throttle: &mut throttle_401,
+        sync_meta: None,
+    };
+    let action = engine_401.sync_join_start(&wrong_code, &mut host_401).unwrap();
+    let SyncAction::Http(request) = action else {
+        panic!("harus Http");
+    };
+    let reply = cloud_401.respond(&request);
+    let error = engine_401.sync_resume(reply, &mut host_401).unwrap_err();
+    assert_eq!(error.code, "SYNC_UNAUTHORIZED");
+    assert_eq!(cloud_401.revision, 1);
+    assert_eq!(cloud_401.gets, 1);
+    assert!(!engine_401.status(false).unlocked);
+    assert!(!host_401.has_vault);
+    assert!(cloud_401.requests.iter().all(|req| req.method == SyncHttpMethod::Get));
+
+    // Payload cloud terbuka dengan sandi benar tetapi sync di payload beda dari kode.
+    let base_env = Envelope::from_json(&cloud_envelope_json).unwrap();
+    let (mut vault, dek) = base_env.unlock(MASTER).unwrap();
+    vault.sync = Some(SyncConfig {
+        room_id: code.room_id.clone(),
+        key: Zeroizing::new(KUNCI_LAIN.to_string()),
+        pending_key: None,
+    });
+    let mut rng = TestRng::with_seed(91);
+    let mismatch_json = base_env
+        .seal_payload(&dek, &vault, &mut rng)
+        .unwrap()
+        .to_json()
+        .unwrap();
+    cloud.envelope = Some(mismatch_json.clone());
+    let mut engine_mismatch = test_engine(join_clock.clone());
+    let mut throttle_mismatch = UnlockThrottle::new();
+    let mut host_mismatch = HostState {
+        has_vault: false,
+        candidates: &[],
+        throttle: &mut throttle_mismatch,
+        sync_meta: None,
+    };
+    let action = engine_mismatch
+        .sync_join_start(&code_str, &mut host_mismatch)
+        .unwrap();
+    let SyncAction::Http(request) = action else {
+        panic!("harus Http");
+    };
+    let reply = cloud.respond(&request);
+    let next = engine_mismatch.sync_resume(reply, &mut host_mismatch).unwrap();
+    assert_eq!(next, SyncAction::AskPassword);
+    let error = engine_mismatch
+        .sync_resume(SyncReply::Password(MASTER.to_string()), &mut host_mismatch)
+        .unwrap_err();
+    assert_eq!(error.code, "SYNC_CLOUD_MISMATCH");
+    assert!(!engine_mismatch.status(false).unlocked);
+    assert!(!host_mismatch.has_vault);
+    assert_eq!(cloud.envelope.as_deref(), Some(mismatch_json.as_str()));
+    assert_eq!(cloud.revision, 1);
+}
+
+#[test]
+fn join_ditolak_bila_sudah_ada_brankas_lokal() {
+    let code = format!("KV1.{}.{}", "0123456789abcdef0123456789abcdef", KUNCI_LAIN);
+    let (mut engine, _clock, mut throttle) = siap();
+    let mut host = HostState {
+        has_vault: true,
+        candidates: &[],
+        throttle: &mut throttle,
+        sync_meta: None,
+    };
+    let error = engine.sync_join_start(&code, &mut host).unwrap_err();
+    assert_eq!(error.code, "ALREADY_EXISTS");
+    assert!(!engine.sync_status(&host).active);
+    drop(host);
+
+    let mut engine_locked = test_engine(Arc::new(TestClock::new(1_000)));
+    let mut throttle_locked = UnlockThrottle::new();
+    let mut host_locked = HostState {
+        has_vault: true,
+        candidates: &[],
+        throttle: &mut throttle_locked,
+        sync_meta: None,
+    };
+    let error = engine_locked.sync_join_start(&code, &mut host_locked).unwrap_err();
+    assert_eq!(error.code, "ALREADY_EXISTS");
+    assert!(!engine_locked.status(true).unlocked);
+}
+
+#[test]
+fn batal_abort_dan_commit_gabungan_menjaga_sesi_dan_tx_id() {
+    let clock = Arc::new(TestClock::new(10_000));
+    let mut engine = test_engine(clock);
+    let mut throttle = UnlockThrottle::new();
+    let mut host = HostState {
+        has_vault: false,
+        candidates: &[],
+        throttle: &mut throttle,
+        sync_meta: None,
+    };
+    let write = write_dari(engine.create_vault(MASTER, &mut host).unwrap());
+    host.has_vault = true;
+    assert!(engine.commit_any_write(write.tx_id, &mut host).unwrap().is_none());
+    assert!(engine.status(true).unlocked);
+    assert_eq!(
+        engine.commit_any_write(999_999, &mut host).unwrap_err().code,
+        "INTERNAL"
+    );
+    engine.abort_any_write(999_999);
+
+    let write = write_dari(engine.save_entry(input_login("biasa", "u", "p")).unwrap());
+    engine.abort_any_write(write.tx_id);
+    assert!(judul(&mut engine).is_empty());
+
+    let action = engine.sync_enable(MASTER, &mut host).unwrap();
+    let SyncAction::Write { tx_id, .. } = action else {
+        panic!("harus Write");
+    };
+    assert_eq!(
+        engine
+            .save_entry(input_login("blokir", "u", "p"))
+            .unwrap_err()
+            .code,
+        "SYNC_BUSY"
+    );
+    engine.sync_abort(tx_id + 1);
+    assert_eq!(
+        engine
+            .save_entry(input_login("blokir-lagi", "u", "p"))
+            .unwrap_err()
+            .code,
+        "SYNC_BUSY"
+    );
+    engine.sync_abort(tx_id);
+    assert!(!engine.sync_status(&host).active);
+    assert_eq!(
+        engine.sync_start(&mut host).unwrap(),
+        SyncAction::Done { changed: false }
+    );
+
+    let action = engine.sync_enable(MASTER, &mut host).unwrap();
+    let SyncAction::Write { tx_id, .. } = action else {
+        panic!("harus Write");
+    };
+    engine.abort_any_write(tx_id);
+    assert!(!engine.sync_status(&host).active);
+    let write = write_dari(engine.save_entry(input_login("bebas", "u", "p")).unwrap());
+    engine.commit_any_write(write.tx_id, &mut host).unwrap();
+    assert_eq!(judul(&mut engine), vec!["bebas"]);
+
+    let action = engine.sync_enable(MASTER, &mut host).unwrap();
+    assert!(matches!(action, SyncAction::Write { .. }));
+    engine.sync_cancel();
+    assert!(!engine.sync_status(&host).active);
+    assert_eq!(
+        engine.sync_start(&mut host).unwrap(),
+        SyncAction::Done { changed: false }
+    );
+    let write = write_dari(engine.save_entry(input_login("setelah-cancel", "u", "p")).unwrap());
+    engine.commit_any_write(write.tx_id, &mut host).unwrap();
+    assert_eq!(judul(&mut engine), vec!["bebas", "setelah-cancel"]);
+}
+
+#[test]
+fn bentuk_kabel_langkah_dan_status_sinkron() {
+    let request = SyncHttpRequest {
+        method: SyncHttpMethod::Put,
+        path: "/api/v1/vault/abc".to_string(),
+        headers: BTreeMap::from([
+            ("Authorization".to_string(), "Bearer rahasia-auth".to_string()),
+            ("If-Match".to_string(), "\"2\"".to_string()),
+        ]),
+        body: Some("{\"format\":4}".to_string()),
+    };
+    let http = serde_json::to_value(SyncAction::Http(request.clone())).unwrap();
+    assert_eq!(http["type"], "http");
+    assert_eq!(http["request"]["method"], "PUT");
+    assert_eq!(http["request"]["path"], "/api/v1/vault/abc");
+    assert_eq!(http["request"]["headers"]["Authorization"], "Bearer rahasia-auth");
+    assert_eq!(http["request"]["body"], "{\"format\":4}");
+    let printed_request = format!("{request:?}");
+    assert!(!printed_request.contains("rahasia-auth"));
+    assert_eq!(
+        serde_json::to_value(SyncHttpMethod::Get).unwrap(),
+        serde_json::json!("GET")
+    );
+    assert_eq!(
+        serde_json::to_value(SyncHttpMethod::Post).unwrap(),
+        serde_json::json!("POST")
+    );
+    assert_eq!(
+        serde_json::to_value(SyncHttpMethod::Delete).unwrap(),
+        serde_json::json!("DELETE")
+    );
+
+    let meta = SyncMeta {
+        revision: Some(3),
+        dirty: true,
+        last_synced_at: Some(99),
+        base_wrap_hash: Some("hash".to_string()),
+    };
+    let write = serde_json::to_value(SyncAction::Write {
+        tx_id: 7,
+        envelope_json: "{}".to_string(),
+        sync_meta: Some(meta.clone()),
+    })
+    .unwrap();
+    assert_eq!(write["type"], "write");
+    assert_eq!(write["txId"], 7);
+    assert_eq!(write["envelopeJson"], "{}");
+    assert_eq!(write["syncMeta"]["revision"], 3);
+    assert_eq!(write["syncMeta"]["dirty"], true);
+    assert_eq!(write["syncMeta"]["lastSyncedAt"], 99);
+    assert_eq!(write["syncMeta"]["baseWrapHash"], "hash");
+    let roundtrip: SyncMeta = serde_json::from_value(write["syncMeta"].clone()).unwrap();
+    assert_eq!(roundtrip, meta);
+
+    let ask = serde_json::to_value(SyncAction::AskWrapChoice {
+        local_wrap_hash: "lokal".to_string(),
+        cloud_wrap_hash: "awan".to_string(),
+    })
+    .unwrap();
+    assert_eq!(ask["type"], "askWrapChoice");
+    assert_eq!(ask["localWrapHash"], "lokal");
+    assert_eq!(ask["cloudWrapHash"], "awan");
+    assert_eq!(
+        serde_json::to_value(SyncAction::AskPassword).unwrap(),
+        serde_json::json!({"type": "askPassword"})
+    );
+    assert_eq!(
+        serde_json::to_value(SyncAction::Done { changed: false }).unwrap(),
+        serde_json::json!({"type": "done", "changed": false})
+    );
+    assert_eq!(
+        serde_json::from_str::<WrapChoice>("\"cloud\"").unwrap(),
+        WrapChoice::Cloud
+    );
+    assert_eq!(
+        serde_json::from_str::<WrapChoice>("\"local\"").unwrap(),
+        WrapChoice::Local
+    );
+    assert_eq!(SYNC_MAX_ATTEMPTS, 3);
+    let status_json = serde_json::to_value(SyncStatus {
+        active: true,
+        revision: Some(2),
+        dirty: true,
+        last_synced_at: Some(5),
+        pending_key: false,
+        needs_wrap_choice: true,
+    })
+    .unwrap();
+    assert_eq!(status_json["lastSyncedAt"], 5);
+    assert_eq!(status_json["pendingKey"], false);
+    assert_eq!(status_json["needsWrapChoice"], true);
+    let reply_printed = format!("{:?}", SyncReply::Password("sandi-rahasia".to_string()));
+    assert!(!reply_printed.contains("sandi-rahasia"));
 }

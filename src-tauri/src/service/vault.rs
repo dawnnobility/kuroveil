@@ -32,6 +32,7 @@ impl VaultService {
                     has_vault,
                     candidates: &[],
                     throttle,
+                    sync_meta: None,
                 };
                 engine.create_vault(master_password, &mut host)?
             };

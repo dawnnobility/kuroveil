@@ -139,6 +139,7 @@ impl Engine {
         let now = self.clock.now_ms();
         let leased = self.session.lock(now);
         self.clear_pending_import();
+        self.clear_pending_sync();
         if leased {
             self.clipboard_clear_requested = true;
         }
@@ -159,6 +160,7 @@ impl Engine {
         let now = self.clock.now_ms();
         if let Some(outcome) = self.session.on_background(now) {
             self.clear_pending_import();
+            self.clear_pending_sync();
             if outcome.clipboard_lease_was_active {
                 self.clipboard_clear_requested = true;
             }
@@ -171,6 +173,7 @@ impl Engine {
         let now = self.clock.now_ms();
         if let Some(outcome) = self.session.on_foreground(now) {
             self.clear_pending_import();
+            self.clear_pending_sync();
             if outcome.clipboard_lease_was_active {
                 self.clipboard_clear_requested = true;
             }

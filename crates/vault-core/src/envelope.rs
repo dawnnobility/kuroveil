@@ -123,6 +123,13 @@ impl Envelope {
         Ok(vault)
     }
 
+    /// Membuka payload memakai DEK yang sudah dipegang sesi, tanpa membongkar pembungkus kunci.
+    pub fn open_payload_with_dek(&self, dek: &Key) -> Result<Vault, VaultError> {
+        validate_kdf_params(&self.kdf)?;
+        let (vault, _) = self.open_payload_with_schema(dek)?;
+        Ok(vault)
+    }
+
     pub fn unlock_with_dek_detailed(&self, dek: &Key) -> Result<(Vault, bool), VaultError> {
         validate_kdf_params(&self.kdf)?;
         let (vault, schema) = self.open_payload_with_schema(dek)?;
@@ -165,6 +172,26 @@ impl Envelope {
             vault_id: self.vault_id.clone(),
             kdf: self.kdf.clone(),
             key_wrap: self.key_wrap.clone(),
+            payload,
+        })
+    }
+
+    /// Menyegel ulang isi brankas dengan pembungkus kunci pilihan pemanggil, memakai DEK yang sama.
+    pub fn reseal_payload(
+        &self,
+        vault: &Vault,
+        dek: &Key,
+        kdf: KdfParams,
+        key_wrap: Sealed,
+        rng: &mut dyn RandomSource,
+    ) -> Result<Envelope, VaultError> {
+        validate_kdf_params(&kdf)?;
+        let payload = seal_vault(dek, vault, rng)?;
+        Ok(Envelope {
+            format: self.format,
+            vault_id: self.vault_id.clone(),
+            kdf,
+            key_wrap,
             payload,
         })
     }

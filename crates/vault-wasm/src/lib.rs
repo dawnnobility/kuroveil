@@ -473,6 +473,7 @@ impl VaultWasm {
             has_vault,
             candidates,
             throttle,
+            sync_meta: None,
         };
         match method {
             "vault_status" | "session_check" => {

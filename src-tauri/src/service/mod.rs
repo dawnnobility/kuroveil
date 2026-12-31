@@ -166,6 +166,7 @@ impl VaultService {
                 has_vault,
                 candidates: &candidates,
                 throttle,
+                sync_meta: None,
             };
             f(engine, &mut host)
         })

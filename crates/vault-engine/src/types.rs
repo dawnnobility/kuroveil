@@ -3,6 +3,8 @@ use vault_core::crypto::KdfCost;
 use vault_core::envelope::Envelope;
 use vault_core::throttle::UnlockThrottle;
 
+use crate::sync::SyncMeta;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KdfChoice {
     Calibrate,
@@ -19,6 +21,7 @@ pub struct HostState<'a> {
     pub has_vault: bool,
     pub candidates: &'a [EnvelopeCandidate],
     pub throttle: &'a mut UnlockThrottle,
+    pub sync_meta: Option<SyncMeta>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
