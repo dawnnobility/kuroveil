@@ -1,37 +1,62 @@
 # Kuroveil
 
-Password manager lokal-first untuk Android, dengan versi web PWA yang memakai inti Rust yang sama lewat WASM. Brankas terenkripsi disimpan di penyimpanan privat aplikasi atau IndexedDB browser, tanpa akun dan tanpa pemulihan kata sandi induk. Rust memegang kriptografi, kebijakan sesi, pencarian, generator, impor, cadangan, dan logika sinkronisasi; UI React hanya menampilkan apa yang diizinkan Rust.
+Kuroveil adalah pengelola kata sandi lokal-first untuk Android dan web. Brankas disimpan terenkripsi di perangkat atau browser, tanpa akun, iklan, atau analitik. Inti Rust memegang kriptografi, kebijakan sesi, pencarian, generator, impor, cadangan, dan logika sinkronisasi; UI React hanya menampilkan apa yang diizinkan Rust.
 
-## Status fase Android
+- Versi web: https://kuroveil.dawnnobility.workers.dev
+- APK Android 0.1.0: https://github.com/dawnnobility/kuroveil/releases/tag/v0.1.0
 
-Fase alur harian, isi brankas, dan cadangan sudah dibangun. Logika Rust dan UI React diuji di host, APK rilis split-per-abi bertanda tangan dibangun ulang, dan manifest tiap APK diaudit tanpa izin `INTERNET` atau izin berbahaya, tanpa backup otomatis, dan dengan `FLAG_SECURE`. Uji di perangkat fisik atau emulator, termasuk isi otomatis, buka situs, dan sidik jari, masih pekerjaan tahap rilis.
+## Memakai versi web
 
-Yang sudah berjalan:
+Buka https://kuroveil.dawnnobility.workers.dev di browser dan buat brankas dengan kata sandi induk. Tidak ada yang perlu dipasang. Kalau ingin dipakai seperti aplikasi, pasang sebagai PWA lewat menu browser (biasanya "Pasang aplikasi" atau "Tambahkan ke layar utama"). Setelah kunjungan pertama, aplikasi bisa dibuka kembali saat offline.
+
+Brankas tersimpan di IndexedDB browser (`kuroveil-web`) sebagai Envelope terenkripsi bersama `syncMeta` dan keadaan jeda; `localStorage` hanya berisi preferensi tampilan `kuroveil-prefs`. Data ikut hilang bila data situs atau penyimpanan browser dibersihkan, jadi simpan cadangan terenkripsi secara berkala dan jangan hanya bergantung pada satu browser.
+
+Sinkronisasi bersifat opsional dan tanpa akun. Aktifkan di Pengaturan setelah verifikasi kata sandi induk, lalu bagikan Kode Penghubung (`KV1.<roomId>.<kunci>`) ke browser baru lewat "Punya Kode Penghubung?" di layar awal. Kode ini rahasia: siapa pun yang memegangnya bisa membaca ciphertext dan menghapus ruang cloud, tetapi tetap butuh kata sandi induk untuk membuka brankas. Server Cloudflare hanya menyimpan Envelope terenkripsi dan tidak bisa memulihkan kata sandi induk maupun Kode Penghubung. Sinkronisasi hanya berjalan saat brankas terbuka; tidak ada sinkronisasi latar saat terkunci. Tanpa sinkronisasi aktif, web tidak mengirim permintaan `/api/*`.
+
+Beberapa hal khusus di web:
+
+- Brankas hanya bisa terbuka di satu tab pada browser yang sama. Tab kedua menampilkan pilihan untuk mengambil alih; tab lama langsung terkunci dan berhenti menyinkronkan. Browser tanpa Web Locks belum didukung.
+- Tidak ada sidik jari atau isi otomatis.
+- Papan klip dibersihkan otomatis setelah 20 detik selama tab hidup, dengan batas izin browser. Bila browser menolak akses papan klip atau tab ditutup, pembersihan tidak bisa dijamin dan UI memberi tahu pengguna.
+- Service worker hanya menyimpan kerangka aplikasi (HTML, JavaScript, CSS, font, ikon, dan WASM ber-hash); permintaan `/api/*` tidak pernah di-cache dan tidak dialihkan ke `index.html`.
+
+## Fitur
+
+Fitur berikut berjalan di Android dan web, kecuali disebut lain.
+
+Brankas dan entri:
 
 - Brankas dibuat dengan kata sandi induk. Kata sandi tidak disimpan; Argon2id menurunkan kunci pembungkus, lalu kunci acak 32 byte mengenkripsi isi brankas dengan AES-256-GCM. Biaya KDF dikalibrasi saat pembuatan brankas dan disimpan di header envelope.
 - Entri berjenis Login, Kartu, dan Catatan, dengan tag, favorit, pencarian, saring tag, dan urutan. Daftar hanya memperlihatkan metadata; kata sandi, catatan, field Kartu, dan riwayat baru terlihat setelah sidik jari atau kata sandi induk diverifikasi ulang.
-- Riwayat kata sandi menyimpan sampai 5 kata sandi lama per entri Login, tampil di detail setelah verifikasi, tanpa tombol salin.
+- Riwayat kata sandi menyimpan sampai 5 kata sandi lama per entri Login. Riwayat tampil di detail setelah verifikasi dan tidak punya tombol salin.
 - Kode 2FA (TOTP) dihitung di Rust dan tampil dengan cincin hitung mundur. Formulir menerima rahasia Base32 atau tautan `otpauth://totp`.
-- Buku periksa brankas menampilkan jumlah semua entri serta daftar entri Login dengan kata sandi lemah, dipakai ulang, basi (lebih dari 180 hari), atau tanpa 2FA.
+- Buku periksa brankas menampilkan jumlah semua entri dan daftar entri Login dengan kata sandi lemah, dipakai ulang, basi (lebih dari 180 hari), atau tanpa 2FA.
 - Buka situs membuka URL `http` atau `https` entri Login di browser perangkat.
 - Nama pengguna bisa disalin tanpa verifikasi. Penyalinan field rahasia (kata sandi, catatan, field Kartu) dilakukan di Rust, dan papan klip dibersihkan setelah 20 detik.
+- Generator kata sandi acak dan frasa sandi EFF berjalan di Rust.
+- Isi otomatis Android 8+ (API 26+) untuk entri Login lewat layanan Autofill sistem. Butuh kata sandi induk, tanpa sidik jari. Fitur ini hanya ada di Android.
+
+Keamanan sesi dan data:
+
 - Ganti kata sandi induk, kunci otomatis setelah diam 2 menit atau 30 detik di latar belakang, dan jeda 2–30 detik setelah tiga kali salah kata sandi induk. Jeda berlaku sama untuk aplikasi dan isi otomatis, serta tetap ada setelah aplikasi ditutup.
 - Cadangan terenkripsi bisa diekspor, diuji tanpa mengubah brankas, dipulihkan dengan mode ganti (dari layar kunci atau Pengaturan) atau gabung (hanya di Pengaturan). Pengingat cadangan muncul setelah 30 hari sejak ekspor terakhir, atau 7 hari sejak entri tertua bila belum pernah ekspor, dan bisa ditunda 7 hari.
 - Impor entri Login dari CSV atau Bitwarden JSON tanpa enkripsi, maksimal 4 MiB dan 2.000 baris atau item. Entri lama tidak ditimpa dan duplikat dilewati.
-- Isi otomatis Android 8+ (API 26+) untuk entri Login lewat layanan Autofill sistem. Butuh kata sandi induk, tanpa sidik jari.
-- Generator kata sandi acak dan frasa sandi EFF berjalan di Rust.
-- Bahasa Indonesia dan Inggris, tema Malam dan Fajar, serta buka dengan sidik jari.
-- Tanpa database. Isi brankas ada di `vault.json` terenkripsi, ditulis atomik dengan cadangan terenkripsi `vault.bak.json`. Status jeda disimpan di `throttle.json` dan hanya berisi hitungan serta waktu, tanpa data rahasia.
+- Bahasa Indonesia dan Inggris, tema Malam, Tinta, Fajar, dan Kabut, delapan pilihan aksen, serta pengaturan gerakan. Buka dengan sidik jari tersedia di Android.
+- Tanpa database. Di Android, isi brankas ada di `vault.json` terenkripsi yang ditulis atomik dengan cadangan terenkripsi `vault.bak.json`. Status jeda disimpan di `throttle.json` dan hanya berisi hitungan serta waktu, tanpa data rahasia.
 
-## Status fase web
+## Status dan kompatibilitas
 
-Versi web live di https://kuroveil.dawnnobility.workers.dev dengan UI yang sama seperti Android: inti Rust yang sama dikompilasi ke WASM lewat `vault-wasm`, aplikasi bisa dipasang sebagai PWA dan dibuka kembali saat offline, dan sinkronisasi opsional memakai Kode Penghubung lewat Worker Cloudflare. Tanpa sinkronisasi aktif, web tidak mengirim permintaan `/api/*`.
+Versi web live di https://kuroveil.dawnnobility.workers.dev dengan UI yang sama seperti Android. Inti Rust yang sama dikompilasi ke WASM lewat `vault-wasm`, sehingga web bisa dipasang sebagai PWA, dibuka saat offline, dan disinkronkan opsional lewat Worker Cloudflare.
 
-Verifikasi produksi selesai untuk header keamanan dan CSP, PWA dan ikon, offline setelah kunjungan pertama, alur lokal dan ekspor cadangan, serta sinkronisasi dua browser lewat Kode Penghubung. Laporan rilis dan laporan audit fase web hanya artefak lokal di mesin pengembang dan tidak ikut repo.
+Verifikasi produksi web sudah selesai untuk header keamanan dan CSP, PWA dan ikon, offline setelah kunjungan pertama, alur lokal dan ekspor cadangan, serta sinkronisasi dua browser lewat Kode Penghubung. Laporan rilis dan laporan audit fase web hanya artefak lokal di mesin pengembang dan tidak ikut repo.
+
+APK rilis split-per-abi bertanda tangan tersedia di halaman rilis GitHub. Manifest tiap APK diaudit tanpa izin `INTERNET` atau izin berbahaya, tanpa backup otomatis, dan dengan `FLAG_SECURE`.
 
 Brankas dan cadangan web memakai skema 4. APK Android `v0.1.0` tidak diubah pada fase web dan belum bisa membuka brankas skema 4. Sinkronisasi Android–web menyusul di tahap terpisah, dan aplikasi iOS belum tersedia.
 
-## Prasyarat
+## Pengembangan
+
+### Prasyarat
 
 - Rust edition 2024, versi stabil 1.94 atau lebih baru, dengan target Android: `rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android`.
 - Untuk build web: target WASM `rustup target add wasm32-unknown-unknown`. `wasm-pack` sudah menjadi devDependency dan terpasang lewat `npm install`.
@@ -41,7 +66,7 @@ Brankas dan cadangan web memakai skema 4. APK Android `v0.1.0` tidak diubah pada
 - Tauri CLI 2.13.1 lewat devDependency `@tauri-apps/cli` (dipanggil dengan `npx tauri`).
 - Di Windows, build Android membutuhkan MSVC linker, Windows SDK, dan `llvm-rc.exe` dari NDK. Set `JAVA_HOME`, `ANDROID_HOME`, `NDK_HOME`, `RC` (ke `llvm-rc.exe`), dan `INCLUDE` (header MSVC dan Windows SDK) sebelum menjalankan build.
 
-## Menjalankan tes dan build frontend
+### Tes dan build frontend
 
 Dari root repo:
 
@@ -55,9 +80,9 @@ npm run build
 
 `cargo test --workspace` menjalankan tes Rust workspace (`vault-core`, `vault-engine`, `vault-wasm`, dan service Tauri) di host. `npm run typecheck` memeriksa TypeScript aplikasi dan Worker, `npm test` menjalankan tes UI dan Web Worker di `src/` dengan Vitest, dan `npm run build` menghasilkan `dist/` yang dipakai shell Tauri.
 
-## Menjalankan versi web
+### Menjalankan versi web secara lokal
 
-Versi live ada di https://kuroveil.dawnnobility.workers.dev. Untuk pengembangan lokal, dari root repo setelah `npm install`:
+Dari root repo setelah `npm install`:
 
 ```powershell
 npm run dev:web
@@ -90,18 +115,7 @@ Tes Playwright membutuhkan Chromium Playwright; pasang sekali dengan `npx playwr
 
 `npm run deploy:web` membangun ulang `dist-web/` lalu men-deploy Worker `kuroveil` ke Cloudflare. Mesin yang menjalankannya perlu `npx wrangler login` lebih dulu; tidak ada akun, token, atau `account_id` di repo.
 
-## PWA dan sinkronisasi web
-
-Bagian ini berlaku untuk versi live di https://kuroveil.dawnnobility.workers.dev.
-
-- **Memasang PWA.** Buka aplikasi di browser yang mendukung service worker, lalu pilih menu pasang aplikasi dari browser (biasanya "Pasang aplikasi" atau "Tambahkan ke layar utama"). Service worker hanya menyimpan kerangka aplikasi (HTML, JavaScript, CSS, font, ikon, dan WASM ber-hash); permintaan `/api/*` tidak pernah di-cache dan tidak dialihkan ke `index.html`.
-- **Penyimpanan browser.** Brankas tersimpan di IndexedDB `kuroveil-web` sebagai Envelope terenkripsi bersama `syncMeta` dan keadaan jeda; `localStorage` hanya berisi preferensi tampilan `kuroveil-prefs`. Data tersimpan di browser yang dipakai dan bisa hilang bila data situs atau penyimpanan browser dibersihkan. Simpan cadangan terenkripsi secara berkala dan jangan hanya bergantung pada satu browser.
-- **Sinkronisasi opsional.** Tanpa akun. Aktifkan sinkronisasi di Pengaturan setelah verifikasi kata sandi induk, lalu bagikan Kode Penghubung (`KV1.<roomId>.<kunci>`) ke browser baru lewat "Punya Kode Penghubung?" di layar awal. Kode bersifat rahasia: siapa pun yang memegangnya bisa membaca ciphertext dan menghapus ruang cloud, tetapi tetap butuh kata sandi induk untuk membuka brankas. Server Cloudflare hanya menyimpan Envelope terenkripsi dan tidak bisa memulihkan kata sandi induk maupun Kode Penghubung. Sinkronisasi hanya berjalan saat brankas terbuka; tidak ada sinkronisasi latar saat terkunci.
-- **Satu tab aktif.** Brankas hanya bisa terbuka di satu tab pada browser yang sama. Tab kedua menampilkan pilihan untuk mengambil alih; tab lama langsung terkunci dan berhenti menyinkronkan. Browser tanpa Web Locks belum didukung.
-- **Khusus web.** Tidak ada sidik jari atau isi otomatis di web. Papan klip dibersihkan otomatis setelah 20 detik selama tab hidup, dengan batas izin browser; bila browser menolak akses papan klip atau tab ditutup, pembersihan tidak bisa dijamin dan UI memberi tahu pengguna.
-- **Skema dan kompatibilitas.** Brankas dan cadangan web memakai skema 4 (dengan Penanda Hapus dan data sinkronisasi), belum terbaca Android `v0.1.0`. Sinkronisasi Android menyusul di tahap terpisah.
-
-## Build APK
+### Build APK
 
 Build debug, dipakai untuk pengembangan:
 
@@ -126,7 +140,7 @@ Tanpa `--split-per-abi`, build rilis menghasilkan satu APK universal di `src-tau
 
 Build rilis membaca `src-tauri/gen/android/keystore.properties`. Bila berkas itu tidak ada, build rilis berhenti dengan pesan galat yang jelas, sedangkan build debug tetap jalan.
 
-### Keystore rilis
+#### Keystore rilis
 
 Simpan keystore di luar repo, misalnya di `%USERPROFILE%\.kuroveil\kuroveil-release.jks` (PowerShell):
 
@@ -148,7 +162,7 @@ keyPassword=<sandi>
 
 Pakai garis miring maju untuk `storeFile`. Berkas `keystore.properties`, `*.jks`, dan `local.properties` sudah diabaikan Git dan tidak boleh di-commit.
 
-## Memasang APK
+### Memasang APK
 
 Hubungkan perangkat dengan USB debugging aktif atau jalankan emulator, lalu:
 
