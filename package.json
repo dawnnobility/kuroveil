@@ -14,6 +14,7 @@
     "dev:api": "wrangler dev --port 8787 --ip 127.0.0.1",
     "dev:web": "concurrently -k -n api,web \"npm run dev:api\" \"vite --config vite.web.config.ts\"",
     "icons:web": "node scripts/make-web-icons.mjs",
+    "deploy:web": "npm run build:web && wrangler deploy",
     "test": "vitest run",
     "test:worker": "vitest run --config vitest.workers.config.ts",
     "test:e2e": "npm run build:web && playwright test",
