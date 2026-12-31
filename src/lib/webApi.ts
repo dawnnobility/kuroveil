@@ -84,9 +84,10 @@ export function createWorkerClient(worker: Worker): WorkerClient {
       typeof error.code === "string" &&
       typeof error.message === "string"
     ) {
-      const plain: CommandErrorJson = {
+      const plain: CommandErrorJson & { clipboardClear: boolean } = {
         code: error.code,
         message: error.message,
+        clipboardClear: failed.clipboardClear === true,
       };
       if (typeof error.retryAfterSeconds === "number") {
         plain.retryAfterSeconds = error.retryAfterSeconds;
@@ -254,12 +255,22 @@ export function createWebApi(
   clipboard: ClipboardPort,
   pickFile: PickFile = defaultPickFile,
 ): VaultApi {
-  function handleClipboardClear(reply: WorkerReply): void {
+  function handleClipboardClear(reply: { clipboardClear: boolean }): void {
     if (!reply.clipboardClear) return;
     try {
       void Promise.resolve(clipboard.handleClearRequest?.()).catch(() => {});
     } catch {
       // Pembersihan papan klip tidak boleh menggagalkan permintaan.
+    }
+  }
+
+  function handleErrorClipboardClear(error: unknown): void {
+    if (
+      typeof error === "object" &&
+      error !== null &&
+      (error as { clipboardClear?: unknown }).clipboardClear === true
+    ) {
+      handleClipboardClear({ clipboardClear: true });
     }
   }
 
@@ -272,6 +283,7 @@ export function createWebApi(
       handleClipboardClear(reply);
       return reply.value as T;
     } catch (error) {
+      handleErrorClipboardClear(error);
       throw normalizeError(error);
     }
   }
@@ -284,6 +296,7 @@ export function createWebApi(
     try {
       reply = await client.request(method, args);
     } catch (error) {
+      handleErrorClipboardClear(error);
       throw normalizeError(error);
     }
     handleClipboardClear(reply);
@@ -307,7 +320,7 @@ export function createWebApi(
     createVault: async (masterPassword) => {
       const value = await call("vault_create", { masterPassword });
       const status = toStatusView(value);
-      await requestPersistence();
+      void requestPersistence();
       return status;
     },
     unlock: async (masterPassword) =>
@@ -346,11 +359,21 @@ export function createWebApi(
       ) {
         throw new ApiError("SITE_OPEN_FAILED", "Tidak bisa membuka situs.");
       }
-      const opened = window.open(url, "_blank");
+      const opened = window.open("about:blank", "_blank");
       if (opened === null) {
         throw new ApiError("SITE_OPEN_FAILED", "Tidak bisa membuka situs.");
       }
-      opened.opener = null;
+      try {
+        opened.opener = null;
+        opened.location.replace(url);
+      } catch {
+        try {
+          opened.close();
+        } catch {
+          // Abaikan.
+        }
+        throw new ApiError("SITE_OPEN_FAILED", "Tidak bisa membuka situs.");
+      }
     },
     copyUrl: (entryId) => copyPrepared("entry_copy_url", { entryId }),
     saveEntry: (input) => call("entry_save", { input }),

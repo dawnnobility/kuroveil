@@ -159,6 +159,35 @@ describe("createWebApi", () => {
     }
   });
 
+  it("createVault tidak menunggu penyimpanan persisten yang menggantung", async () => {
+    const persist = vi.fn(() => new Promise<boolean>(() => {}));
+    const original = Object.getOwnPropertyDescriptor(navigator, "storage");
+    Object.defineProperty(navigator, "storage", {
+      configurable: true,
+      value: { persist },
+    });
+    try {
+      const { client } = makeClient({
+        vault_create: () => ({ hasVault: true, unlocked: true }),
+      });
+      const { clipboard } = makeClipboard();
+      const api = createWebApi(client, clipboard, async () => null);
+
+      await expect(api.createVault("sandi-induk-panjang")).resolves.toEqual({
+        hasVault: true,
+        unlocked: true,
+        biometricUnlock: false,
+      });
+      expect(persist).toHaveBeenCalledTimes(1);
+    } finally {
+      if (original) {
+        Object.defineProperty(navigator, "storage", original);
+      } else {
+        delete (navigator as unknown as { storage?: unknown }).storage;
+      }
+    }
+  });
+
   it("melaporkan seluruh kapabilitas web nonaktif", async () => {
     const { client } = makeClient();
     const { clipboard } = makeClipboard();
@@ -416,6 +445,54 @@ describe("createWebApi", () => {
     expect(writeText).not.toHaveBeenCalled();
   });
 
+  it("balasan galat dengan clipboardClear memicu pembersihan pada jalur call", async () => {
+    const request = vi.fn(async () => {
+      throw {
+        code: "LOCKED",
+        message: "Brankas terkunci.",
+        clipboardClear: true,
+      };
+    });
+    const handleClearRequest = vi.fn(async () => {});
+    const clipboard: ClipboardPort = {
+      writeText: vi.fn(async () => {}),
+      readText: vi.fn(async () => null),
+      handleClearRequest,
+    };
+    const api = createWebApi({ request }, clipboard, async () => null);
+
+    const error = await captureUncaught(api.lock());
+
+    expect(error).toBeInstanceOf(ApiError);
+    expect(normalizeError(error).code).toBe("LOCKED");
+    expect(handleClearRequest).toHaveBeenCalledTimes(1);
+  });
+
+  it("balasan galat dengan clipboardClear memicu pembersihan sebelum salin ditolak", async () => {
+    const request = vi.fn(async () => {
+      throw {
+        code: "LOCKED",
+        message: "Brankas terkunci.",
+        clipboardClear: true,
+      };
+    });
+    const writeText = vi.fn(async () => {});
+    const handleClearRequest = vi.fn(async () => {});
+    const clipboard: ClipboardPort = {
+      writeText,
+      readText: vi.fn(async () => null),
+      handleClearRequest,
+    };
+    const api = createWebApi({ request }, clipboard, async () => null);
+
+    const error = await captureUncaught(api.copySecret("entri-1", "password"));
+
+    expect(error).toBeInstanceOf(ApiError);
+    expect(normalizeError(error).code).toBe("LOCKED");
+    expect(handleClearRequest).toHaveBeenCalledTimes(1);
+    expect(writeText).not.toHaveBeenCalled();
+  });
+
   it("berkas impor lebih dari 4 MiB ditolak sebelum dikirim ke Worker", async () => {
     const arrayBuffer = vi.fn(async () => new ArrayBuffer(0));
     const pickFile = vi.fn(async () =>
@@ -633,7 +710,11 @@ describe("createWebApi", () => {
     }));
     const { clipboard } = makeClipboard();
     const api = createWebApi({ request }, clipboard, async () => null);
-    vi.spyOn(window, "open").mockReturnValue({} as Window);
+    vi.spyOn(window, "open").mockReturnValue({
+      opener: {} as Window,
+      location: { replace: vi.fn() },
+      close: vi.fn(),
+    } as unknown as Window);
 
     await api.listEntries();
     expect(request).toHaveBeenLastCalledWith("entries_list", {
@@ -788,11 +869,17 @@ describe("createWebApi", () => {
     });
   });
 
-  it("openSite membuka URL di tab baru, memutus opener, dan gagal dengan SITE_OPEN_FAILED bila ditolak", async () => {
+  it("openSite membuka tab kosong, memutus opener, mengganti lokasi, dan gagal dengan SITE_OPEN_FAILED bila ditolak", async () => {
     const { client, request } = makeClient({
       entry_open_site: () => "https://bank.contoh.id",
     });
-    const newTab = { opener: {} as Window } as Window;
+    const replace = vi.fn();
+    const close = vi.fn();
+    const newTab = {
+      opener: {} as Window,
+      location: { replace },
+      close,
+    } as unknown as Window;
     const open = vi.spyOn(window, "open").mockReturnValue(newTab);
     const { clipboard } = makeClipboard();
     const api = createWebApi(client, clipboard, async () => null);
@@ -801,13 +888,38 @@ describe("createWebApi", () => {
     expect(request).toHaveBeenCalledWith("entry_open_site", {
       entryId: "entri-1",
     });
-    expect(open).toHaveBeenCalledWith("https://bank.contoh.id", "_blank");
+    expect(open).toHaveBeenCalledWith("about:blank", "_blank");
     expect(newTab.opener).toBeNull();
+    expect(replace).toHaveBeenCalledWith("https://bank.contoh.id");
 
     open.mockReturnValueOnce(null);
     const error = await captureUncaught(api.openSite("entri-1"));
     expect(error).toBeInstanceOf(ApiError);
     expect(normalizeError(error).code).toBe("SITE_OPEN_FAILED");
+    expect(replace).toHaveBeenCalledTimes(1);
+  });
+
+  it("openSite menutup tab baru dan gagal bila penggantian lokasi melempar", async () => {
+    const { client } = makeClient({
+      entry_open_site: () => "https://bank.contoh.id",
+    });
+    const replace = vi.fn(() => {
+      throw new Error("diblokir");
+    });
+    const close = vi.fn();
+    const newTab = {
+      opener: {} as Window,
+      location: { replace },
+      close,
+    } as unknown as Window;
+    vi.spyOn(window, "open").mockReturnValue(newTab);
+    const { clipboard } = makeClipboard();
+    const api = createWebApi(client, clipboard, async () => null);
+
+    const error = await captureUncaught(api.openSite("entri-1"));
+    expect(error).toBeInstanceOf(ApiError);
+    expect(normalizeError(error).code).toBe("SITE_OPEN_FAILED");
+    expect(close).toHaveBeenCalledTimes(1);
   });
 
   it("exportBackup mengunduh berkas JSON dan mengembalikan namanya", async () => {
@@ -1096,8 +1208,32 @@ describe("createWorkerClient", () => {
       code: "TOO_MANY_ATTEMPTS",
       message: "Terlalu banyak percobaan.",
       retryAfterSeconds: 7,
+      clipboardClear: false,
     });
     expect(error).not.toBeInstanceOf(Error);
+  });
+
+  it("meneruskan clipboardClear pada balasan galat", async () => {
+    const worker = new FakeWorker();
+    const client = createWorkerClient(worker as unknown as Worker);
+    const pending = captureUncaught(
+      client.request("confirm_clipboard_write", {}),
+    );
+    const id = worker.posted[0]?.id;
+
+    worker.emitResponse({
+      id,
+      ok: false,
+      error: { code: "LOCKED", message: "Brankas terkunci." },
+      clipboardClear: true,
+    } satisfies VaultWorkerResponse);
+
+    const error = await pending;
+    expect(error).toEqual({
+      code: "LOCKED",
+      message: "Brankas terkunci.",
+      clipboardClear: true,
+    });
   });
 
   it("menolak semua permintaan tertunda dengan INTERNAL saat Worker error", async () => {
